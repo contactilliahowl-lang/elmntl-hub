@@ -1,5 +1,5 @@
 import {
-  MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, motion, options, showDate, stageName, today,
+  MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, motion, options, showDate, stageName, toast, today,
 } from './util.js';
 import { newProject, openCard } from './card.js';
 import { icon } from './pop.js';
@@ -12,7 +12,7 @@ const ZOOMS = { days: 40, months: 16, year: 5 };
 const ZOOM_LABELS = [['days', 'Days'], ['months', 'Months'], ['year', 'Year']];
 
 // Kept while the app is open, so leaving the page and coming back does not lose your place.
-const view = { zoom: 'days', leftDay: null, top: 0, open: new Set(), hidden: new Set(), mine: false, search: '' };
+const view = { zoom: 'days', leftDay: null, top: 0, open: new Set(), archive: false, hidden: new Set(), mine: false, search: '' };
 
 export async function showTimeline(box, { me, args }) {
   const canEdit = me.role !== 'member';
@@ -171,7 +171,36 @@ export async function showTimeline(box, { me, args }) {
     }
   };
 
+  const setArchived = (p, archived) => attempt(async () => {
+    await api('PATCH', `/projects/${p.id}`, { archived });
+    await load();
+    toast(archived ? `${p.name} is in the archive, at the bottom of the timeline.` : `${p.name} is back on the timeline.`);
+  });
+
+  let unrolling = false;
+  const flipArchive = () => {
+    view.archive = !view.archive;
+    if (view.archive) {
+      unrolling = true;
+      draw();
+      unrolling = false;
+      // Opened near the bottom of the screen, the list would grow out of sight.
+      setTimeout(() => {
+        const at = body.querySelector('.archive-row')?.getBoundingClientRect();
+        const area = scroller.getBoundingClientRect();
+        if (at && at.top > area.top + area.height / 2) scroller.scrollBy({ top: at.top - area.top - area.height / 3, behavior: 'smooth' });
+      }, motion() + 30);
+    } else {
+      const head = body.querySelector('.archive-row');
+      head.querySelector('button').setAttribute('aria-expanded', 'false');
+      for (let n = head.nextElementSibling; n; n = n.nextElementSibling) n.classList.add('fold');
+      setTimeout(() => { if (!dragging) draw(); }, motion());
+    }
+  };
+
   function row(p, children, up = null, isLast = false) {
+    const archived = (up?.p ?? p).archived;
+    const canMove = canEdit && !archived;
     const isOpen = view.open.has(p.id);
     const people = p.members.map((id) => users.get(id)).filter(Boolean);
     const toggle = p.parent_id ? null : h('button', {
@@ -182,12 +211,12 @@ export async function showTimeline(box, { me, args }) {
     }, '▶');
     const dates = h('span', { class: 'dates' }, `${showDate(p.start)} → ${showDate(p.end)}`);
     const bar = h('div', {
-      class: `bar s-${p.stage} ${canEdit ? 'editable' : ''}`,
+      class: `bar s-${p.stage} ${canMove ? 'editable' : ''}`,
       title: `${p.name}\n${stageName(p.stage)}${people.length ? `\n${people.map((u) => u.name).join(', ')}` : ''}`,
-      onpointerdown: (e) => startDrag(e, p, bar, dates),
-      onclick: () => { if (!canEdit) open(p); },
+      onpointerdown: canMove && ((e) => startDrag(e, p, bar, dates)),
+      onclick: () => { if (!canMove) open(p); },
     },
-    canEdit && h('i', { class: 'edge left', data: { edge: 'start' } }),
+    canMove && h('i', { class: 'edge left', data: { edge: 'start' } }),
     h('span', { class: 'label' }, !up && h('button', {
       class: `twist ${isOpen ? 'open' : ''} ${children.length ? '' : 'none'}`,
       tabIndex: -1,
@@ -196,7 +225,7 @@ export async function showTimeline(box, { me, args }) {
       onclick: (e) => { e.stopPropagation(); flip(p); },
     }, '▶'), h('b', {}, p.name), dates, people.slice(0, 4).map(avatar),
       people.length > 4 && h('span', { class: 'dates' }, `+${people.length - 4}`)),
-    canEdit && h('i', { class: 'edge right', data: { edge: 'end' } }));
+    canMove && h('i', { class: 'edge right', data: { edge: 'end' } }));
     const back = h('button', { class: 'jump', 'aria-label': `Go to the start of ${p.name}`, onclick: () => goTo(dayNumber(p.start) - 1, true) }, '←');
     const next = h('button', {
       class: 'jump',
@@ -207,10 +236,14 @@ export async function showTimeline(box, { me, args }) {
     const trunk = up && h('i', { class: 'trunk', hidden: isLast });
     const r = { p, bar, back, next, up, wire, trunk, label: bar.querySelector('.label') };
     rows.push(r);
-    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''}` },
+    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${archived ? 'archived' : ''}` },
       h('div', { class: `tl-name s-${p.stage}` }, toggle,
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
-        p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments))),
+        p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments)),
+        canEdit && !up && h('button', {
+          class: 'to-archive', title: archived ? 'Restore from archive' : 'Archive', 'aria-label': `${archived ? 'Restore' : 'Archive'} ${p.name}`,
+          onclick: () => setArchived(p, !archived),
+        }, icon(archived ? 'restore' : 'archive'))),
       trunk, wire, bar, back, next);
     return r;
   }
@@ -250,8 +283,11 @@ export async function showTimeline(box, { me, args }) {
 
   function draw() {
     const now = today();
-    const starts = projects.map((p) => p.start).concat(now).sort();
-    const ends = projects.map((p) => p.end).concat(now).sort();
+    // The archive only makes the timeline longer while it is open.
+    const away = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+    const inUse = projects.filter((p) => view.archive || !away.has(p.parent_id ?? p.id));
+    const starts = inUse.map((p) => p.start).concat(now).sort();
+    const ends = inUse.map((p) => p.end).concat(now).sort();
     first = dayNumber(starts[0]) - 60;
     last = dayNumber(ends.at(-1)) + 180;
     inner.style.setProperty('--days', `${(last - first + 1) * dw()}px`);
@@ -259,19 +295,19 @@ export async function showTimeline(box, { me, args }) {
     const kids = Map.groupBy(projects.filter((p) => p.parent_id), (p) => p.parent_id);
     const q = view.search.trim().toLowerCase();
     const out = [];
-    for (const p of projects) {
-      if (p.parent_id) continue;
+    const shown = projects.filter((p) => {
+      if (p.parent_id || !visible(p)) return false;
+      const family = [p, ...(kids.get(p.id) || [])];
+      return (!view.mine || family.some((x) => x.members.includes(me.id))) && (!q || family.some((x) => x.name.toLowerCase().includes(q)));
+    });
+    const add = (p) => {
       const children = kids.get(p.id) || [];
-      const family = [p, ...children];
-      if (!visible(p)) continue;
-      if (view.mine && !family.some((x) => x.members.includes(me.id))) continue;
-      if (q && !family.some((x) => x.name.toLowerCase().includes(q))) continue;
       const up = row(p, children);
       out.push(up.el);
       const at = out.length;
       if (view.open.has(p.id)) {
         out.push(...children.map((c, i) => row(c, [], up, i === children.length - 1).el));
-        if (canEdit) {
+        if (canEdit && !p.archived) {
           out.push(newSubRow(p, up, !children.length));
         } else if (!children.length) {
           out.push(h('div', { class: 'tl-row sub' }, h('div', { class: 'tl-name plain muted' }, 'No sub-items')));
@@ -281,14 +317,32 @@ export async function showTimeline(box, { me, args }) {
           for (const t of up.el.querySelectorAll('.twist')) t.classList.add('turn');
         }
       }
-    }
+    };
+    for (const p of shown) if (!p.archived) add(p);
+    const none = !rows.length;
     if (canEdit) {
       out.push(h('div', { class: 'tl-row' }, h('div', { class: 'tl-name plain' },
         h('button', { class: 'name muted', onclick: () => create(null) }, '+ New'))));
     }
+    if (canEdit || away.size) {
+      // Last finished first.
+      const list = shown.filter((p) => p.archived).sort((a, b) => b.end.localeCompare(a.end) || b.id - a.id);
+      out.push(h('div', { class: 'tl-row archive-row' }, h('button', { class: 'archive-tab', 'aria-expanded': String(view.archive), onclick: flipArchive },
+        icon('archive'), h('span', { class: 'grow' }, 'Archive'), h('span', { class: 'small' }, String(list.length)), icon('down'))));
+      const at = out.length;
+      if (view.archive) {
+        for (const p of list) add(p);
+        if (!list.length) {
+          out.push(h('div', { class: 'tl-row' }, h('div', { class: 'tl-name plain' },
+            h('span', { class: 'name muted none-here' }, away.size ? 'None match these filters' : 'Nothing here yet'))));
+        }
+      }
+      if (unrolling) for (const n of out.slice(at)) n.classList.add('unfold');
+    }
     body.replaceChildren(...out);
-    empty.hidden = rows.length > 0;
-    empty.textContent = projects.length ? 'No projects match these filters.'
+    empty.hidden = !none || view.archive;
+    empty.textContent = projects.some((p) => !p.parent_id && !p.archived) ? 'No projects match these filters.'
+      : away.size ? 'All projects are in the archive.'
       : canEdit ? 'No projects yet. Click New to add the first one.' : 'No projects yet.';
     if (!scroller.clientWidth) return;
     for (const r of rows) place(r.bar, r.p.start, r.p.end);

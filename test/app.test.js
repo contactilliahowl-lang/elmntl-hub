@@ -184,6 +184,24 @@ test('profit is budget minus people minus extra costs', async () => {
   ok(await as.owner('DELETE', `/api/earning-comments/${c.id}`));
 });
 
+test('archived projects keep everything, and sub-items go along', async () => {
+  const p = await project({ start: '2035-01-01', end: '2035-01-20', budget: 400, members: [ids.mia] });
+  const sub = await project({ parent_id: p.id, start: '2035-01-02', end: '2035-01-03' });
+  const url = `/api/projects/${p.id}`;
+  const rest = async () => [ok(await as.owner('GET', '/api/earnings/2035-01')), ok(await as.mia('GET', `/api/reports/${ids.mia}/2035-01`))];
+  const before = await rest();
+  assert.equal(p.archived, false);
+  assert.equal((await as.mia('PATCH', url, { archived: true })).status, 403);
+  assert.equal((await as.manager('PATCH', url, { archived: 1 })).status, 400);
+  assert.equal((await as.manager('PATCH', `/api/projects/${sub.id}`, { archived: true })).status, 400);
+  assert.equal(ok(await as.manager('PATCH', url, { archived: true })).archived, true);
+  assert.equal(ok(await as.manager('PATCH', url, { name: 'Old one' })).archived, true);
+  assert.equal(ok(await as.mia('GET', '/api/projects')).find((x) => x.id === p.id).archived, true);
+  ok(await as.manager('PATCH', url, { name: p.name }));
+  assert.deepEqual(await rest(), before);
+  assert.equal(ok(await as.manager('PATCH', url, { archived: false })).archived, false);
+});
+
 test('a client who pays monthly counts in every month, each with its own costs and status', async () => {
   const p = await project({ start: '2033-01-10', end: '2033-03-20', budget: 1000, members: [ids.other] });
   const at = async (m) => ok(await as.owner('GET', `/api/earnings/${m}`)).projects.find((x) => x.id === p.id);

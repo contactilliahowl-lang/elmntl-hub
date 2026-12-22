@@ -221,9 +221,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
     const comments = new Map(db.all('SELECT project_id, COUNT(*) AS n FROM comments GROUP BY project_id').map((c) => [c.project_id, c.n]));
     const favorites = new Set(db.all('SELECT project_id FROM favorites WHERE user_id=?', me.id).map((f) => f.project_id));
-    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id FROM projects ORDER BY start, id').map((p) => ({
+    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived FROM projects ORDER BY start, id').map((p) => ({
       ...p,
       type: JSON.parse(p.type),
+      archived: !!p.archived,
       members: (members.get(p.id) || []).map((m) => m.user_id),
       comments: comments.get(p.id) || 0,
       favorite: favorites.has(p.id),
@@ -294,8 +295,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       parent: 'parent_id' in body ? newParent(body.parent_id, old) : old.parent_id,
     };
     need(p.end >= p.start, 400, 'The end date is before the start date.');
-    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=? WHERE id=?',
-      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, old.id);
+    need(!('archived' in body) || typeof body.archived === 'boolean', 400, 'Choose archived or not.');
+    need(!body.archived || !p.parent, 400, 'Archive the whole project. Its sub-items go with it.');
+    const archived = p.parent ? 0 : Number(body.archived ?? old.archived);
+    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=?,archived=? WHERE id=?',
+      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, old.id);
     if ('members' in body) saveMembers(old.id, body.members);
     if ('blocked_by' in body) saveBlocks(old.id, body.blocked_by, 'blocked_id', 'blocker_id');
     if ('blocking' in body) saveBlocks(old.id, body.blocking, 'blocker_id', 'blocked_id');
@@ -347,11 +351,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const stored = db.tx(() => {
       const p = findProject(params.id);
       need(!db.get('SELECT 1 FROM hours WHERE project_id=?', p.id), 409,
-        'People have hours on this project, so deleting it would change their pay. Clear the hours first, or set it to Frozen.');
+        'People have hours on this project, so deleting it would change their pay. Clear the hours first, or archive it.');
       need(!db.get('SELECT 1 FROM report_lines WHERE project_id=? AND cents IS NOT NULL', p.id), 409,
-        'People are paid for this project in their reports, so deleting it would change their pay. Clear those prices first, or set it to Frozen.');
+        'People are paid for this project in their reports, so deleting it would change their pay. Clear those prices first, or archive it.');
       need(!db.get('SELECT 1 FROM costs WHERE project_id=?', p.id), 409,
-        'This project has costs. Remove them first, or set it to Frozen.');
+        'This project has costs. Remove them first, or archive it.');
       const list = db.all(`SELECT a.file FROM assets a JOIN projects p ON p.id=a.project_id
         WHERE a.file IS NOT NULL AND (p.id=? OR p.parent_id=?)`, p.id, p.id);
       db.run('DELETE FROM projects WHERE id=?', p.id);

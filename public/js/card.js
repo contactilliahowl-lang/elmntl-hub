@@ -153,6 +153,9 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   };
   const more = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
     h('button', { class: 'pop-item', onclick: () => { closePop(); copyLink(); } }, icon('link'), 'Copy link'),
+    canEdit && !p.parent_id && h('button', {
+      class: 'pop-item', onclick: () => { closePop(); save({ archived: !p.archived }); },
+    }, icon(p.archived ? 'restore' : 'archive'), p.archived ? 'Restore from archive' : 'Archive'),
     canEdit && h('button', {
       class: 'pop-item danger-text',
       onclick: () => {
@@ -256,7 +259,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       h('button', { class: 'tool', title: 'More', 'aria-label': 'More', onclick: more }, icon('more')),
       h('button', { class: 'tool close-card', title: 'Close', 'aria-label': 'Close', onclick: () => closeCard() }, icon('close')));
 
-    head.replaceChildren(...[p.icon
+    head.replaceChildren(...[p.archived && h('div', { class: 'archived-note' }, icon('archive'), h('span', { class: 'grow' }, 'This project is in the archive.'),
+      canEdit && h('button', { class: 'btn', onclick: () => save({ archived: false }) }, 'Restore')), p.icon
       ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': 'Icon', onclick: canEdit && pickIcon }, pageIcon(p.icon))
       : canEdit && h('button', { class: 'add-icon', onclick: pickIcon }, icon('smile'), 'Add icon')].filter(Boolean));
 

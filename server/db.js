@@ -181,7 +181,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 6) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 7) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -238,6 +238,10 @@ export function openDb(file, { beforeUpgrade } = {}) {
       db.exec('ROLLBACK');
       throw e;
     }
+  }
+  // Version 7: archived projects. Only whole projects have it; their sub-items go along.
+  if (version < 7) {
+    db.exec('BEGIN; ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 7; COMMIT;');
   }
   const cache = new Map();
   const stmt = (sql) => {
