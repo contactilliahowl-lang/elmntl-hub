@@ -1,0 +1,225 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server/app.js';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDb } from '../server/db.js';
+
+let server, base, db;
+const filesDir = mkdtempSync(join(tmpdir(), 'hub-files-'));
+const ids = {};
+const as = {};
+const PW = 'test-only-pass';
+
+function client() {
+  let cookie = '';
+  return async (method, path, body) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { cookie, ...(method === 'GET' ? {} : { 'content-type': 'application/json' }) },
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return { status: res.status, data: await res.json() };
+  };
+}
+const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+const project = async ({ budget, ...over } = {}) => {
+  const p = ok(await as.owner('POST', '/api/projects', { name: 'P', start: '2026-11-01', end: '2026-11-10', ...over }));
+  if (budget) ok(await as.owner('PUT', `/api/projects/${p.id}/budget`, { budget }));
+  return p;
+};
+
+before(async () => {
+  db = openDb(':memory:');
+  server = createApp({ db, setupCode: 'code', filesDir });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  as.owner = client();
+  const owner = { name: 'Owner', login: 'owner', password: PW };
+  assert.equal((await as.owner('POST', '/api/setup', { ...owner, code: 'wrong' })).status, 403);
+  ok(await as.owner('POST', '/api/setup', { ...owner, code: 'code' }));
+  assert.equal((await client()('POST', '/api/setup', { ...owner, code: 'code' })).status, 409);
+  ids.owner = ok(await as.owner('GET', '/api/me')).me.id;
+  for (const [key, role] of [['manager', 'manager'], ['mia', 'member'], ['other', 'member']]) {
+    ids[key] = ok(await as.owner('POST', '/api/users', { name: key, login: key, password: PW, role, rate: 25 })).id;
+    as[key] = client();
+    ok(await as[key]('POST', '/api/login', { login: key, password: PW }));
+  }
+});
+after(() => { server.close(); server.closeAllConnections(); db.close(); rmSync(filesDir, { recursive: true }); });
+
+test('a tagged project appears in every month it runs, and hours become a price', async () => {
+  const p = await project({ name: 'Launch film', start: '2026-09-29', end: '2026-11-21', members: [ids.mia] });
+  for (const [m, there] of [['2026-08', false], ['2026-09', true], ['2026-10', true], ['2026-11', true], ['2026-12', false]]) {
+    const r = ok(await as.mia('GET', `/api/reports/${ids.mia}/${m}`));
+    assert.equal(r.rows.some((x) => x.project_id === p.id), there, m);
+  }
+  const r = ok(await as.manager('PUT', `/api/reports/${ids.mia}/2026-10/hours`, { project_id: p.id, hours: 26 }));
+  assert.equal(r.rows.find((x) => x.project_id === p.id).price, 65000);
+  const x = ok(await as.manager('POST', `/api/reports/${ids.mia}/2026-10/extras`, { label: 'Figma', amount: 40 }));
+  assert.equal(x.total, 69000);
+});
+
+test('tagging on a subtask puts the main project in the report', async () => {
+  const p = await project({ start: '2026-03-01', end: '2026-05-30' });
+  await project({ parent_id: p.id, start: '2026-04-02', end: '2026-04-03', members: [ids.other] });
+  assert.equal(ok(await as.other('GET', `/api/reports/${ids.other}/2026-04`)).rows[0].project_id, p.id);
+  assert.equal(ok(await as.other('GET', `/api/reports/${ids.other}/2026-05`)).rows.length, 0);
+});
+
+test('hours survive untagging, and unrelated projects are refused', async () => {
+  const p = await project({ start: '2026-06-01', end: '2026-06-02', members: [ids.mia] });
+  const url = `/api/reports/${ids.mia}/2026-06/hours`;
+  ok(await as.owner('PUT', url, { project_id: p.id, hours: 1.5 }));
+  ok(await as.owner('PATCH', `/api/projects/${p.id}`, { members: [] }));
+  assert.equal(ok(await as.owner('GET', `/api/reports/${ids.mia}/2026-06`)).total, 3750);
+  const q = await project({ start: '2026-06-01', end: '2026-06-02' });
+  assert.equal((await as.owner('PUT', url, { project_id: q.id, hours: 1 })).status, 400);
+  assert.equal((await as.owner('DELETE', `/api/projects/${p.id}`)).status, 409);
+  assert.equal((await as.owner('DELETE', `/api/projects/${q.id}`)).status, 200);
+});
+
+test('paid months are locked and keep their old rate', async () => {
+  const p = await project({ start: '2026-01-01', end: '2026-02-20', members: [ids.mia] });
+  const url = (m) => `/api/reports/${ids.mia}/${m}`;
+  for (const m of ['2026-01', '2026-02']) ok(await as.owner('PUT', `${url(m)}/hours`, { project_id: p.id, hours: 10 }));
+  assert.equal((await as.manager('PUT', `${url('2026-02')}/paid`, { paid: true })).status, 403);
+  ok(await as.owner('PUT', `${url('2026-02')}/paid`, { paid: true }));
+  ok(await as.owner('PUT', `${url('2026-01')}/rate`, { rate: 30 }));
+  assert.equal(ok(await as.owner('GET', url('2026-01'))).total, 30000);
+  assert.equal(ok(await as.owner('GET', url('2026-02'))).total, 25000);
+  assert.equal(ok(await as.owner('GET', url('2025-12'))).rate, 2500);
+  for (const [path, body] of [['hours', { project_id: p.id, hours: 1 }], ['rate', { rate: 1 }], ['payment', { payment: 'x' }]]) {
+    assert.equal((await as.owner('PUT', `${url('2026-02')}/${path}`, body)).status, 409, path);
+  }
+  assert.equal((await as.owner('POST', `${url('2026-02')}/extras`, { label: 'x', amount: 1 })).status, 409);
+  await project({ start: '2026-02-01', end: '2026-02-02', members: [ids.mia] });
+  assert.equal(ok(await as.owner('GET', url('2026-02'))).rows.length, 1);
+});
+
+test('roles only reach what they should', async () => {
+  const p = await project({ budget: 5000 });
+  const expect = async (who, method, path, status, body) =>
+    assert.equal((await as[who](method, path, body)).status, status, `${who} ${method} ${path}`);
+  const m = '2026-11';
+  for (const who of ['mia', 'manager']) {
+    assert.ok(ok(await as[who]('GET', '/api/projects')).every((x) => !('budget' in x)));
+    assert.ok(!('budget' in ok(await as[who]('GET', `/api/projects/${p.id}`))));
+    await expect(who, 'PUT', `/api/projects/${p.id}/budget`, 403, { budget: 1 });
+  }
+  assert.ok(!('budget' in ok(await as.manager('PATCH', `/api/projects/${p.id}`, { budget: 1 }))));
+  assert.equal(ok(await as.owner('GET', '/api/earnings/all')).projects.find((x) => x.id === p.id).budget, 500000);
+  assert.ok(ok(await as.mia('GET', '/api/users')).every((x) => !('login' in x)));
+  await expect('mia', 'PATCH', `/api/projects/${p.id}`, 403, { stage: 'done' });
+  await expect('mia', 'GET', `/api/reports/${ids.other}/${m}`, 403);
+  await expect('mia', 'GET', `/api/reports/${ids.other}/year/2026`, 403);
+  await expect('mia', 'GET', `/api/projects/${p.id}/costs`, 403);
+  await expect('mia', 'PUT', `/api/reports/${ids.mia}/${m}/rate`, 403, { rate: 999 });
+  await expect('manager', 'GET', `/api/reports/${ids.manager}/${m}`, 200);
+  await expect('manager', 'PUT', `/api/reports/${ids.manager}/${m}/rate`, 403, { rate: 999 });
+  await expect('manager', 'GET', `/api/reports/${ids.owner}/${m}`, 403);
+  await expect('manager', 'GET', '/api/earnings/all', 403);
+  await expect('manager', 'POST', '/api/users', 403, {});
+  await expect('manager', 'PATCH', `/api/users/${ids.manager}`, 403, { role: 'owner' });
+  await expect('manager', 'POST', '/api/costs', 403, { label: 'rent', amount: 1, month: m });
+  await expect('owner', 'PATCH', `/api/users/${ids.owner}`, 409, { role: 'member' });
+  assert.deepEqual(ok(await as.mia('GET', `/api/payroll/${m}`)).map((r) => r.user.id), [ids.mia]);
+  assert.equal((await client()('GET', '/api/projects')).status, 401);
+});
+
+test('profit is budget minus people minus extra costs', async () => {
+  const p = await project({ start: '2030-01-10', end: '2030-02-10', budget: 2000, stage: 'done', members: [ids.other] });
+  const q = await project({ start: '2030-02-01', end: '2030-02-05', budget: 500, stage: 'in_progress' });
+  const f = await project({ start: '2030-02-01', end: '2030-02-05', budget: 300, stage: 'frozen' });
+  ok(await as.owner('PUT', `/api/reports/${ids.other}/2030-01/hours`, { project_id: p.id, hours: 10 }));
+  ok(await as.owner('PUT', `/api/reports/${ids.other}/2030-02/hours`, { project_id: p.id, hours: 2 }));
+  ok(await as.owner('POST', `/api/reports/${ids.other}/2030-02/extras`, { label: 'Font', amount: 20, project_id: p.id }));
+  ok(await as.owner('POST', `/api/reports/${ids.other}/2030-02/extras`, { label: 'Figma', amount: 40 }));
+  ok(await as.manager('POST', '/api/costs', { label: 'Assets', amount: 80, project_id: p.id, month: '2030-02' }));
+  ok(await as.owner('POST', '/api/costs', { label: 'Rent', amount: 60, month: '2030-02' }));
+  const e = ok(await as.owner('GET', '/api/earnings/2030-02'));
+  const row = e.projects.find((x) => x.id === p.id);
+  assert.deepEqual([row.people, row.extra, row.profit], [30000, 10000, 160000]);
+  assert.deepEqual([e.totals.studio, e.totals.made, e.totals.expected, e.totals.frozen], [10000, 150000, 50000, 30000]);
+  assert.equal(e.totals.profit, 230000);
+  assert.ok(q.id && f.id);
+  assert.equal(ok(await as.owner('GET', '/api/earnings/2030-01')).projects.length, 0);
+});
+
+test('bad input is refused', async () => {
+  const bad = [{ name: 5 }, { start: '2026-02-31' }, { end: '2026-10-01' }, { stage: 'x' }, { icon: 'x' }, { type: 'x' }, { lead_id: 9999 }, { blocking: [9999] }, { members: [9999] }];
+  for (const b of bad) {
+    const r = await as.owner('POST', '/api/projects', { name: 'P', start: '2026-11-01', end: '2026-11-10', ...b });
+    assert.ok(r.status >= 400 && r.status < 500, JSON.stringify(b));
+  }
+  for (const path of ['/../server/app.js', '/..%2fserver%2fapp.js', '/%2e%2e/data/studio.db']) {
+    assert.equal((await fetch(base + path)).status, 404);
+  }
+  const form = await fetch(`${base}/api/logout`, { method: 'POST', body: 'a=b', headers: { 'content-type': 'text/plain' } });
+  assert.equal(form.status, 401);
+});
+
+test('deactivating signs a person out, and repeated wrong passwords are slowed', async () => {
+  ok(await as.owner('PATCH', `/api/users/${ids.other}`, { active: false }));
+  assert.equal((await as.other('GET', '/api/projects')).status, 401);
+  assert.equal((await client()('POST', '/api/login', { login: 'other', password: PW })).status, 401);
+  let last;
+  for (let i = 0; i < 9; i++) last = await client()('POST', '/api/login', { login: 'nobody', password: 'wrong' });
+  assert.equal(last.status, 429);
+});
+
+test('page text keeps known styles only, and two writers cannot wipe each other', async () => {
+  const p = await project();
+  const url = `/api/projects/${p.id}/body`;
+  const body = [{ t: 'h2', s: [{ x: 'T', b: 1, evil: 1 }] }, { t: 'p', s: [{ x: 'a', a: 'javascript:alert(1)' }, { x: 'b', a: 'https://a.com/' }] }];
+  assert.equal(ok(await as.manager('PUT', url, { rev: 0, body })).rev, 1);
+  assert.deepEqual(ok(await as.mia('GET', `/api/projects/${p.id}`)).body,
+    [{ t: 'h2', s: [{ x: 'T', b: 1 }] }, { t: 'p', s: [{ x: 'a' }, { x: 'b', a: 'https://a.com/' }] }]);
+  assert.equal((await as.owner('PUT', url, { rev: 0, body: [] })).status, 409);
+  assert.equal((await as.owner('PUT', url, { rev: 1, body: [{ t: 'script', s: [] }] })).status, 400);
+  assert.equal((await as.mia('PUT', url, { rev: 1, body: [] })).status, 403);
+});
+
+test('comments, links between projects and favorites', async () => {
+  const a = await project();
+  const b = await project();
+  const c = ok(await as.mia('POST', `/api/projects/${a.id}/comments`, { text: 'hi' })).comments[0];
+  assert.deepEqual([c.user_name, c.can_delete], ['mia', true]);
+  assert.equal((await as.manager('DELETE', `/api/comments/${c.id}`)).status, 403);
+  assert.equal(ok(await as.owner('DELETE', `/api/comments/${c.id}`)).comments.length, 0);
+  ok(await as.manager('PATCH', `/api/projects/${a.id}`, { blocked_by: [b.id], type: ['3D', '3D'], lead_id: ids.mia, icon: 'e:🔥' }));
+  assert.deepEqual(ok(await as.mia('GET', `/api/projects/${b.id}`)).blocking, [a.id]);
+  assert.equal((await as.manager('PATCH', `/api/projects/${a.id}`, { blocking: [a.id] })).status, 400);
+  ok(await as.mia('PUT', `/api/projects/${a.id}/favorite`, { on: true }));
+  assert.equal(ok(await as.mia('GET', `/api/projects/${a.id}`)).favorite, true);
+  assert.equal(ok(await as.owner('GET', `/api/projects/${a.id}`)).favorite, false);
+  assert.equal(ok(await as.owner('PATCH', `/api/projects/${b.id}`, { parent_id: a.id })).parent_id, a.id);
+  assert.equal((await as.owner('PATCH', `/api/projects/${a.id}`, { parent_id: (await project()).id })).status, 409);
+  const paid = await project({ budget: 5 });
+  assert.equal((await as.manager('PATCH', `/api/projects/${paid.id}`, { parent_id: a.id })).status, 409);
+});
+
+test('files upload, download and go away with their project', async () => {
+  const p = await project();
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login: 'manager', password: PW }),
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const up = (type) => fetch(`${base}/api/projects/${p.id}/files`, {
+    method: 'POST', headers: { cookie, 'content-type': type, 'x-file-name': encodeURIComponent('бриф.html') }, body: '<b>hi</b>',
+  });
+  assert.equal((await up('text/plain')).status, 415);
+  const { assets: [a] } = await (await up('application/octet-stream')).json();
+  assert.deepEqual([a.name, a.bytes], ['бриф.html', 9]);
+  const got = await fetch(`${base}/api/files/${a.id}`, { headers: { cookie } });
+  assert.equal(await got.text(), '<b>hi</b>');
+  assert.match(got.headers.get('content-disposition'), /^attachment/);
+  assert.equal((await fetch(`${base}/api/files/${a.id}`)).status, 401);
+  assert.equal(readdirSync(filesDir).length, 1);
+  ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+  assert.equal(readdirSync(filesDir).length, 0);
+  assert.equal((await as.manager('POST', `/api/projects/${(await project()).id}/links`, { url: 'javascript:1' })).status, 400);
+});

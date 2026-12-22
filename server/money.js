@@ -1,0 +1,105 @@
+// Pay and profit rules. Everything that turns hours into money lives here.
+
+export const priceOf = (hundredths, rate) => Math.round((hundredths * rate) / 100);
+
+export function rateFor(db, userId, month) {
+  const paid = db.get('SELECT rate FROM paid_months WHERE user_id=? AND month=?', userId, month);
+  if (paid) return paid.rate;
+  const row = db.get(
+    'SELECT cents FROM rates WHERE user_id=? AND from_month<=? ORDER BY from_month DESC LIMIT 1', userId, month);
+  return row ? row.cents : 0;
+}
+
+export function setRate(db, userId, month, cents) {
+  // The first real rate also covers earlier months, so old hours are never priced at zero.
+  const hasRate = db.get('SELECT 1 FROM rates WHERE user_id=? AND cents>0', userId);
+  if (!hasRate) db.run('DELETE FROM rates WHERE user_id=?', userId);
+  db.run(
+    `INSERT INTO rates (user_id, from_month, cents) VALUES (?,?,?)
+     ON CONFLICT (user_id, from_month) DO UPDATE SET cents=excluded.cents`,
+    userId, hasRate ? month : '0000-00', cents);
+}
+
+export function buildReport(db, user, month) {
+  const paid = db.get('SELECT * FROM paid_months WHERE user_id=? AND month=?', user.id, month);
+  const rate = rateFor(db, user.id, month);
+  const logged = new Map(
+    db.all('SELECT project_id, hundredths FROM hours WHERE user_id=? AND month=?', user.id, month)
+      .map((r) => [r.project_id, r.hundredths]));
+  const ids = new Set(logged.keys());
+  // Paid months only show what was paid, so later tagging or date changes cannot alter them.
+  if (!paid) {
+    const tagged = db.all(
+      `SELECT DISTINCT COALESCE(p.parent_id, p.id) AS id FROM projects p
+       JOIN project_members m ON m.project_id = p.id
+       WHERE m.user_id=? AND p.start<=? AND p.end>=?`, user.id, `${month}-31`, `${month}-01`);
+    for (const t of tagged) ids.add(t.id);
+  }
+  const rows = [...ids]
+    .map((id) => db.get('SELECT id, name, stage, start, end FROM projects WHERE id=?', id))
+    .sort((a, b) => a.start.localeCompare(b.start) || a.id - b.id)
+    .map((p) => {
+      const h = logged.get(p.id) || 0;
+      return { project_id: p.id, name: p.name, stage: p.stage, hours: h / 100, price: priceOf(h, rate) };
+    });
+  const extras = db.all(
+    `SELECT c.id, c.label, c.cents, c.project_id, p.name AS project_name FROM costs c
+     LEFT JOIN projects p ON p.id = c.project_id WHERE c.user_id=? AND c.month=? ORDER BY c.id`, user.id, month);
+  return {
+    user: { id: user.id, name: user.name, role: user.role, active: !!user.active },
+    month,
+    rate,
+    payment: paid ? paid.payment : user.payment,
+    paid: !!paid,
+    paid_at: paid ? paid.paid_at : null,
+    rows,
+    extras,
+    hours: rows.reduce((s, r) => s + Math.round(r.hours * 100), 0) / 100,
+    total: rows.reduce((s, r) => s + r.price, 0) + extras.reduce((s, e) => s + e.cents, 0),
+  };
+}
+
+// period is 'all', 'YYYY' or 'YYYY-MM'. A project counts, with its full cost, in the period it ends.
+export function buildEarnings(db, period) {
+  const inPeriod = (s) => period === 'all' || s.startsWith(period);
+  const people = new Map();
+  const rates = new Map();
+  for (const h of db.all('SELECT * FROM hours')) {
+    const key = `${h.user_id}|${h.month}`;
+    if (!rates.has(key)) rates.set(key, rateFor(db, h.user_id, h.month));
+    people.set(h.project_id, (people.get(h.project_id) || 0) + priceOf(h.hundredths, rates.get(key)));
+  }
+  const extra = new Map();
+  const studio = [];
+  const costs = db.all(
+    'SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id ORDER BY c.month DESC, c.id DESC');
+  for (const c of costs) {
+    if (c.project_id) extra.set(c.project_id, (extra.get(c.project_id) || 0) + c.cents);
+    else if (inPeriod(c.month)) studio.push(c);
+  }
+  const projects = db
+    .all('SELECT id, name, stage, start, end, budget FROM projects WHERE parent_id IS NULL ORDER BY end DESC, id DESC')
+    .filter((p) => inPeriod(p.end))
+    .map((p) => {
+      const pe = people.get(p.id) || 0;
+      const ex = extra.get(p.id) || 0;
+      return { ...p, people: pe, extra: ex, profit: p.budget - pe - ex };
+    });
+  const sum = (list, key) => list.reduce((s, x) => s + x[key], 0);
+  const studioTotal = sum(studio, 'cents');
+  return {
+    period,
+    projects,
+    studio,
+    totals: {
+      budget: sum(projects, 'budget'),
+      people: sum(projects, 'people'),
+      extra: sum(projects, 'extra'),
+      studio: studioTotal,
+      profit: sum(projects, 'profit') - studioTotal,
+      made: sum(projects.filter((p) => p.stage === 'done'), 'profit') - studioTotal,
+      expected: sum(projects.filter((p) => !['done', 'frozen'].includes(p.stage)), 'profit'),
+      frozen: sum(projects.filter((p) => p.stage === 'frozen'), 'profit'),
+    },
+  };
+}

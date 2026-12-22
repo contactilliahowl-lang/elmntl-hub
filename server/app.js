@@ -1,0 +1,602 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  checkPassword, COOKIE, createLimiter, currentUser, endSession, hashPassword, safeEqual, startSession,
+} from './auth.js';
+import { cleanBody, createFiles, safeLink } from './card.js';
+import { buildEarnings, buildReport, setRate } from './money.js';
+
+const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',
+};
+const STAGES = ['not_started', 'in_progress', 'in_review', 'done', 'frozen'];
+const ROLES = ['member', 'manager', 'owner'];
+const MAX_FILE = 1024 ** 3;
+const SENT = Symbol('the answer was already sent');
+
+class Fail extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const need = (ok, status, message) => { if (!ok) throw new Fail(status, message); };
+
+// ---------- input checks ----------
+const text = (v, label, max = 200) => {
+  need(typeof v === 'string' && v.trim(), 400, `${label} is required.`);
+  need(v.trim().length <= max, 400, `${label} is too long.`);
+  return v.trim();
+};
+const freeText = (v, label, max) => {
+  need(typeof v === 'string' && v.length <= max, 400, `${label} is too long.`);
+  return v;
+};
+const oneOf = (v, list, label) => { need(list.includes(v), 400, `Unknown ${label}.`); return v; };
+const toHundredths = (v, label, max) => {
+  need(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max, 400,
+    `${label} must be a number from 0 to ${max.toLocaleString('en-US')}.`);
+  return Math.round(v * 100);
+};
+const money = (v, label) => toHundredths(v, label, 100_000_000);
+const day = (v, label) => {
+  const ok = typeof v === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(v)
+    && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
+  need(ok, 400, `${label} is not a valid date.`);
+  return v;
+};
+const month = (v) => {
+  need(typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v), 400, 'That month is not valid.');
+  return v;
+};
+const password = (v) => {
+  need(typeof v === 'string' && v.length >= 8 && v.length <= 200, 400, 'Password needs at least 8 characters.');
+  return v;
+};
+
+// Tailscale (or another HTTPS server on this PC) passes visitors on and says who they are.
+// Only a program on this PC is believed.
+const LOCAL = /^(::1|(::ffff:)?127\.0\.0\.1)$/;
+function visitor(req) {
+  const peer = req.socket.remoteAddress || '';
+  const passedOn = LOCAL.test(peer) && req.headers['x-forwarded-for'];
+  return {
+    ip: passedOn ? passedOn.split(',').at(-1).trim() : peer,
+    https: !!passedOn && req.headers['x-forwarded-proto'] === 'https',
+  };
+}
+
+export function createApp({ db, setupCode, filesDir, secureCookies = false, publicUrl = () => null }) {
+  const files = createFiles(filesDir);
+  const limiter = createLimiter();
+  const routes = [];
+  const route = (method, path, access, fn, kind) => {
+    const pattern = new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`);
+    routes.push({ method, pattern, access, fn, kind });
+  };
+
+  const atLeast = (user, role) => ROLES.indexOf(user.role) >= ROLES.indexOf(role);
+  const hasUsers = () => !!db.get('SELECT 1 FROM users LIMIT 1');
+  const findUser = (id) => {
+    const u = db.get('SELECT * FROM users WHERE id=?', Number(id) || 0);
+    need(u, 404, 'That person was not found.');
+    return u;
+  };
+  const findProject = (id) => {
+    const p = db.get('SELECT * FROM projects WHERE id=?', Number(id) || 0);
+    need(p, 404, 'That project was not found.');
+    return p;
+  };
+  const topProjectId = (id) => {
+    if (id === null || id === undefined) return null;
+    const p = findProject(id);
+    need(!p.parent_id, 400, 'Choose a project, not a subtask.');
+    return p.id;
+  };
+
+  // Managers run members' reports, but never their own pay or another manager's.
+  const canEditReport = (me, target) => me.role === 'owner' || (me.role === 'manager' && target.role === 'member');
+  const canViewReport = (me, target) => me.id === target.id || canEditReport(me, target);
+  const editable = (me, userId, m) => {
+    const target = findUser(userId);
+    need(canEditReport(me, target), 403, 'You cannot change this report.');
+    need(!db.get('SELECT 1 FROM paid_months WHERE user_id=? AND month=?', target.id, month(m)), 409,
+      'This month is paid and locked. An owner can mark it unpaid to change it.');
+    return target;
+  };
+  const report = (me, target, m) => ({
+    ...buildReport(db, target, m), can_edit: canEditReport(me, target), can_pay: me.role === 'owner',
+  });
+  const publicUser = (u) => ({ id: u.id, name: u.name, role: u.role, active: !!u.active });
+
+  const session = (req, res, userId) => {
+    const secure = secureCookies || visitor(req).https;
+    const { token, maxAge } = startSession(db, userId);
+    res.setHeader('Set-Cookie',
+      `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
+  };
+
+  // ---------- sign-in ----------
+  route('GET', '/api/me', 'public', ({ me }) => ({
+    needs_setup: !hasUsers(), me: me ? { ...publicUser(me), login: me.login } : null,
+    dev: process.env.HUB_DEV === '1', address: me ? publicUrl() : null,
+  }));
+
+  route('POST', '/api/setup', 'public', async ({ req, body, res }) => {
+    need(!hasUsers(), 409, 'The studio is already set up.');
+    need(safeEqual(body.code || '', setupCode), 403,
+      'Open the setup link shown in the app window on the computer that runs it.');
+    const name = text(body.name, 'Name', 80);
+    const login = text(body.login, 'Login', 80);
+    const hash = await hashPassword(password(body.password));
+    const id = db.tx(() => {
+      need(!hasUsers(), 409, 'The studio is already set up.');
+      return Number(db.run("INSERT INTO users (name, login, password, role) VALUES (?,?,?,'owner')",
+        name, login, hash).lastInsertRowid);
+    });
+    session(req, res, id);
+    return { ok: true };
+  });
+
+  let nobody; // Checked for unknown logins, so the time taken doesn't tell who exists.
+  route('POST', '/api/login', 'public', async ({ req, body, res }) => {
+    const login = text(body.login, 'Login', 80);
+    need(typeof body.password === 'string' && body.password.length <= 200, 400, 'Password is required.');
+    const forgive = limiter.enter(login.toLowerCase(), visitor(req).ip);
+    need(forgive, 429, 'Too many attempts. Wait 10 minutes and try again.');
+    const u = db.get('SELECT * FROM users WHERE login=? AND active=1', login);
+    nobody ||= hashPassword(setupCode);
+    const ok = (await checkPassword(body.password, u ? u.password : await nobody)) && u;
+    need(ok, 401, 'Wrong login or password.');
+    forgive();
+    session(req, res, u.id);
+    return { ok: true };
+  });
+
+  route('POST', '/api/logout', 'member', ({ req, res }) => {
+    endSession(db, req);
+    res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+    return { ok: true };
+  });
+
+  route('POST', '/api/password', 'member', async ({ me, body, res }) => {
+    need(typeof body.current === 'string' && (await checkPassword(body.current, me.password)), 400,
+      'Your current password is not right.');
+    const hash = await hashPassword(password(body.password));
+    db.run('UPDATE users SET password=? WHERE id=?', hash, me.id);
+    db.run('DELETE FROM sessions WHERE user_id=?', me.id);
+    session(req, res, me.id);
+    return { ok: true };
+  });
+
+  // ---------- team ----------
+  route('GET', '/api/users', 'member', ({ me }) =>
+    db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE').map((u) => ({
+      ...publicUser(u), ...(me.role === 'owner' ? { login: u.login } : {}),
+    })));
+
+  route('POST', '/api/users', 'owner', async ({ body }) => {
+    const name = text(body.name, 'Name', 80);
+    const login = text(body.login, 'Login', 80);
+    const role = oneOf(body.role, ROLES, 'role');
+    const rate = money(body.rate ?? 0, 'Rate');
+    const payment = freeText(body.payment ?? '', 'Payment method', 2000);
+    const hash = await hashPassword(password(body.password));
+    need(!db.get('SELECT 1 FROM users WHERE login=?', login), 409, 'That login is already taken.');
+    return db.tx(() => {
+      const id = Number(db.run('INSERT INTO users (name, login, password, role, payment) VALUES (?,?,?,?,?)',
+        name, login, hash, role, payment).lastInsertRowid);
+      setRate(db, id, '0000-00', rate);
+      return publicUser(findUser(id));
+    });
+  });
+
+  route('PATCH', '/api/users/:id', 'owner', async ({ params, body }) => {
+    const u = findUser(params.id);
+    const next = {
+      name: 'name' in body ? text(body.name, 'Name', 80) : u.name,
+      role: 'role' in body ? oneOf(body.role, ROLES, 'role') : u.role,
+      active: 'active' in body ? (body.active ? 1 : 0) : u.active,
+      password: 'password' in body ? await hashPassword(password(body.password)) : u.password,
+    };
+    db.tx(() => {
+      db.run('UPDATE users SET name=?, role=?, active=?, password=? WHERE id=?',
+        next.name, next.role, next.active, next.password, u.id);
+      need(db.get("SELECT 1 FROM users WHERE role='owner' AND active=1"), 409, 'The studio needs at least one active owner.');
+      if (!next.active || 'password' in body) db.run('DELETE FROM sessions WHERE user_id=?', u.id);
+    });
+    return publicUser(findUser(u.id));
+  });
+
+  // ---------- projects ----------
+  // Budgets are left out for everyone here. Only the earnings page has them.
+  const listProjects = (me) => {
+    const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
+    const comments = new Map(db.all('SELECT project_id, COUNT(*) AS n FROM comments GROUP BY project_id').map((c) => [c.project_id, c.n]));
+    const favorites = new Set(db.all('SELECT project_id FROM favorites WHERE user_id=?', me.id).map((f) => f.project_id));
+    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id FROM projects ORDER BY start, id').map((p) => ({
+      ...p,
+      type: JSON.parse(p.type),
+      members: (members.get(p.id) || []).map((m) => m.user_id),
+      comments: comments.get(p.id) || 0,
+      favorite: favorites.has(p.id),
+    }));
+  };
+  const card = (me, id) => {
+    const { body, body_rev: rev } = findProject(id);
+    const canEdit = atLeast(me, 'manager');
+    return {
+      ...listProjects(me).find((x) => x.id === Number(id)),
+      body: JSON.parse(body),
+      rev,
+      can_edit: canEdit,
+      blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=?', id).map((x) => x.id),
+      blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=?', id).map((x) => x.id),
+      assets: db.all('SELECT id, name, url, bytes FROM assets WHERE project_id=? ORDER BY id', id),
+      comments: db.all(`SELECT c.id, c.text, c.created_at, c.user_id, u.name AS user_name FROM comments c
+        JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.id`, id)
+        .map((c) => ({ ...c, can_delete: c.user_id === me.id || me.role === 'owner' })),
+    };
+  };
+  const saveMembers = (projectId, ids) => {
+    need(Array.isArray(ids) && ids.length <= 200, 400, 'People list is not valid.');
+    db.run('DELETE FROM project_members WHERE project_id=?', projectId);
+    for (const id of new Set(ids)) db.run('INSERT INTO project_members VALUES (?,?)', projectId, findUser(id).id);
+  };
+  const saveBlocks = (projectId, ids, mine, other) => {
+    need(Array.isArray(ids) && ids.length <= 200, 400, 'Project list is not valid.');
+    db.run(`DELETE FROM project_blocks WHERE ${mine}=?`, projectId);
+    for (const id of new Set(ids)) {
+      need(findProject(id).id !== projectId, 400, 'A project cannot block itself.');
+      db.run(`INSERT INTO project_blocks (${mine}, ${other}) VALUES (?,?)`, projectId, id);
+    }
+  };
+  const tags = (v) => {
+    need(Array.isArray(v) && v.length <= 20, 400, 'Type is not valid.');
+    return [...new Set(v.map((t) => text(t, 'Type', 40)))];
+  };
+  const icon = (v) => {
+    need(typeof v === 'string' && (v === '' || /^i:[a-z]+:[a-z]+$/.test(v) || /^e:.{1,16}$/u.test(v)), 400, 'That icon is not valid.');
+    return v;
+  };
+  // Hours and costs belong to whole projects, so one that has them can't move under another.
+  const newParent = (v, old) => {
+    const parent = topProjectId(v);
+    if (parent === old.parent_id || parent === null) return parent;
+    need(parent !== old.id, 400, 'A project cannot be inside itself.');
+    need(!db.get('SELECT 1 FROM projects WHERE parent_id=?', old.id), 409, 'This project has sub-items, so it cannot become one.');
+    need(!old.budget && !db.get('SELECT 1 FROM hours WHERE project_id=?', old.id) && !db.get('SELECT 1 FROM costs WHERE project_id=?', old.id),
+      409, 'This project is already used in reports or earnings, so it cannot become a sub-item.');
+    return parent;
+  };
+  const projectName = (v) => {
+    need(typeof v === 'string', 400, 'Name is not valid.');
+    return v.trim() ? text(v, 'Name') : 'Untitled';
+  };
+  const saveProject = (old, body) => {
+    const p = {
+      name: 'name' in body ? projectName(body.name) : old.name,
+      stage: 'stage' in body ? oneOf(body.stage, STAGES, 'stage') : old.stage,
+      start: 'start' in body ? day(body.start, 'Start date') : old.start,
+      end: 'end' in body ? day(body.end, 'End date') : old.end,
+      icon: 'icon' in body ? icon(body.icon) : old.icon,
+      type: 'type' in body ? JSON.stringify(tags(body.type)) : old.type,
+      lead: 'lead_id' in body ? (body.lead_id === null ? null : findUser(body.lead_id).id) : old.lead_id,
+      parent: 'parent_id' in body ? newParent(body.parent_id, old) : old.parent_id,
+    };
+    need(p.end >= p.start, 400, 'The end date is before the start date.');
+    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=? WHERE id=?',
+      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, old.id);
+    if ('members' in body) saveMembers(old.id, body.members);
+    if ('blocked_by' in body) saveBlocks(old.id, body.blocked_by, 'blocked_id', 'blocker_id');
+    if ('blocking' in body) saveBlocks(old.id, body.blocking, 'blocker_id', 'blocked_id');
+  };
+
+  route('GET', '/api/projects', 'member', ({ me }) => listProjects(me));
+  route('GET', '/api/projects/:id', 'member', ({ me, params }) => card(me, findProject(params.id).id));
+
+  route('POST', '/api/projects', 'manager', ({ me, body }) => db.tx(() => {
+    const start = day(body.start, 'Start date');
+    const end = day(body.end, 'End date');
+    need(end >= start, 400, 'The end date is before the start date.');
+    const id = Number(db.run("INSERT INTO projects (parent_id,name,stage,start,end) VALUES (?,'Untitled','not_started',?,?)",
+      topProjectId(body.parent_id), start, end).lastInsertRowid);
+    const { parent_id: _, ...rest } = body;
+    saveProject(findProject(id), rest);
+    return card(me, id);
+  }));
+
+  route('PATCH', '/api/projects/:id', 'manager', ({ me, params, body }) => db.tx(() => {
+    const old = findProject(params.id);
+    saveProject(old, body);
+    return card(me, old.id);
+  }));
+
+  // rev says which version was edited, so two people writing at once can't wipe each other's text.
+  route('PUT', '/api/projects/:id/body', 'manager', ({ params, body }) => db.tx(() => {
+    const p = findProject(params.id);
+    const clean = cleanBody(body.body);
+    need(clean, 400, 'That text could not be read.');
+    need(body.rev === p.body_rev, 409, 'Someone else changed this text while you were writing.');
+    db.run('UPDATE projects SET body=?, body_rev=body_rev+1 WHERE id=?', JSON.stringify(clean), p.id);
+    return { rev: p.body_rev + 1 };
+  }));
+
+  route('PUT', '/api/projects/:id/budget', 'owner', ({ params, body }) => {
+    const p = findProject(params.id);
+    need(!p.parent_id, 400, 'Choose a project, not a subtask.');
+    const cents = money(body.budget, 'Budget');
+    db.run('UPDATE projects SET budget=? WHERE id=?', cents, p.id);
+    return { budget: cents };
+  });
+
+  route('DELETE', '/api/projects/:id', 'manager', async ({ params }) => {
+    const stored = db.tx(() => {
+      const p = findProject(params.id);
+      need(!db.get('SELECT 1 FROM hours WHERE project_id=?', p.id), 409,
+        'People have hours on this project, so deleting it would change their pay. Clear the hours first, or set it to Frozen.');
+      need(!db.get('SELECT 1 FROM costs WHERE project_id=?', p.id), 409,
+        'This project has costs. Remove them first, or set it to Frozen.');
+      const list = db.all(`SELECT a.file FROM assets a JOIN projects p ON p.id=a.project_id
+        WHERE a.file IS NOT NULL AND (p.id=? OR p.parent_id=?)`, p.id, p.id);
+      db.run('DELETE FROM projects WHERE id=?', p.id);
+      return list.map((a) => a.file);
+    });
+    await files.remove(stored);
+    return { ok: true };
+  });
+
+  route('PUT', '/api/projects/:id/favorite', 'member', ({ me, params, body }) => {
+    const { id } = findProject(params.id);
+    if (body.on) db.run('INSERT OR IGNORE INTO favorites VALUES (?,?)', me.id, id);
+    else db.run('DELETE FROM favorites WHERE user_id=? AND project_id=?', me.id, id);
+    return { ok: true };
+  });
+
+  // ---------- comments and assets ----------
+  route('POST', '/api/projects/:id/comments', 'member', ({ me, params, body }) => {
+    const { id } = findProject(params.id);
+    db.run('INSERT INTO comments (project_id, user_id, text, created_at) VALUES (?,?,?,?)',
+      id, me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
+    return card(me, id);
+  });
+  route('DELETE', '/api/comments/:id', 'member', ({ me, params }) => {
+    const c = db.get('SELECT * FROM comments WHERE id=?', Number(params.id) || 0);
+    need(c, 404, 'That comment was not found.');
+    need(c.user_id === me.id || me.role === 'owner', 403, 'You can only delete your own comments.');
+    db.run('DELETE FROM comments WHERE id=?', c.id);
+    return card(me, c.project_id);
+  });
+
+  route('POST', '/api/projects/:id/links', 'manager', ({ me, params, body }) => {
+    const { id } = findProject(params.id);
+    const url = safeLink(body.url);
+    need(url, 400, 'That is not a web link.');
+    db.run('INSERT INTO assets (project_id, name, url) VALUES (?,?,?)', id, freeText(body.name || url, 'Name', 4000), url);
+    return card(me, id);
+  });
+  route('POST', '/api/projects/:id/files', 'manager', async ({ me, params, req }) => {
+    const { id } = findProject(params.id);
+    const name = text(decodeURIComponent(req.headers['x-file-name'] || ''), 'File name', 255);
+    const saved = await files.save(req, MAX_FILE).catch((e) => {
+      throw e.tooBig ? new Fail(413, 'That file is over 1 GB. Add a link to it instead.') : e;
+    });
+    try {
+      db.run('INSERT INTO assets (project_id, name, file, bytes) VALUES (?,?,?,?)', id, name, saved.id, saved.bytes);
+    } catch (e) { await files.remove([saved.id]); throw e; } // (the project was deleted meanwhile)
+    return card(me, id);
+  }, 'upload');
+  const findAsset = (id) => {
+    const a = db.get('SELECT * FROM assets WHERE id=?', Number(id) || 0);
+    need(a, 404, 'That file was not found.');
+    return a;
+  };
+  route('GET', '/api/files/:id', 'member', async ({ params, res }) => {
+    const a = findAsset(params.id);
+    need(a.file, 404, 'That file was not found.');
+    await files.send(res, a).catch(() => { throw new Fail(404, 'That file is missing from the data folder.'); });
+    return SENT;
+  });
+  route('DELETE', '/api/assets/:id', 'manager', async ({ me, params }) => {
+    const a = findAsset(params.id);
+    db.run('DELETE FROM assets WHERE id=?', a.id);
+    if (a.file) await files.remove([a.file]);
+    return card(me, a.project_id);
+  });
+
+  route('GET', '/api/projects/:id/costs', 'manager', ({ params }) =>
+    db.all('SELECT id, label, cents, month FROM costs WHERE project_id=? AND user_id IS NULL ORDER BY id',
+      findProject(params.id).id));
+
+  // ---------- studio and project costs ----------
+  route('POST', '/api/costs', 'manager', ({ me, body }) => {
+    const projectId = topProjectId(body.project_id);
+    need(projectId || me.role === 'owner', 403, 'Only owners can add studio costs.');
+    const cents = money(body.amount, 'Amount');
+    need(cents > 0, 400, 'Amount must be more than 0.');
+    db.run('INSERT INTO costs (project_id, month, label, cents) VALUES (?,?,?,?)',
+      projectId, month(body.month), text(body.label, 'Name'), cents);
+    return { ok: true };
+  });
+
+  route('DELETE', '/api/costs/:id', 'manager', ({ me, params }) => {
+    const c = db.get('SELECT * FROM costs WHERE id=? AND user_id IS NULL', Number(params.id) || 0);
+    need(c, 404, 'That cost was not found.');
+    need(c.project_id || me.role === 'owner', 403, 'Only owners can remove studio costs.');
+    db.run('DELETE FROM costs WHERE id=?', c.id);
+    return { ok: true };
+  });
+
+  // ---------- reports ----------
+  route('GET', '/api/payroll/:month', 'member', ({ me, params }) =>
+    db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE')
+      .filter((u) => canViewReport(me, u))
+      .map((u) => {
+        const r = buildReport(db, u, month(params.month));
+        return { user: r.user, rate: r.rate, projects: r.rows.length, hours: r.hours, total: r.total, paid: r.paid };
+      })
+      .filter((r) => r.user.active || r.total > 0));
+
+  const viewable = (me, id) => {
+    const target = findUser(id);
+    need(canViewReport(me, target), 403, 'You cannot see this report.');
+    return target;
+  };
+
+  route('GET', '/api/reports/:user/year/:year', 'member', ({ me, params }) => {
+    const target = viewable(me, params.user);
+    need(/^\d{4}$/.test(params.year), 400, 'That year is not valid.');
+    return Array.from({ length: 12 }, (_, i) => {
+      const m = `${params.year}-${String(i + 1).padStart(2, '0')}`;
+      const { total, paid } = buildReport(db, target, m);
+      return { month: m, total, paid };
+    });
+  });
+
+  route('GET', '/api/reports/:user/:month', 'member', ({ me, params }) =>
+    report(me, viewable(me, params.user), month(params.month)));
+
+  route('PUT', '/api/reports/:user/:month/hours', 'manager', ({ me, params, body }) => {
+    const target = editable(me, params.user, params.month);
+    const projectId = topProjectId(body.project_id);
+    need(buildReport(db, target, params.month).rows.some((r) => r.project_id === projectId), 400,
+      'Tag this person on the project first.');
+    const h = toHundredths(body.hours, 'Hours', 744);
+    if (h === 0) {
+      db.run('DELETE FROM hours WHERE user_id=? AND month=? AND project_id=?', target.id, params.month, projectId);
+    } else {
+      db.run(`INSERT INTO hours (user_id, month, project_id, hundredths) VALUES (?,?,?,?)
+              ON CONFLICT (user_id, month, project_id) DO UPDATE SET hundredths=excluded.hundredths`,
+      target.id, params.month, projectId, h);
+    }
+    return report(me, target, params.month);
+  });
+
+  route('PUT', '/api/reports/:user/:month/rate', 'manager', ({ me, params, body }) => {
+    const target = editable(me, params.user, params.month);
+    const cents = money(body.rate, 'Rate');
+    db.tx(() => setRate(db, target.id, params.month, cents));
+    return report(me, target, params.month);
+  });
+
+  route('PUT', '/api/reports/:user/:month/payment', 'manager', ({ me, params, body }) => {
+    const target = editable(me, params.user, params.month);
+    db.run('UPDATE users SET payment=? WHERE id=?', freeText(body.payment, 'Payment method', 2000), target.id);
+    return report(me, findUser(target.id), params.month);
+  });
+
+  route('POST', '/api/reports/:user/:month/extras', 'manager', ({ me, params, body }) => {
+    const target = editable(me, params.user, params.month);
+    const cents = money(body.amount, 'Amount');
+    need(cents > 0, 400, 'Amount must be more than 0.');
+    db.run('INSERT INTO costs (user_id, project_id, month, label, cents) VALUES (?,?,?,?,?)',
+      target.id, topProjectId(body.project_id), params.month, text(body.label, 'Name'), cents);
+    return report(me, target, params.month);
+  });
+
+  route('DELETE', '/api/reports/:user/:month/extras/:id', 'manager', ({ me, params }) => {
+    const target = editable(me, params.user, params.month);
+    const done = db.run('DELETE FROM costs WHERE id=? AND user_id=? AND month=?',
+      Number(params.id) || 0, target.id, params.month);
+    need(done.changes, 404, 'That line was not found.');
+    return report(me, target, params.month);
+  });
+
+  route('PUT', '/api/reports/:user/:month/paid', 'owner', ({ me, params, body }) => {
+    const target = findUser(params.user);
+    const m = month(params.month);
+    db.tx(() => {
+      const now = buildReport(db, target, m);
+      if (body.paid && !now.paid) {
+        need(now.total > 0, 400, 'There is nothing to pay in this month yet.');
+        db.run('INSERT INTO paid_months VALUES (?,?,?,?,?)', target.id, m, now.rate, now.payment, new Date().toISOString());
+      } else if (!body.paid) {
+        db.run('DELETE FROM paid_months WHERE user_id=? AND month=?', target.id, m);
+      }
+    });
+    return report(me, target, m);
+  });
+
+  // ---------- earnings ----------
+  route('GET', '/api/earnings/:period', 'owner', ({ params }) => {
+    need(/^(all|\d{4}|\d{4}-(0[1-9]|1[0-2]))$/.test(params.period), 400, 'That period is not valid.');
+    return buildEarnings(db, params.period);
+  });
+
+  // ---------- plumbing ----------
+  async function readBody(req) {
+    need((req.headers['content-type'] || '').startsWith('application/json'), 415, 'Expected JSON.');
+    const chunks = [];
+    let size = 0;
+    const slow = setTimeout(() => req.destroy(), 60_000);
+    try {
+      for await (const c of req) {
+        size += c.length;
+        need(size <= 2_000_000, 413, 'That is too much data.');
+        chunks.push(c);
+      }
+    } finally { clearTimeout(slow); }
+    let body;
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Fail(400, 'Could not read the data.'); }
+    need(body && typeof body === 'object' && !Array.isArray(body), 400, 'Could not read the data.');
+    return body;
+  }
+
+  async function handleApi(req, res, path) {
+    const matches = routes.map((r) => ({ r, m: r.pattern.exec(path) })).filter((x) => x.m);
+    const hit = matches.find((x) => x.r.method === req.method);
+    need(hit, matches.length ? 405 : 404, 'Not found.');
+    const me = currentUser(db, req);
+    if (me && Date.now() - me.last_seen > 30_000) db.run('UPDATE users SET last_seen=? WHERE id=?', Date.now(), me.id);
+    if (hit.r.access !== 'public') {
+      need(me, 401, 'Please sign in.');
+      need(atLeast(me, hit.r.access), 403, 'Your role does not allow this.');
+    }
+    // Requiring JSON stops other websites from submitting forms here with someone's cookie.
+    if (hit.r.kind === 'upload') need(req.headers['content-type'] === 'application/octet-stream', 415, 'Expected a file.');
+    const body = req.method === 'GET' || hit.r.kind === 'upload' ? {} : await readBody(req);
+    return hit.r.fn({ req, res, me, body, params: { ...hit.m.groups } });
+  }
+
+  async function handleStatic(res, path) {
+    const file = normalize(join(PUBLIC, path === '/' ? 'index.html' : path));
+    need(file.startsWith(PUBLIC + sep) && TYPES[extname(file)], 404, 'Not found.');
+    const data = await readFile(file).catch(() => { throw new Fail(404, 'Not found.'); });
+    res.setHeader('Content-Type', TYPES[extname(file)]);
+    res.end(data);
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('Content-Security-Policy',
+      "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Cache-Control', 'no-store');
+    const json = (status, data) => {
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify(data));
+    };
+    try {
+      const path = decodeURIComponent(req.url.split('?')[0]);
+      if (path.startsWith('/api/')) {
+        const answer = await handleApi(req, res, path);
+        if (answer !== SENT) json(200, answer);
+      }
+      else {
+        need(req.method === 'GET' || req.method === 'HEAD', 405, 'Not found.');
+        await handleStatic(res, path);
+      }
+    } catch (e) {
+      if (res.headersSent) return res.destroy();
+      if (e instanceof Fail) return json(e.status, { error: e.message });
+      if (e instanceof URIError) return json(400, { error: 'Bad address.' });
+      console.error(e);
+      json(500, { error: 'Something went wrong in the app. Details are in its window.' });
+    }
+  });
+  server.requestTimeout = 60 * 60 * 1000; // big files over a slow connection
+  return server;
+}

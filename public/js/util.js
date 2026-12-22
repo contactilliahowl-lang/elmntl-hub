@@ -1,0 +1,151 @@
+export const STAGES = [
+  ['not_started', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'],
+  ['done', 'Done'], ['frozen', 'Frozen'],
+];
+export const stageName = (s) => STAGES.find(([k]) => k === s)[1];
+export const ROLES = [['member', 'Member'], ['manager', 'Manager'], ['owner', 'Owner']];
+
+// Builds elements. Text always goes in as text, never as HTML.
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') Object.assign(el.style, v);
+    else if (k === 'data') Object.assign(el.dataset, v);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== 'list' && k !== 'form') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  return el;
+}
+
+export async function api(method, path, body) {
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+  } catch {
+    throw new Error('Cannot reach the app. Check that it is still running.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/login') { location.hash = ''; location.reload(); }
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status });
+  return data;
+}
+
+export function toast(message, kind = 'info') {
+  const el = h('div', { class: `toast ${kind}` }, message);
+  document.getElementById('toasts').append(el);
+  setTimeout(() => el.remove(), kind === 'error' ? 7000 : 3000);
+}
+
+// Runs a save, shows any problem, and returns undefined when it failed.
+export async function attempt(fn) {
+  try { return await fn(); } catch (e) { toast(e.message, 'error'); return undefined; }
+}
+
+export const money = (cents) =>
+  (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+export const num = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+// Accepts 1170.5, 1,170.50, $1 170 and 12,5.
+export function parseNumber(s) {
+  let t = String(s).replace(/[\s$]/g, '');
+  if (t === '') return 0;
+  if (t.includes(',') && !t.includes('.') && /^\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
+  t = t.replace(/,/g, '');
+  return /^\d*\.?\d*$/.test(t) && t !== '.' ? Number(t) : NaN;
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const DAY = 86400000;
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+export const dayNumber = (iso) => Math.round(Date.parse(iso) / DAY);
+export const fromDayNumber = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+export const addDays = (iso, n) => fromDayNumber(dayNumber(iso) + n);
+export const showDate = (iso) => iso.split('-').reverse().join('/');
+export const thisMonth = () => today().slice(0, 7);
+export const shiftMonth = (m, n) => {
+  const [y, mo] = m.split('-').map(Number);
+  return new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7);
+};
+export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+  'September', 'October', 'November', 'December'];
+export const monthName = (m) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+
+export const stagePill = (s) => h('span', { class: `pill s-${s}` }, stageName(s));
+export const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase();
+export const avatar = (user) => h('span', { class: 'avatar', title: user.name }, initials(user.name));
+export const options = (list, value) =>
+  list.map(([k, label]) => h('option', { value: k, selected: k === value }, label));
+
+// Swaps content but keeps the cursor, and anything half-typed, in the field being used.
+export function swap(container, ...nodes) {
+  const old = document.activeElement;
+  const key = container.contains(old) ? old.dataset.key : null;
+  container.replaceChildren(...nodes);
+  if (!key) return;
+  const el = container.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  if (!el) return;
+  const typed = old.value !== old.defaultValue;
+  if ('value' in el && typed) {
+    el.value = old.value;
+    el.addEventListener('blur', () => el.dispatchEvent(new Event('change')), { once: true });
+  }
+  el.focus();
+  if (el.select && !typed) el.select();
+}
+
+// A number field that saves when you leave it or press Enter, and restores itself when the save fails.
+export function numberInput({ value, key, label, save, disabled, prefix }) {
+  const input = h('input', {
+    type: 'text', inputMode: 'decimal', class: 'num', defaultValue: value ? String(value) : '',
+    placeholder: '0', 'aria-label': label, data: { key }, disabled, autocomplete: 'off',
+    onfocus: () => input.select(),
+    onkeydown: (e) => { if (e.key === 'Enter') input.blur(); },
+    onchange: async () => {
+      const n = parseNumber(input.value);
+      if (Number.isNaN(n)) { toast('Type a number.', 'error'); input.value = input.defaultValue; return; }
+      if (n === (Number(input.defaultValue) || 0)) return;
+      const before = input.defaultValue;
+      input.defaultValue = String(n);
+      const done = await attempt(() => save(n));
+      if (done === undefined) { input.defaultValue = before; input.value = before; }
+    },
+  });
+  return prefix ? h('span', { class: 'prefixed' }, h('span', { 'aria-hidden': 'true' }, prefix), input) : input;
+}
+
+// Opens a small form. onsubmit gets the values; the dialog stays open with the message if it throws.
+export function dialog({ title, text, fields = [], action, danger, onsubmit }) {
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  const button = h('button', { class: danger ? 'btn danger' : 'btn primary', type: 'submit' }, action);
+  const form = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await onsubmit(Object.fromEntries(new FormData(form)));
+        box.close();
+      } catch (err) { error.textContent = err.message; }
+      button.disabled = false;
+    },
+  },
+  h('h2', {}, title), text && h('p', { class: 'muted' }, text), fields, error,
+  h('div', { class: 'actions' },
+    h('button', { class: 'btn', type: 'button', onclick: () => box.close() }, 'Cancel'), button));
+  const box = h('dialog', { onclose: () => box.remove() }, form);
+  document.body.append(box);
+  box.showModal();
+  return box;
+}
+export const field = (label, control) => h('label', { class: 'field' }, h('span', {}, label), control);

@@ -1,0 +1,95 @@
+import { h } from './util.js';
+
+// Line icons, 16 by 16. Fixed drawings only, never anything a person typed.
+const LINES = {
+  status: '<path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6M3.4 3.4l1.8 1.8M10.8 10.8l1.8 1.8M3.4 12.6l1.8-1.8M10.8 5.2l1.8-1.8"/>',
+  date: '<rect x="2" y="3" width="12" height="11" rx="1.6"/><path d="M2 5.4h12M5 1.6V3M11 1.6V3" stroke-width="2"/>',
+  people: '<circle cx="5.4" cy="5.6" r="2.1" fill="currentColor"/><path d="M1.6 12.6c0-2.4 1.6-3.7 3.8-3.7s3.8 1.3 3.8 3.7z" fill="currentColor"/><circle cx="11" cy="6" r="1.6" fill="currentColor"/><path d="M11 9.3c2 0 3.4 1.1 3.4 3.3h-2.8" fill="currentColor"/>',
+  list: '<path d="M6 3.8h8M6 8h8M6 12.2h8"/><path d="M2.4 3.8h.6M2.4 8h.6M2.4 12.2h.6" stroke-width="2"/>',
+  relation: '<path d="M3.5 12.5l9-9M5.5 3.5h7v7"/>',
+  assets: '<path d="M9.7 4.2L4.9 9a1.5 1.5 0 0 0 2.1 2.1l5-5a2.9 2.9 0 0 0-4.1-4.1L2.8 7.200a4.200 4.200 0 0 0 6 6l4-4"/>',
+  down: '<path d="M4 6.200l4 4 4-4"/>', up: '<path d="M4 9.800l4-4 4 4"/>', right: '<path d="M6.200 4l4 4-4 4"/>', left: '<path d="M9.800 4l-4 4 4 4"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>', close: '<path d="M4 4l8 8M12 4l-8 8"/>', more: '<path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.200"/>',
+  expand: '<path d="M6.500 6.500L2.800 2.800M2.800 6V2.800H6M9.500 9.500l3.700 3.700M13.200 10v3.200H10"/>',
+  star: '<path d="M8 1.900l1.850 3.900 4.250.550-3.100 2.950.800 4.200L8 11.450 4.200 13.500l.800-4.200L1.900 6.350l4.250-.550z"/>',
+  link: '<path d="M6.800 9.200a2.600 2.600 0 0 0 3.700 0l2.300-2.300a2.600 2.600 0 0 0-3.700-3.700l-.900.900M9.200 6.800a2.600 2.600 0 0 0-3.700 0L3.200 9.100a2.600 2.600 0 0 0 3.700 3.700l.900-.900"/>',
+  comment: '<path d="M2.500 3h11v8H7l-2.800 2.500V11H2.500zM5 5.800h6M5 8.200h4"/>',
+  send: '<path d="M8 13V3.500M4 7.200l4-4 4 4"/>', smile: '<circle cx="8" cy="8" r="6"/><path d="M5.500 9.500c1.200 1.700 3.800 1.700 5 0M6 6.200h.01M10 6.200h.01"/>',
+  trash: '<path d="M2.800 4.300h10.400M6 4V2.500h4V4M4.200 4.300l.6 9.200h6.400l.6-9.200"/>', file: '<path d="M4 1.800h5l3 3v9.400H4zM9 1.800v3h3"/>',
+  text: '<path d="M3 3.300h10M8 3.300v9.700"/>', clear: '<path d="M2.500 3.300h8M6.500 3.300L5 12.700M9.500 9.500l4 4M13.500 9.500l-4 4"/>',
+  b: '<path d="M4.500 2.800h4.200a2.500 2.500 0 0 1 0 5H4.500zM4.500 7.800h4.900a2.700 2.700 0 0 1 0 5.400H4.500z" stroke-width="1.900"/>', i: '<path d="M6.500 3h5M4.500 13h5M9.500 3l-3 10"/>',
+  u: '<path d="M4.300 2.500V7.500a3.700 3.700 0 0 0 7.400 0v-5M3.500 13.700h9"/>',
+  s: '<path d="M11.500 4.800C11 3.400 9.700 2.700 8 2.700c-2 0-3.500 1-3.500 2.500 0 1.300 1 2 3.500 2.600M4.300 10.600c.4 1.700 1.800 2.700 3.800 2.700 2.200 0 3.600-1 3.600-2.700 0-.600-.200-1.100-.500-1.500M2 8h12"/>',
+  c: '<path d="M5 4.500L1.800 8 5 11.500M11 4.500L14.200 8 11 11.500M9.200 3L6.800 13"/>',
+  ul: '<path d="M6.500 4.500h7M6.500 11.500h7"/><path d="M3 4.500h.01M3 11.500h.01" stroke-width="3"/>', ol: '<path d="M7 4.500h6.500M7 11.500h6.500M2.500 3.200l1-.500v3.500M2.400 10.200c.300-.900 2-.800 1.900.200 0 .700-1.900 1.600-1.900 2.400h2"/>',
+  todo: '<rect x="2.500" y="2.500" width="11" height="11" rx="1.500"/><path d="M5.200 8.200l2 2 3.700-4.200"/>', quote: '<path d="M3 3v10M6.500 4.500h7M6.500 8h7M6.500 11.500h4"/>',
+};
+const svg = (inside, size, attrs) => {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg viewBox="0 0 ${size} ${size}" aria-hidden="true" ${attrs}>${inside}</svg>`;
+  return t.content.firstChild;
+};
+export function icon(name) {
+  if (name === 'p') return icon('text');
+  if (/^h[1-4]$/.test(name)) return h('span', { class: 'ico-h', 'aria-hidden': 'true' }, 'H', h('sub', {}, name[1]));
+  return svg(LINES[name], 16, 'class="ico" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"');
+}
+
+// Big page icons, like the brush in Notion.
+const SHAPES = {
+  brush: '<path d="M12 1.500a4.300 4.300 0 0 1 4.300 4.300c0 1.500-.900 2.600-1.300 3.700h1.600a3.200 3.200 0 0 1 3.200 3.200V14H4.200v-1.300a3.200 3.200 0 0 1 3.200-3.200H9c-.400-1.100-1.300-2.200-1.300-3.700A4.300 4.300 0 0 1 12 1.500zM4 15.600h16l1.500 7H8.200v-2.800H7l-.500 2.800h-4z"/>',
+  film: '<path d="M3 4h18v16H3zm2 2v2h2V6zm0 5v2h2v-2zm0 5v2h2v-2zM17 6v2h2V6zm0 5v2h2v-2zm0 5v2h2v-2zM9 6v5h6V6zm0 7v5h6v-5z" fill-rule="evenodd"/>',
+  cube: '<path d="M12 1.500l9 4.900-9 4.900-9-4.900zM2.300 8l8.900 4.900v9.600L2.300 17.600zM21.700 8v9.600l-8.900 4.900v-9.600z"/>',
+  diamond: '<path d="M6 3h12l4.500 6L12 22 1.500 9zm1 2L4.500 8.500h4.300L10.500 5zm6.500 0l1.700 3.500h4.300L17 5z" fill-rule="evenodd"/>',
+  screen: '<path d="M2 3h20v14h-8v2.500h3.500v2h-11v-2H10V17H2z"/>',
+  pen: '<path d="M16.500 2.300l5.200 5.200L8.300 20.900 1.800 22.200l1.300-6.500z"/>',
+  music: '<path d="M8 4l13-2.500v15a3.500 3.500 0 1 1-2.500-3.300V7L10.500 8.500v10A3.500 3.500 0 1 1 8 15.200z"/>',
+  image: '<path d="M2 3.500h20v17H2zm3.500 13.500h13L14 9.500l-3.800 5-2-2.300zM8 6.500a1.700 1.700 0 1 0 0 3.400 1.700 1.700 0 0 0 0-3.400z" fill-rule="evenodd"/>',
+  bolt: '<path d="M14 1L4 13.500h6.500L9 23l11-13.500h-7z"/>',
+  flag: '<path d="M4 2h2.200v1.500H20L17 8.500l3 5H6.200V22H4z"/>',
+  star: '<path d="M12 1.500l3.200 6.800 7.300.900-5.400 5.100 1.400 7.300L12 18l-6.500 3.600 1.400-7.300L1.500 9.200l7.300-.900z"/>',
+  heart: '<path d="M12 21.500C5 16 1.500 12.500 1.500 8.300A5.300 5.300 0 0 1 12 6a5.300 5.300 0 0 1 10.500 2.300c0 4.200-3.500 7.700-10.500 13.200z"/>',
+};
+export const SHAPE_NAMES = Object.keys(SHAPES);
+export const COLORS = { blue: '#2783de', grey: '#a6a299', brown: '#b68a71', orange: '#d9730d', yellow: '#ca9849', green: '#46a171', purple: '#9d68d3', pink: '#d15796', red: '#e56458' };
+export const EMOJI = [...'🔥💎🚀🎬🎨🎧🎮👾🤖💀👑🏆⚡🌊🍩🧩📦💵🛒👕🎤📱💻🌐'];
+export function pageIcon(value) {
+  const [kind, name, color] = value.split(':');
+  if (kind === 'e') return h('span', { class: 'emoji' }, value.slice(2));
+  if (kind === 'i' && SHAPES[name] && COLORS[color]) return svg(SHAPES[name], 24, `fill="${COLORS[color]}"`);
+  return icon('file');
+}
+
+// Puts a pop-up under (or, without room, over) a place on the screen.
+export function place(el, rect) {
+  const { offsetWidth: w, offsetHeight: height } = el;
+  const below = rect.bottom + 6;
+  el.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - w - 8))}px`;
+  el.style.top = `${below + height <= innerHeight - 8 ? below : Math.max(8, rect.top - height - 6)}px`;
+}
+
+let open = null;
+export function closePop() { const o = open; open = null; if (o) { o.box.remove(); o.onClose?.(); } }
+export const popIsOpen = () => !!open;
+
+// A small menu at a button. fill(draw) returns what is inside; call draw to show it anew.
+export function pop(anchor, fill, { onClose, label } = {}) {
+  const again = open?.anchor === anchor;
+  closePop();
+  if (again) return;
+  const rect = anchor.getBoundingClientRect();
+  const box = h('div', { class: 'pop', role: 'dialog', 'aria-label': label });
+  const draw = () => {
+    const typed = box.contains(document.activeElement) && document.activeElement.dataset.key;
+    box.replaceChildren(...[fill(draw)].flat(9).filter(Boolean));
+    if (typed) box.querySelector(`[data-key="${typed}"]`)?.focus();
+    place(box, rect);
+  };
+  open = { box, anchor, onClose };
+  document.body.append(box);
+  draw();
+  box.querySelector('input, button')?.focus();
+}
+document.addEventListener('pointerdown', (e) => {
+  if (open && !open.box.contains(e.target) && !open.anchor.contains(e.target)) closePop();
+}, true);

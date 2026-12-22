@@ -1,0 +1,15 @@
+data/
+dev/
+dist/
+test-data/
+node_modules/
+panel/target/
+runtime/
+*.exe
+*.old
+*.db
+*.pem
+hub.json
+CLAUDE.md
+HANDOFF.md
+.claude/

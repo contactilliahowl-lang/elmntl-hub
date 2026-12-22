@@ -1,0 +1,152 @@
+import { DatabaseSync } from 'node:sqlite';
+import { notesToBody } from './card.js';
+
+// Money is stored in cents and hours in hundredths, so sums never drift.
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  login TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('member','manager','owner')),
+  payment TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires INTEGER NOT NULL
+);
+-- A rate applies from its month onward, until a later row replaces it.
+CREATE TABLE IF NOT EXISTS rates (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  from_month TEXT NOT NULL,
+  cents INTEGER NOT NULL CHECK (cents >= 0),
+  PRIMARY KEY (user_id, from_month)
+);
+CREATE TABLE IF NOT EXISTS projects (
+  id INTEGER PRIMARY KEY,
+  parent_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('not_started','in_progress','in_review','done','frozen')),
+  start TEXT NOT NULL,
+  end TEXT NOT NULL,
+  budget INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  CHECK (end >= start)
+);
+CREATE TABLE IF NOT EXISTS project_members (
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (project_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS hours (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  month TEXT NOT NULL,
+  project_id INTEGER NOT NULL REFERENCES projects(id),
+  hundredths INTEGER NOT NULL CHECK (hundredths > 0),
+  PRIMARY KEY (user_id, month, project_id)
+);
+-- A row here means the month is paid and locked, with rate and payment details as they were.
+CREATE TABLE IF NOT EXISTS paid_months (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  month TEXT NOT NULL,
+  rate INTEGER NOT NULL,
+  payment TEXT NOT NULL,
+  paid_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, month)
+);
+-- user_id set: extra line in that person's report. user_id empty: a studio cost.
+CREATE TABLE IF NOT EXISTS costs (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id),
+  project_id INTEGER REFERENCES projects(id),
+  month TEXT NOT NULL,
+  label TEXT NOT NULL,
+  cents INTEGER NOT NULL CHECK (cents > 0)
+);
+`;
+
+// Version 2: the project card. The old notes become the page text.
+const CARD = `
+ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN type TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE projects ADD COLUMN lead_id INTEGER REFERENCES users(id);
+ALTER TABLE projects ADD COLUMN body TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE projects ADD COLUMN body_rev INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE project_blocks (
+  blocker_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  PRIMARY KEY (blocker_id, blocked_id)
+);
+CREATE TABLE comments (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+-- A link (url) or an uploaded file (its name in data/files).
+CREATE TABLE assets (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  url TEXT,
+  file TEXT,
+  bytes INTEGER
+);
+CREATE TABLE favorites (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, project_id)
+);
+`;
+
+// beforeUpgrade gets a function that writes a copy of the database as it was.
+export function openDb(file, { beforeUpgrade } = {}) {
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
+  const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  if (existing && version < 2) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  db.exec(SCHEMA);
+  // Changes made after the first release. Each one runs once per database.
+  if (version < 1) {
+    db.exec('BEGIN; ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 1; COMMIT;');
+  }
+  if (version < 2) {
+    db.exec('BEGIN');
+    try {
+      db.exec(CARD);
+      const put = db.prepare('UPDATE projects SET body=? WHERE id=?');
+      for (const p of db.prepare("SELECT id, notes FROM projects WHERE notes<>''").all()) put.run(JSON.stringify(notesToBody(p.notes)), p.id);
+      db.exec('PRAGMA user_version = 2; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  const cache = new Map();
+  const stmt = (sql) => {
+    if (!cache.has(sql)) cache.set(sql, db.prepare(sql));
+    return cache.get(sql);
+  };
+  return {
+    all: (sql, ...p) => stmt(sql).all(...p),
+    get: (sql, ...p) => stmt(sql).get(...p),
+    run: (sql, ...p) => stmt(sql).run(...p),
+    tx(fn) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const out = fn();
+        db.exec('COMMIT');
+        return out;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+    backup: (target) => db.prepare('VACUUM INTO ?').run(target),
+    close: () => db.close(),
+  };
+}

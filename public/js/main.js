@@ -1,0 +1,152 @@
+import { api, attempt, avatar, dialog, field, h, toast } from './util.js';
+import { showTimeline } from './timeline.js';
+import { showReports } from './reports.js';
+import { showEarnings } from './earnings.js';
+import { showTeam } from './team.js';
+import { closeCard, openCard, refreshCard } from './card.js';
+import { pageIcon } from './pop.js';
+
+const app = document.getElementById('app');
+const PAGES = {
+  timeline: { label: 'Timeline', roles: ['member', 'manager', 'owner'], show: showTimeline },
+  reports: { label: 'Reports', roles: ['member', 'manager', 'owner'], show: showReports },
+  earnings: { label: 'Earnings', roles: ['owner'], show: showEarnings },
+  team: { label: 'Team', roles: ['owner'], show: showTeam },
+};
+
+function authScreen({ title, text, fields, action, submit }) {
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  const button = h('button', { class: 'btn primary wide', type: 'submit' }, action);
+  const form = h('form', {
+    class: 'auth',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await submit(Object.fromEntries(new FormData(form)));
+        history.replaceState(null, '', '/');
+        await start();
+      } catch (err) { error.textContent = err.message; button.disabled = false; }
+    },
+  }, h('h1', {}, title), text && h('p', { class: 'muted' }, text), fields, error, button);
+  app.replaceChildren(h('main', { class: 'auth-page' }, form));
+  form.querySelector('input')?.focus();
+}
+
+const loginField = () => field('Login', h('input', { name: 'login', required: true, autocomplete: 'username', maxLength: 80 }));
+const newPassword = (label = 'Password, 8 characters or more') =>
+  field(label, h('input', { name: 'password', type: 'password', required: true, minLength: 8, autocomplete: 'new-password' }));
+
+function showLogin() {
+  authScreen({
+    title: 'ELMNTL Studio',
+    fields: [loginField(),
+      field('Password', h('input', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }))],
+    action: 'Sign in',
+    submit: (v) => api('POST', '/login', v),
+  });
+}
+
+function showSetup() {
+  const code = /^#\/setup\/(\w+)/.exec(location.hash)?.[1];
+  if (!code) {
+    window.onhashchange = () => location.reload();
+    app.replaceChildren(h('main', { class: 'auth-page' }, h('div', { class: 'auth' },
+      h('h1', {}, 'Almost ready'),
+      h('p', { class: 'muted' }, 'Open the setup link shown in the app window on the computer that runs it. It creates the owner account.'))));
+    return;
+  }
+  authScreen({
+    title: 'Set up your studio',
+    text: 'This creates the owner account. You add everyone else from Team.',
+    fields: [field('Your name', h('input', { name: 'name', required: true, maxLength: 80, autocomplete: 'name' })), loginField(), newPassword()],
+    action: 'Create studio',
+    submit: (v) => api('POST', '/setup', { ...v, code }),
+  });
+}
+
+const changePassword = () => dialog({
+  title: 'Change password',
+  fields: [
+    field('Current password', h('input', { name: 'current', type: 'password', required: true, autocomplete: 'current-password' })),
+    newPassword('New password, 8 characters or more'),
+  ],
+  action: 'Change password',
+  onsubmit: async (v) => { await api('POST', '/password', v); toast('Password changed.'); },
+});
+
+let refresh = null;
+async function start() {
+  const { needs_setup: needsSetup, me, dev, address } = await api('GET', '/me');
+  if (me) me.address = address; // where the team opens it, for copied links
+  if (needsSetup) return showSetup();
+  if (!me) return showLogin();
+
+  const page = h('main', { id: 'page' });
+  const links = Object.entries(PAGES).filter(([, p]) => p.roles.includes(me.role))
+    .map(([key, p]) => h('a', { href: `#/${key}`, data: { page: key } }, p.label));
+  const favorites = h('div', { class: 'favorites' });
+  const drawFavorites = async () => {
+    const list = (await api('GET', '/projects')).filter((p) => p.favorite);
+    favorites.replaceChildren(...(list.length ? [h('div', { class: 'muted small' }, 'Favorites'), ...list.map((p) => h('button', {
+      title: p.name, onclick: () => openCard(p.id, { me, onChange: () => refresh?.() }),
+    }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name)))] : []));
+  };
+  window.addEventListener('favorites', () => attempt(drawFavorites));
+  attempt(drawFavorites);
+  app.replaceChildren(h('div', { class: 'shell' },
+    h('nav', { class: 'side', 'aria-label': 'Main' },
+      h('div', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), h('span', {}, 'ELMNTL Studio'), dev && h('span', { class: 'dev-tag' }, 'DEV')),
+      h('div', { class: 'links' }, links),
+      favorites,
+      h('div', { class: 'account' }, avatar(me),
+        h('div', {}, h('div', { class: 'account-name' }, me.name), h('div', { class: 'muted small' }, me.role)),
+        h('button', { class: 'link', onclick: changePassword }, 'Password'),
+        h('button', {
+          class: 'link',
+          onclick: () => attempt(async () => { await api('POST', '/logout'); location.hash = ''; location.reload(); }),
+        }, 'Sign out'))),
+    page));
+
+  let run = 0;
+  const go = async () => {
+    let [, key = 'timeline', ...rest] = location.hash.split('/');
+    if (key === 'project') key = 'timeline'; else if (key === 'timeline') rest = []; // #/project/12 opens that card
+    const def = PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
+    for (const a of links) {
+      if (PAGES[a.dataset.page] === def) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    document.title = `${def.label} · ELMNTL Studio`;
+    await closeCard();
+    refresh = null;
+    const mine = ++run;
+    // Each page draws into its own box, so a slow page cannot land on top of a newer one.
+    const box = h('div', { class: 'page-box' });
+    try {
+      const again = await def.show(box, { me, args: rest });
+      if (mine !== run) return;
+      page.replaceChildren(box);
+      box.dispatchEvent(new Event('shown'));
+      refresh = again;
+    } catch (e) {
+      if (mine === run) page.replaceChildren(h('div', { class: 'empty' }, h('p', {}, e.message), h('button', { class: 'btn', onclick: go }, 'Try again')));
+    }
+  };
+  window.onhashchange = go;
+  await go();
+}
+
+// Shows you as online in the server panel, and signs this page out if you were removed.
+let signedIn = false;
+setInterval(async () => {
+  const state = await api('GET', '/me').catch(() => null);
+  if (state?.me) signedIn = true;
+  else if (state && signedIn) location.reload();
+}, 60_000);
+
+// Picks up teammates' changes when you come back to the window.
+window.addEventListener('focus', () => { if (refresh) attempt(refresh); attempt(async () => refreshCard()); });
+
+start().catch((e) => app.replaceChildren(h('main', { class: 'auth-page' }, h('div', { class: 'auth' },
+  h('p', {}, e.message), h('button', { class: 'btn', onclick: () => location.reload() }, 'Try again')))));

@@ -1,0 +1,75 @@
+# ELMNTL Hub: guide
+
+Timeline, monthly reports, roles and studio earnings. Runs on your own PC, in the browser.
+
+## Start
+
+Open `ELMNTL Hub Server.exe` ([newest version](https://github.com/contactilliahowl-lang/elmntl-hub/releases/latest/download/ELMNTL-Hub-Server.exe)). It has everything inside, so nothing needs installing. Keep it in a folder of its own: it puts `data` (your studio) and `runtime` (its unpacked program) next to itself.
+
+- **Open Hub** opens the app in the browser. The first time, that button creates the owner account.
+- **Let the team connect from the same network** lets people in the office in, at the address shown. The connection is not encrypted, so use it only on a network you trust. If Windows asks about Node.js, allow private networks only.
+- **Let the team connect from anywhere** gives you a secure web address (see below).
+- **Update to V...** appears when there is a new version. Your data stays, and a copy is made first if its format changes.
+- **Members** shows who is online and can remove someone. **Backups** makes one on the spot.
+- Closing the window keeps the server running. Its icon is by the clock; **Quit server** stops it.
+
+`start.bat` and `start-for-team.bat` still start the same app and data without the panel. They need Node.js 24 or newer. Use one way at a time.
+
+To use another port, quit the server and change `port` in `data/hub.json`.
+
+## The address from anywhere
+
+It uses [Tailscale](https://tailscale.com) Funnel, which is free. Only the PC with the server needs it; teammates just open the address. No router settings are changed.
+
+1. Install Tailscale on this PC and sign in.
+2. In the server window, tick **Let the team connect from anywhere**. Tailscale asks once to allow it: press **Allow it**.
+3. Copy the address, `https://elmntl-hub....ts.net`, and send it to the team. The first time it can take 10 minutes to work.
+
+The PC has to be on and awake. Anyone with the address can open the sign-in page, so use strong passwords. Wrong passwords are limited.
+
+## Your data
+
+Everything is in the `data` folder:
+
+- `data/studio.db` is the whole database.
+- `data/backups` gets one copy per day the app runs, and keeps the last 14. Backups made by hand are kept until you delete them. Copy this folder to another disk now and then.
+
+To restore, stop the app and replace `studio.db` with a backup renamed to `studio.db`.
+
+## How the rules work
+
+- A tagged project appears in a person's report in every month it runs. Being tagged on a subtask counts too.
+- Price = hours x that month's rate. A new rate applies from the month you set it, onward.
+- Marking a month as paid locks its hours, rate and payment method. An owner can unlock it.
+- Profit = budget - people - extra costs. A project counts in the period it ends.
+
+| | Member | Manager | Owner |
+|---|---|---|---|
+| See the timeline and own report | yes | yes | yes |
+| Edit projects | | yes | yes |
+| Comment on projects | yes | yes | yes |
+| See and set budgets | | | yes |
+| Edit members' hours, rates, extras | | yes | yes |
+| Edit managers' and owners' reports | | | yes |
+| Mark as paid, earnings, team | | | yes |
+
+## Move to a server
+
+1. Stop the app and copy this folder, including `data`, to the server. Install Node.js 24 or newer there.
+2. Run `node server/index.js` as a service, with `SECURE_COOKIES=1`.
+3. Put a web server with HTTPS (Caddy or nginx, for example) in front, passing traffic to `127.0.0.1:4600`. Do not expose port 4600 itself.
+
+Settings, all optional: `PORT` (4600), `HOST` (127.0.0.1), `DATA_DIR` (`data`), `SECURE_COOKIES` (use 1 with HTTPS), `SETUP_CODE` (first start only).
+
+Files uploaded to projects are in `data/files`. The backups do not include them, so copy the whole `data` folder to keep everything.
+
+## Dev build and public build
+
+- `dev.ps1` builds the code in this folder and opens it as **ELMNTL Hub DEV** on port 4601, with a copy of the studio in `dev`. It never updates itself and is never public. `-Fresh` takes a new copy.
+- `release.ps1 -Version 1.2.1 -Notes "What changed"` publishes a version on GitHub. Running Hubs offer it within 10 minutes. Updates are signed with a key in the user's folder (`.elmntl-hub-release-key.pem`): keep a copy of it somewhere safe, because without it no running Hub accepts an update.
+
+The app is in `server` and `public`, the server window in `panel`. Building needs Node.js 24+, Rust (GNU toolchain) and the GitHub CLI for releases.
+
+## Tests
+
+`npm test`
