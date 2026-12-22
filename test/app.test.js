@@ -359,6 +359,37 @@ test('files upload, download and go away with their project', async () => {
   assert.equal((await as.manager('POST', `/api/projects/${(await project()).id}/links`, { url: 'javascript:1' })).status, 400);
 });
 
+test('photos live in the text, not under Assets', async () => {
+  const before = readdirSync(filesDir).length;
+  const [p, q] = [await project(), await project()];
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login: 'manager', password: PW }),
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const up = (name) => fetch(`${base}/api/projects/${p.id}/photos`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': name }, body: 'pixels',
+  });
+  assert.equal((await up('page.html')).status, 400);
+  const { file } = await (await up('photo.png')).json();
+  const row = (...p) => [{ t: 'photos', s: [], p }];
+  const photo = { f: file, w: 40, h: 30 };
+  const put = (id, body) => as.manager('PUT', `/api/projects/${id}/body`, { rev: 0, body });
+  for (const bad of [[], [photo, photo, photo, photo], [{ ...photo, f: '../studio.db' }], [{ ...photo, w: 0 }]]) assert.equal((await put(p.id, row(...bad))).status, 400);
+  ok(await put(p.id, row(photo, { ...photo, extra: 1 })));
+  const card = ok(await as.manager('GET', `/api/projects/${p.id}`));
+  assert.deepEqual([card.body, card.assets], [row(photo, photo), []]);
+  const got = await fetch(`${base}/api/photos/${file}`, { headers: { cookie } });
+  assert.deepEqual([await got.text(), got.headers.get('content-type')], ['pixels', 'image/png']);
+  assert.match(got.headers.get('cache-control'), /immutable/);
+  assert.equal((await fetch(`${base}/api/photos/${file}`)).status, 401);
+  // Copied into another project, it outlives the first one.
+  ok(await put(q.id, row(photo)));
+  ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+  assert.equal((await fetch(`${base}/api/photos/${file}`, { headers: { cookie } })).status, 200);
+  ok(await as.owner('DELETE', `/api/projects/${q.id}`));
+  assert.equal(readdirSync(filesDir).length, before);
+});
+
 test('a report lists its months, and tasks can have their own price and note', async () => {
   const { id } = ok(await as.owner('POST', '/api/users', { name: 'Ann', login: 'ann', password: PW, role: 'member', rate: 10 }));
   const p = await project({ start: '2025-11-20', end: '2026-01-05', budget: 1000, members: [id] });

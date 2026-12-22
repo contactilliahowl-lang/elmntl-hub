@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 8) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 9) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -270,6 +270,8 @@ export function openDb(file, { beforeUpgrade } = {}) {
       throw e;
     }
   }
+  // Version 9: photos in the page text are kept like assets, but not listed under Assets.
+  if (version < 9) db.exec('BEGIN; ALTER TABLE assets ADD COLUMN photo INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 9; COMMIT;');
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, db.prepare(sql));

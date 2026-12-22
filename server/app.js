@@ -6,7 +6,7 @@ import {
   checkPassword, COOKIE, createLimiter, currentUser, endSession, hashPassword, safeEqual, startSession,
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
-import { cleanBody, createFiles, safeLink } from './card.js';
+import { cleanBody, createFiles, isImage, safeLink } from './card.js';
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
@@ -18,6 +18,7 @@ const TYPES = {
 const STAGES = ['not_started', 'in_progress', 'in_review', 'done', 'frozen'];
 const ROLES = ['member', 'manager', 'owner'];
 const MAX_FILE = 1024 ** 3;
+const MAX_PHOTO = 50 * 1024 ** 2;
 const SENT = Symbol('the answer was already sent');
 
 class Fail extends Error {
@@ -242,7 +243,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       ...(me.role === 'owner' && !parentId ? { monthly: isMonthly(id) } : {}),
       blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=?', id).map((x) => x.id),
       blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=?', id).map((x) => x.id),
-      assets: db.all('SELECT id, name, url, bytes FROM assets WHERE project_id=? ORDER BY id', id),
+      assets: db.all('SELECT id, name, url, bytes FROM assets WHERE project_id=? AND photo=0 ORDER BY id', id),
       comments: db.all(`SELECT c.id, c.text, c.created_at, c.user_id, u.name AS user_name FROM comments c
         JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.id`, id)
         .map((c) => ({ ...c, can_delete: c.user_id === me.id || me.role === 'owner' })),
@@ -356,6 +357,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
         'People are paid for this project in their reports, so deleting it would change their pay. Clear those prices first, or archive it.');
       need(!db.get('SELECT 1 FROM costs WHERE project_id=?', p.id), 409,
         'This project has costs. Remove them first, or archive it.');
+      // A photo that was copied into another project's text moves there.
+      for (const a of db.all('SELECT a.id, a.file FROM assets a JOIN projects p ON p.id=a.project_id WHERE a.photo=1 AND (p.id=? OR p.parent_id=?)', p.id, p.id)) {
+        const other = db.get('SELECT id FROM projects WHERE id<>? AND parent_id IS NOT ? AND instr(body, ?)', p.id, p.id, a.file);
+        if (other) db.run('UPDATE assets SET project_id=? WHERE id=?', other.id, a.id);
+      }
       const list = db.all(`SELECT a.file FROM assets a JOIN projects p ON p.id=a.project_id
         WHERE a.file IS NOT NULL AND (p.id=? OR p.parent_id=?)`, p.id, p.id);
       db.run('DELETE FROM projects WHERE id=?', p.id);
@@ -418,6 +424,29 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     } catch (e) { await files.remove([saved.id]); throw e; } // (the project was deleted meanwhile)
     return card(me, id);
   }, 'upload');
+  // Photos in the text. Their address never shows anything else, so browsers may keep them.
+  route('POST', '/api/projects/:id/photos', 'manager', async ({ params, req }) => {
+    const { id } = findProject(params.id);
+    const name = req.headers['x-file-name'] || '';
+    need(isImage(name) && name.length < 100, 400, 'Only photos can be added here.');
+    const saved = await files.save(req, MAX_PHOTO).catch((e) => {
+      throw e.tooBig ? new Fail(413, 'That photo is over 50 MB.') : e;
+    });
+    try {
+      db.run('INSERT INTO assets (project_id, name, file, bytes, photo) VALUES (?,?,?,?,1)', id, name, saved.id, saved.bytes);
+    } catch (e) { await files.remove([saved.id]); throw e; }
+    return { file: saved.id };
+  }, 'upload');
+  route('GET', '/api/photos/:file', 'member', async ({ params, res }) => {
+    const a = db.get('SELECT * FROM assets WHERE file=? AND photo=1', params.file);
+    need(a, 404, 'That photo was not found.');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    await files.send(res, a).catch(() => {
+      res.setHeader('Cache-Control', 'no-store');
+      throw new Fail(404, 'That photo is missing from the data folder.');
+    });
+    return SENT;
+  });
   const findAsset = (id) => {
     const a = db.get('SELECT * FROM assets WHERE id=?', Number(id) || 0);
     need(a, 404, 'That file was not found.');

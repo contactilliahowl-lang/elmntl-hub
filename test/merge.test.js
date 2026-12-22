@@ -78,3 +78,22 @@ test('everyone ends with the same text and nobody loses a line', () => {
     assert.equal(letters(all), letters(`start heremiddleend${words.join('')}`), `round ${round}`);
   }
 });
+
+test('rows of photos are kept whole, and no letters end up in them', () => {
+  const row = (...ids) => ({ t: 'photos', s: [], p: ids.map((f) => ({ f, w: 4, h: 3 })) });
+  const seen = (blocks) => blocks.map((b) => (b.p ? b.p.map((x) => x.f).join('+') : textOf(b.s)));
+  const both = (base, mine, theirs) => {
+    const r = merge(base, mine, theirs);
+    for (const b of r.blocks) if (b.p) assert.deepEqual(b.s, []);
+    for (const [text, move] of [[mine, r.mine], [theirs, r.theirs]]) {
+      text.forEach((b, i) => { for (const o of [0, textOf(b.s).length]) { const at = move({ i, o }); assert.ok(at.i >= 0 && r.blocks[at.i], JSON.stringify(at)); } });
+    }
+    return seen(r.blocks);
+  };
+  assert.deepEqual(both(doc('a', 'b'), doc('a', row('1'), 'b'), doc('a', 'bc')), ['a', '1', 'bc']);
+  assert.deepEqual(both(doc('a', row('1')), doc('a', row('1', '2')), doc('ab', row('1'))), ['ab', '1+2']);
+  assert.deepEqual(both(doc(''), doc(row('1')), doc('x')), ['1', 'x']);
+  assert.deepEqual(both(doc('a', row('1')), doc(row('1')), doc('ax', row('1'))), ['x', '1']);
+  const twice = both(doc(row('1')), doc(row('1', '2')), doc(row('1', '3')));
+  for (const id of ['1+2', '1+3']) assert.ok(twice.includes(id));
+});

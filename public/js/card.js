@@ -5,6 +5,7 @@ import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, face, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
 import { createTalk } from './talk.js';
+import { isPhoto, savePhoto } from './photos.js';
 
 let current = null;
 export const closeCard = () => current?.close();
@@ -382,7 +383,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       const { rev } = await api('PUT', `/projects/${p.id}/body`, { rev: p.rev, body: sending, caret: editor.caret() });
       saved(rev);
       unsure = false;
-      showSaved('');
+      if (!editor.uploading()) showSaved('');
       return false;
     } catch (e) {
       dirty = true;
@@ -408,6 +409,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const editor = canEdit && createEditor({
     blocks: p.body,
     label: 'Project text',
+    savePhoto: (file, progress) => savePhoto(p.id, file, progress),
+    onUpload: (t) => { touched = true; showSaved(t); },
     onChange: () => {
       touched = true;
       dirty = true;
@@ -477,7 +480,13 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const card = h('article', {
     class: 'peek', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
-    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); uploadAll([...e.dataTransfer.files]); } },
+    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
+    onpaste: (e) => { // with nothing being written, a pasted photo goes to the end of the text
+      const photos = [...e.clipboardData.files].filter(isPhoto);
+      if (!editor || !photos.length || e.target.closest('input, textarea, .text')) return;
+      e.preventDefault();
+      editor.addPhotos(photos);
+    },
   }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, page), fileInput);
   const wrap = h('div', { class: 'peek-wrap', onpointerdown: (e) => { if (e.target === wrap && !popIsOpen()) closeCard(); } }, card, editor && editor.popups);
 
@@ -494,13 +503,13 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     if (before?.isConnected) before.focus({ preventScroll: true });
   };
   current = {
-    unsaved: () => dirty || !!busy || nameDirty,
+    unsaved: () => editor?.uploading?.() || dirty || !!busy || nameDirty,
     save: () => { sendName(); saveText(); },
     // Answers false when the text could not be saved, and then the card stays.
     async close() {
       closePop();
       if (card.contains(document.activeElement)) document.activeElement.blur(); // leaving the name saves it
-      if (canEdit) { await sendName(); await saveText(); }
+      if (canEdit) { await sendName(); await editor.settled(); await saveText(); }
       if (dirty) { toast('The text is not saved yet, so the card stays open.', 'error'); return false; }
       if (current?.id !== p.id) return true;
       const unused = !touched && !uploads.length;

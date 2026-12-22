@@ -3,6 +3,7 @@ import { fadeOut, h } from './util.js';
 // Line icons, 16 by 16. Fixed drawings only, never anything a person typed.
 const LINES = {
   status: '<path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6M3.4 3.4l1.8 1.8M10.8 10.8l1.8 1.8M3.4 12.6l1.8-1.8M10.8 5.2l1.8-1.8"/>',
+  photos: '<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><circle cx="5.6" cy="6" r="1.1"/><path d="M2.4 12l3.4-3.2 2.2 2 2.800-3 3 3"/>',
   date: '<rect x="2" y="3" width="12" height="11" rx="1.6"/><path d="M2 5.4h12M5 1.6V3M11 1.6V3" stroke-width="2"/>',
   people: '<circle cx="5.4" cy="5.6" r="2.1" fill="currentColor"/><path d="M1.6 12.6c0-2.4 1.6-3.7 3.8-3.7s3.8 1.3 3.8 3.7z" fill="currentColor"/><circle cx="11" cy="6" r="1.6" fill="currentColor"/><path d="M11 9.3c2 0 3.4 1.1 3.4 3.3h-2.8" fill="currentColor"/>',
   list: '<path d="M6 3.8h8M6 8h8M6 12.2h8"/><path d="M2.4 3.8h.6M2.4 8h.6M2.4 12.2h.6" stroke-width="2"/>',

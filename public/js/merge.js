@@ -5,11 +5,14 @@ import { lengthOf, textOf } from './text.js';
 const MARKS = ['b', 'i', 'u', 's', 'c', 'a', 'o'];
 const MAX_STEPS = 800; // past this many differences, the changed part is taken as rewritten
 
+// A row of photos is one piece that is only ever kept, added or taken out whole. It holds no letters.
+const rowId = (type) => (type.p ? `photos ${type.p.map((x) => x.f).join(' ')}` : null);
+
 const whole = (blocks) => (blocks.length ? blocks : [{ t: 'p', s: [] }]);
 function toTokens(blocks) {
   const out = [];
   for (const { s, ...type } of whole(blocks)) {
-    out.push({ x: null, style: type, id: `${type.t} ${type.d || 0}` });
+    out.push({ x: rowId(type), block: true, style: type, id: `${type.t} ${type.d || 0}` });
     for (const { x, ...style } of s) {
       const id = JSON.stringify(MARKS.map((m) => style[m] || 0));
       for (const c of x) out.push({ x: c, style, id });
@@ -20,8 +23,9 @@ function toTokens(blocks) {
 function toBlocks(tokens) {
   const out = [];
   let last = null;
-  for (const { x, style, id } of tokens) {
-    if (x === null) { out.push({ ...style, s: [] }); last = null; continue; }
+  for (const { x, block, style, id } of tokens) {
+    if (block) { out.push({ ...style, s: [] }); last = null; continue; }
+    if (!out.length || out.at(-1).p) out.push({ t: 'p', s: [] }); // letters whose line is gone
     if (last === id) out.at(-1).s.at(-1).x += x;
     else { out.at(-1).s.push({ ...style, x }); last = id; }
   }
@@ -71,16 +75,21 @@ const startsWith = (list, start) => start.length > 0 && start.length <= list.len
 // Places in the text are { i: block, o: letters into it }.
 function toIndex(tokens, { i, o }) {
   let n = 0;
-  for (let block = -1; n < tokens.length; n++) if (tokens[n].x === null && ++block === i) break;
+  for (let block = -1; n < tokens.length; n++) if (tokens[n].block && ++block === i) break;
   if (n >= tokens.length) return tokens.length;
   n++;
-  for (let left = o; left > 0 && n < tokens.length && tokens[n].x !== null; n++) left -= tokens[n].x.length;
+  for (let left = o; left > 0 && n < tokens.length && !tokens[n].block; n++) left -= tokens[n].x.length;
   return n;
 }
 function toPlace(tokens, n) {
   let i = -1;
   let o = 0;
-  for (const { x } of tokens.slice(0, Math.max(1, n))) if (x === null) { i++; o = 0; } else o += x.length;
+  let bare = true;
+  for (const { x, block, style } of tokens.slice(0, Math.max(1, n))) {
+    if (block) { i++; o = 0; bare = !!style.p; continue; }
+    if (bare) { i++; o = 0; bare = false; }
+    o += x.length;
+  }
   return { i, o };
 }
 

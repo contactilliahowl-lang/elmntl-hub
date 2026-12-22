@@ -345,6 +345,27 @@ button.main-value:hover, .value.can:hover, .prop-label:hover, .empty-button:hove
 .editing .b-h3.empty::after { content: "Heading 3"; }
 .editing .b-h4.empty::after { content: "Heading 4"; }
 
+/* Photos in the text */
+.b-photos { padding: 6px 0; caret-color: transparent; }
+.photo-row { position: relative; display: flex; gap: 8px; user-select: none; }
+.photo { position: relative; min-width: 0; border-radius: 6px; background: #ffffff0a; cursor: zoom-in; transition: opacity var(--t) var(--ease); }
+.photo img { -webkit-user-drag: none; display: block; width: 100%; height: 100%; border-radius: 6px; object-fit: cover; }
+.b-photos.on .photo { box-shadow: 0 0 0 2px #2783de; }
+.photo-tool { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: #131315cc; color: #fff; opacity: 0; transition: opacity var(--t) var(--ease), background var(--t) var(--ease); }
+.photo-tool:hover { background: #33353c; }
+.photo-add { top: auto; bottom: 6px; }
+.photo:hover .photo-tool, .photo-row:hover .photo-add, .photo-tool:focus-visible { opacity: 1; }
+.b.at-top::after, .b.at-bottom::after, .photo.at-left::after, .photo.at-right::after { content: ""; position: absolute; border-radius: 2px; background: #2783de; pointer-events: none; }
+.editing .b.at-top::after, .editing .b.at-bottom::after { content: ""; left: 0; right: 0; height: 3px; }
+.editing .b.at-top::after { top: -2px; bottom: auto; }
+.editing .b.at-bottom::after { top: auto; bottom: -2px; }
+.photo.at-left::after, .photo.at-right::after { top: 0; bottom: 0; width: 3px; }
+.photo.at-left::after { left: -6px; }
+.photo.at-right::after { right: -6px; }
+.photo-view { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 24px; border: 0; background: none; cursor: zoom-out; }
+.photo-view[open] { display: grid; place-items: center; }
+.photo-view img { max-width: calc(100vw - 48px); max-height: calc(100dvh - 48px); border-radius: 6px; }
+
 /* Pop-ups */
 .pop {
   position: fixed; z-index: 30; min-width: 210px; max-width: min(340px, calc(100vw - 16px)); padding: 6px; border-radius: 10px;
@@ -589,7 +610,7 @@ dialog > * + * { margin-top: 12px; }
   .peek-page { width: calc(100% - 32px); }
   .peek .peek-title { font-size: 30px; line-height: 38px; }
   .prop-label { width: 116px; }
-  .asset .tool, .comment .tool { opacity: 1; }
+  .asset .tool, .comment .tool, .photo-tool { opacity: 1; }
 }
 
 /* Movement. Things that open start from @starting-style, and .leaving takes them away (fadeOut in util.js). */

@@ -23,6 +23,13 @@ export function cleanBody(v) {
   if (!Array.isArray(v) || v.length > 5000) return null;
   const out = [];
   for (const block of v) {
+    if (block?.t === 'photos') {
+      const good = Array.isArray(block.p) && block.p.length > 0 && block.p.length <= 3
+        && block.p.every((x) => /^[0-9a-f]{32}$/.test(x?.f) && [x.w, x.h].every((n) => Number.isInteger(n) && n > 0 && n < 100_000));
+      if (!good) return null;
+      out.push({ t: 'photos', s: [], p: block.p.map(({ f, w, h }) => ({ f, w, h })) });
+      continue;
+    }
     if (!block || !BLOCKS.includes(block.t) || !Array.isArray(block.s)) return null;
     const spans = [];
     for (const span of block.s) {
@@ -44,6 +51,8 @@ export const notesToBody = (notes) =>
   (notes.trim() ? notes.trimEnd().split(/\r?\n/).map((x) => ({ t: 'p', s: x ? [{ x }] : [] })) : []);
 
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+
+export const isImage = (name) => extname(name).toLowerCase() in IMAGES;
 
 export function createFiles(dir) {
   mkdirSync(dir, { recursive: true });
