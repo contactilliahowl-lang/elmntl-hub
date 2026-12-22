@@ -22,6 +22,7 @@ export async function showTimeline(box, { me, args }) {
   let last = 0;
   let rows = [];
   let dragging = false;
+  let missed = false; // others changed something during a drag
 
   const months = h('div', { class: 'tl-months' });
   const days = h('div', { class: 'tl-days' });
@@ -135,6 +136,7 @@ export async function showTimeline(box, { me, args }) {
       bar.removeEventListener('pointerup', finish);
       bar.removeEventListener('pointercancel', finish);
       dragging = false;
+      if (missed) { missed = false; attempt(load); }
       if (ev.type === 'pointercancel') { draw(); return; }
       if (!moved) { open(p); return; }
       if (start !== p.start || end !== p.end) {
@@ -277,8 +279,9 @@ export async function showTimeline(box, { me, args }) {
   }
 
   async function load() {
-    if (dragging) return;
+    if (dragging) { missed = true; return; }
     const [p, u] = await Promise.all([api('GET', '/projects'), api('GET', '/users')]);
+    if (dragging) { missed = true; return; }
     projects = p;
     users = new Map(u.map((x) => [x.id, x]));
     draw();

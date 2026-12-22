@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkPassword, COOKIE, createLimiter, currentUser, endSession, hashPassword, safeEqual, startSession,
 } from './auth.js';
+import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, safeLink } from './card.js';
 import { buildEarnings, buildReport, setRate } from './money.js';
 
@@ -19,7 +20,7 @@ const MAX_FILE = 1024 ** 3;
 const SENT = Symbol('the answer was already sent');
 
 class Fail extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, more) { super(message); this.status = status; this.more = more; }
 }
 const need = (ok, status, message) => { if (!ok) throw new Fail(status, message); };
 
@@ -70,7 +71,9 @@ function visitor(req) {
 export function createApp({ db, setupCode, filesDir, secureCookies = false, publicUrl = () => null }) {
   const files = createFiles(filesDir);
   const limiter = createLimiter();
+  const live = createLive((req) => currentUser(db, req));
   const routes = [];
+  // kind: 'upload' takes a file, 'quiet' changes nothing that other people see.
   const route = (method, path, access, fn, kind) => {
     const pattern = new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`);
     routes.push({ method, pattern, access, fn, kind });
@@ -137,7 +140,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     });
     session(req, res, id);
     return { ok: true };
-  });
+  }, 'quiet');
 
   let nobody; // Checked for unknown logins, so the time taken doesn't tell who exists.
   route('POST', '/api/login', 'public', async ({ req, body, res }) => {
@@ -152,13 +155,13 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     forgive();
     session(req, res, u.id);
     return { ok: true };
-  });
+  }, 'quiet');
 
   route('POST', '/api/logout', 'member', ({ req, res }) => {
     endSession(db, req);
     res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
     return { ok: true };
-  });
+  }, 'quiet');
 
   route('POST', '/api/password', 'member', async ({ me, body, res }) => {
     need(typeof body.current === 'string' && (await checkPassword(body.current, me.password)), 400,
@@ -314,14 +317,17 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   }));
 
   // rev says which version was edited, so two people writing at once can't wipe each other's text.
-  route('PUT', '/api/projects/:id/body', 'manager', ({ params, body }) => db.tx(() => {
+  route('PUT', '/api/projects/:id/body', 'manager', ({ req, params, body }) => {
     const p = findProject(params.id);
     const clean = cleanBody(body.body);
     need(clean, 400, 'That text could not be read.');
-    need(body.rev === p.body_rev, 409, 'Someone else changed this text while you were writing.');
-    db.run('UPDATE projects SET body=?, body_rev=body_rev+1 WHERE id=?', JSON.stringify(clean), p.id);
-    return { rev: p.body_rev + 1 };
-  }));
+    // The page joins the newer text with its own and tries again.
+    if (body.rev !== p.body_rev) throw new Fail(409, 'Someone else changed this text.', { rev: p.body_rev, body: JSON.parse(p.body) });
+    const rev = p.body_rev + 1;
+    db.run('UPDATE projects SET body=?, body_rev=? WHERE id=?', JSON.stringify(clean), rev, p.id);
+    live.text(p.id, { rev, body: clean, by: pageOf(req), caret: cleanCaret(body.caret) });
+    return { rev };
+  }, 'quiet');
 
   route('PUT', '/api/projects/:id/budget', 'owner', ({ params, body }) => {
     const p = findProject(params.id);
@@ -352,7 +358,20 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     if (body.on) db.run('INSERT OR IGNORE INTO favorites VALUES (?,?)', me.id, id);
     else db.run('DELETE FROM favorites WHERE user_id=? AND project_id=?', me.id, id);
     return { ok: true };
+  }, 'quiet');
+
+  // ---------- live ----------
+  const pageOf = (req) => (/^\w{16,40}$/.exec(req.headers['x-page'] || '')?.[0] ?? null);
+  route('GET', '/api/live', 'member', ({ me, req, res }) => {
+    const id = /[?&]page=(\w{16,40})$/.exec(req.url)?.[1];
+    need(id && live.open(id, me, req, res), 400, 'That page is not valid.');
+    return SENT;
   });
+  route('POST', '/api/live/here', 'member', ({ me, req, body }) => {
+    const p = body.project === null ? null : findProject(body.project);
+    const on = live.here(pageOf(req), me, p?.id ?? null, atLeast(me, 'manager') ? cleanCaret(body.caret) : null);
+    return { on, rev: p?.body_rev }; // the page may have missed something before this
+  }, 'quiet');
 
   // ---------- comments and assets ----------
   route('POST', '/api/projects/:id/comments', 'member', ({ me, params, body }) => {
@@ -556,7 +575,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     // Requiring JSON stops other websites from submitting forms here with someone's cookie.
     if (hit.r.kind === 'upload') need(req.headers['content-type'] === 'application/octet-stream', 415, 'Expected a file.');
     const body = req.method === 'GET' || hit.r.kind === 'upload' ? {} : await readBody(req);
-    return hit.r.fn({ req, res, me, body, params: { ...hit.m.groups } });
+    const params = { ...hit.m.groups };
+    const answer = await hit.r.fn({ req, res, me, body, params });
+    if (req.method !== 'GET' && hit.r.kind !== 'quiet') {
+      const project = /^\/api\/(projects|comments|assets)\b/.test(path) ? answer.id ?? Number(params.id) : null;
+      const name = /^\/api\/projects\/\d+$/.test(path) && 'name' in body ? { name: answer.name } : {};
+      live.changed({ project, by: pageOf(req), ...name });
+    }
+    return answer;
   }
 
   async function handleStatic(res, path) {
@@ -591,12 +617,13 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       }
     } catch (e) {
       if (res.headersSent) return res.destroy();
-      if (e instanceof Fail) return json(e.status, { error: e.message });
+      if (e instanceof Fail) return json(e.status, { ...e.more, error: e.message });
       if (e instanceof URIError) return json(400, { error: 'Bad address.' });
       console.error(e);
       json(500, { error: 'Something went wrong in the app. Details are in its window.' });
     }
   });
+  server.on('close', live.stop);
   server.requestTimeout = 60 * 60 * 1000; // big files over a slow connection
   return server;
 }

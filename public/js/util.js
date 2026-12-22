@@ -21,12 +21,15 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
+// This open page, so the app can tell it apart from the same person's other ones.
+export const PAGE = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
 export async function api(method, path, body) {
   let res;
   try {
     res = await fetch(`/api${path}`, {
       method,
-      headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
+      headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Page': PAGE },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     });
   } catch {
@@ -34,7 +37,7 @@ export async function api(method, path, body) {
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { location.hash = ''; location.reload(); }
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status, data });
   return data;
 }
 

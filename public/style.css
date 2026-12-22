@@ -232,7 +232,19 @@ button.main-value:hover, .value.can:hover, .prop-label:hover, .empty-button:hove
 .peek .comment-new textarea { flex: 1; height: 28px; padding: 4px 0; border: 0; outline: 0; background: none; resize: none; overflow: hidden; }
 .comment-new textarea::placeholder { color: #7d7a75; }
 .peek hr { height: 1px; margin: 10px -6px 34px; border: 0; background: #ffffff1a; }
-.clash { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; padding: 8px 12px; border-radius: 8px; background: #5a4621; }
+
+/* Other people, live */
+.name-box, .peek-text { position: relative; }
+.name-mirror { position: absolute !important; inset: 0; visibility: hidden; pointer-events: none; white-space: pre-wrap; }
+.cursors { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+.cursor { position: absolute; width: 2px; border-radius: 1px; transition: left .08s, top .08s; }
+.cursor-who { position: absolute; left: -9px; bottom: 100%; display: flex; align-items: center; white-space: nowrap; }
+.peek .cursor .avatar { position: relative; width: 20px; height: 20px; border: 2px solid #202020; font-size: 8px; line-height: 1; color: #fff; }
+.cursor-name { margin-left: -10px; padding: 0 8px 0 13px; border-radius: 9px; color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; opacity: 0; transition: opacity .25s; }
+.cursor.moving .cursor-name { opacity: 1; }
+.picked { position: absolute; opacity: .28; }
+.here { display: flex; margin-right: 6px; }
+.peek .here .avatar { line-height: 1; width: 24px; height: 24px; margin-left: -5px; border: 2px solid #202020; color: #fff; }
 
 /* Page text */
 .text { font-size: 16px; line-height: 24px; outline: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

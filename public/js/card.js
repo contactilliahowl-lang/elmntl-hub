@@ -1,12 +1,15 @@
 // The project card: opens over the page, like a page in Notion.
-import { MONTHS, STAGES, api, attempt, avatar, dayNumber, dialog, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
+import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
 import { COLORS, EMOJI, SHAPE_NAMES, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
-import { createEditor, showText } from './editor.js';
+import { createEditor, redrawText, showText } from './editor.js';
+import { createCursors, face, onLive } from './live.js';
+import { follow, mergeLine } from './merge.js';
 import { linkify } from './text.js';
 
 let current = null;
 export const closeCard = () => current?.close();
 export const refreshCard = () => current?.refresh();
+onLive((e) => current?.hear(e));
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
@@ -164,14 +167,55 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const assetsBox = h('section', { class: 'peek-part' });
   const talkBox = h('section', { class: 'peek-part talk' });
 
+  // The name is saved while it is typed. nameBase is the name others have.
+  const shownName = (n) => (n === 'Untitled' ? '' : n);
+  let nameBase = shownName(p.name);
+  let nameDirty = false;
+  let nameTimer = 0;
+  let nameBusy = null;
+  const sendName = async () => {
+    clearTimeout(nameTimer);
+    nameTimer = 0;
+    while (nameBusy) await nameBusy;
+    if (!nameDirty) return;
+    nameDirty = false;
+    const sent = title.value;
+    nameBusy = attempt(() => api('PATCH', `/projects/${p.id}`, { name: sent }));
+    const answer = await nameBusy;
+    nameBusy = null;
+    if (answer) { p.name = answer.name; nameBase = sent; }
+  };
+  const nameLater = () => { nameTimer ||= setTimeout(sendName, 350); };
+  const hearName = (name) => {
+    p.name = name;
+    const now = shownName(name);
+    if (!canEdit) { title.textContent = name; drawCursors(); return; }
+    if (now === nameBase.trim()) return;
+    const own = nameDirty || !!nameBusy;
+    const { text, mine } = mergeLine(nameBase, title.value, now);
+    const next = own ? text : now;
+    nameBase = now;
+    if (next === title.value) return;
+    const [from, to] = [mine(title.selectionStart), mine(title.selectionEnd)];
+    title.value = next;
+    if (document.activeElement === title) title.setSelectionRange(from, to);
+    fit(title);
+    if (own) { nameDirty = true; nameLater(); }
+    drawCursors();
+  };
   const title = canEdit
     ? h('textarea', {
-      class: 'peek-title', rows: 1, maxLength: 200, 'aria-label': 'Project name', placeholder: 'New page', value: p.name === 'Untitled' ? '' : p.name,
-      oninput: () => { touched = true; fit(title); },
+      class: 'peek-title', rows: 1, maxLength: 200, 'aria-label': 'Project name', placeholder: 'New page', value: shownName(p.name),
+      oninput: () => { touched = true; nameDirty = true; fit(title); nameLater(); tellCaret(); drawCursors(); },
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); if (editor) editor.focus(); } },
-      onchange: () => save({ name: title.value }),
+      onblur: () => { sendName(); tellCaret(); },
+      onfocus: () => tellCaret(), onkeyup: () => tellCaret(), onclick: () => tellCaret(), onselect: () => tellCaret(),
     })
     : h('h1', { class: 'peek-title' }, p.name);
+  // The same name, laid out the same way but not visible: a text box can't say where its letters are.
+  const mirrorLine = h('div');
+  const nameMirror = h('div', { class: 'peek-title name-mirror', 'aria-hidden': 'true' }, mirrorLine);
+  const nameCursors = createCursors(nameMirror);
   const fit = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
 
   function draw() {
@@ -179,6 +223,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       h('button', { class: 'tool', title: 'Full page', 'aria-label': 'Full page', onclick: () => { wrap.classList.toggle('full'); fit(title); } }, icon('expand')),
       h('span', { class: 'grow' }),
       h('span', { class: 'muted small saved' }, savedText),
+      hereBox,
       h('button', { class: 'tool', title: 'Copy link', 'aria-label': 'Copy link', onclick: copyLink }, icon('link')),
       h('button', {
         class: `tool ${p.favorite ? 'starred' : ''}`, title: p.favorite ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite', 'aria-pressed': String(p.favorite),
@@ -244,6 +289,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     const x = new XMLHttpRequest();
     x.open('POST', `/api/projects/${p.id}/files`);
     x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.setRequestHeader('X-Page', PAGE);
     x.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
     x.upload.onprogress = (e) => { u.done = Math.floor((e.loaded / e.total) * 100); draw(); };
     x.onloadend = async () => {
@@ -290,46 +336,135 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   talkBox.append(h('div', { class: 'part-name' }, 'Discussions'), talkList, h('div', { class: 'comment-new' }, avatar(me), write, send));
 
   // ---------- the text ----------
+  // base is the newest text the app is known to have, and p.rev its number. What is written here goes out
+  // a few times a second. When someone else was first, both texts are joined and it goes out again.
+  let base = p.body;
   let savedText = '';
   let dirty = false;
   let busy = null;
   let timer = 0;
-  let conflict = false;
+  let sending = null;
+  let unsure = false; // a save got no answer, so it may or may not have arrived
+  let waiting = null; // news that came in the middle of a half-written letter
   const showSaved = (t) => { savedText = t; const el = top.querySelector('.saved'); if (el) el.textContent = t; };
-  const saveText = async () => {
-    clearTimeout(timer);
-    if (busy) await busy;
-    if (!dirty || conflict) return;
+  const newBase = (rev, body) => {
+    const move = follow(base, body);
+    for (const o of others) if (o.caret?.in === 'text') o.caret = { ...o.caret, from: move(o.caret.from), to: move(o.caret.to) };
+    base = body;
+    p.rev = rev;
+  };
+  const saved = (rev) => { if (sending && rev === p.rev + 1) newBase(rev, sending); };
+  const hearText = (rev, body) => {
+    if (rev <= p.rev) return;
+    if (!editor) { newBase(rev, body); redrawText(textEl, body); return; }
+    if (editor.composing()) { waiting = { rev, body }; return; }
+    waiting = null;
+    editor.join(base, body, dirty || !!busy, unsure);
+    unsure = false;
+    newBase(rev, body);
+    tellCaret();
+  };
+  const saveLater = (ms = Math.max(250, JSON.stringify(base).length / 200)) => { timer ||= setTimeout(saveText, ms); };
+  // Answers true when it should be sent again right away.
+  const sendText = async () => {
+    sending = editor.get();
     dirty = false;
-    busy = api('PUT', `/projects/${p.id}/body`, { rev: p.rev, body: editor.get() }).then((r) => { p.rev = r.rev; showSaved(''); }, (e) => {
+    try {
+      const { rev } = await api('PUT', `/projects/${p.id}/body`, { rev: p.rev, body: sending, caret: editor.caret() });
+      saved(rev);
+      unsure = false;
+      showSaved('');
+      return false;
+    } catch (e) {
       dirty = true;
-      if (e.status === 409) { conflict = true; clash.hidden = false; showSaved('Not saved'); return; }
+      if (e.status === 409) { hearText(e.data.rev, e.data.body); return !waiting; }
+      unsure ||= !e.status;
       if (savedText !== 'Not saved') toast(e.message, 'error');
       showSaved('Not saved');
-      timer = setTimeout(saveText, 5000);
-    });
-    await busy;
-    busy = null;
+      saveLater(5000);
+      return false;
+    } finally { sending = null; }
+  };
+  const saveText = async () => {
+    clearTimeout(timer);
+    timer = 0;
+    while (busy) await busy;
+    for (let more = true; more && dirty && !editor.composing();) {
+      busy = sendText();
+      more = await busy;
+      busy = null;
+    }
+    if (dirty) saveLater();
   };
   const editor = canEdit && createEditor({
     blocks: p.body,
     label: 'Project text',
-    onChange: () => { touched = true; dirty = true; if (!conflict) { showSaved('Saving...'); clearTimeout(timer); timer = setTimeout(saveText, 700); } },
+    onChange: () => {
+      touched = true;
+      dirty = true;
+      if (waiting) hearText(waiting.rev, waiting.body);
+      saveLater();
+      drawCursors();
+    },
+    onCaret: () => tellCaret(),
   });
-  const settle = async (mine) => {
-    const now = await attempt(() => api('GET', `/projects/${p.id}`));
-    if (!now) return;
-    p.rev = now.rev;
-    conflict = false;
-    clash.hidden = true;
-    if (mine) await saveText(); else { dirty = false; editor.set(now.body); showSaved(''); }
+  const textEl = editor ? editor.el : showText(p.body);
+  const textCursors = createCursors(textEl);
+  const textBox = h('div', { class: 'peek-text' }, textEl, textCursors.el);
+
+  // ---------- who else is here ----------
+  let others = []; // [{ page, id, name, caret }], with carets as places in base
+  const hereBox = h('span', { class: 'here' });
+  let frame = 0;
+  function drawCursors() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      const at = (where) => others.filter((o) => o.caret?.in === where).map(({ caret, ...o }) => ({ ...o, from: caret.from, to: caret.to }));
+      const inText = at('text');
+      const move = inText.length && editor && (dirty || busy) ? follow(base, editor.get()) : (x) => x;
+      textCursors.draw(inText.map((o) => ({ ...o, from: move(o.from), to: move(o.to) })));
+      mirrorLine.textContent = canEdit ? title.value : p.name;
+      nameCursors.draw(at('name'));
+    });
+  }
+  const sizes = new ResizeObserver(drawCursors);
+  sizes.observe(textEl);
+  sizes.observe(title);
+  const setOthers = (people) => {
+    // A cursor that was not moved by its owner has already been moved along with the text here.
+    const known = new Map(others.map((o) => [o.page, o]));
+    others = people.filter((o) => o.page !== PAGE).map((o) => {
+      const told = JSON.stringify(o.caret);
+      const old = known.get(o.page);
+      return { ...o, told, caret: old?.told === told ? old.caret : o.caret };
+    });
+    const faces = new Map(others.filter((o) => o.id !== me.id).map((o) => [o.id, o]));
+    hereBox.replaceChildren(...[...faces.values()].map(face));
+    drawCursors();
   };
-  const clash = h('div', { class: 'clash', hidden: true, role: 'alert' }, h('span', { class: 'grow' }, 'Someone else changed this text while you were writing.'),
-    h('button', { class: 'btn', onclick: () => settle(false) }, 'Show theirs'), h('button', { class: 'btn', onclick: () => settle(true) }, 'Keep mine'));
-  const textBox = h('div', { class: 'peek-text' }, clash, editor ? editor.el : showText(p.body));
+  // Unsent writing takes the cursor along with it, so it is only sent by itself when all is saved.
+  const myCaret = () => {
+    if (!canEdit) return null;
+    if (document.activeElement !== title) return editor.caret();
+    return { in: 'name', from: { i: 0, o: title.selectionStart }, to: { i: 0, o: title.selectionEnd } };
+  };
+  let caretTimer = 0;
+  let lastCaret = 'null';
+  const tellHere = async () => {
+    lastCaret = JSON.stringify(myCaret());
+    const r = await api('POST', '/live/here', { project: p.id, caret: JSON.parse(lastCaret) }).catch(() => null);
+    if (r?.rev > p.rev && !busy && current?.id === p.id) await attempt(current.refresh);
+  };
+  function tellCaret() {
+    caretTimer ||= setTimeout(() => {
+      caretTimer = 0;
+      if (current?.id !== p.id || JSON.stringify(myCaret()) === lastCaret) return;
+      if (dirty || busy) tellCaret(); else tellHere();
+    }, 120);
+  }
 
   // ---------- putting it together ----------
-  const page = h('div', { class: 'peek-page' }, head, title, propsBox, assetsBox, talkBox, h('hr'), textBox);
+  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, talkBox, h('hr'), textBox);
   const card = h('article', {
     class: 'peek', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
@@ -339,7 +474,10 @@ export async function openCard(id, { me, onChange, fresh = false }) {
 
   const remove = () => {
     closePop();
-    clearTimeout(timer);
+    for (const t of [timer, nameTimer, caretTimer]) clearTimeout(t);
+    cancelAnimationFrame(frame);
+    sizes.disconnect();
+    api('POST', '/live/here', { project: null }).catch(() => {});
     editor?.destroy?.();
     wrap.remove();
     current = null;
@@ -347,13 +485,13 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     if (before?.isConnected) before.focus({ preventScroll: true });
   };
   current = {
-    unsaved: () => dirty || !!busy,
-    save: saveText,
+    unsaved: () => dirty || !!busy || nameDirty,
+    save: () => { sendName(); saveText(); },
     // Answers false when the text could not be saved, and then the card stays.
     async close() {
       closePop();
       if (card.contains(document.activeElement)) document.activeElement.blur(); // leaving the name saves it
-      await saveText();
+      if (canEdit) { await sendName(); await saveText(); }
       if (dirty) { toast('The text is not saved yet, so the card stays open.', 'error'); return false; }
       if (current?.id !== p.id) return true;
       const unused = !touched && !uploads.length;
@@ -362,21 +500,48 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       return true;
     },
     async refresh() {
-      const [now, list, people] = await Promise.all([api('GET', `/projects/${p.id}`), api('GET', '/projects'), api('GET', '/users')]);
+      let news;
+      try { news = await Promise.all([api('GET', `/projects/${p.id}`), api('GET', '/projects'), api('GET', '/users')]); } catch (e) {
+        if (e.status !== 404 || current?.id !== p.id) throw e;
+        dirty = false;
+        remove();
+        toast('This project was deleted.');
+        return;
+      }
+      const [now, list, people] = news;
       if (current?.id !== p.id) return;
       [projects, users] = [list, new Map(people.map((u) => [u.id, u]))];
-      const { rev, body, ...rest } = now;
+      const { rev, body, name, ...rest } = now;
       Object.assign(p, rest);
-      if (document.activeElement !== title && canEdit) { title.value = p.name === 'Untitled' ? '' : p.name; fit(title); }
-      if (rev !== p.rev && !dirty && !busy) { p.rev = rev; if (editor) editor.set(body); else textBox.replaceChildren(showText(body)); }
-      if (!popIsOpen()) draw();
+      if (!nameDirty && !nameBusy) hearName(name);
+      unsure ||= !!busy;
+      hearText(rev, body);
+      drawSoon();
+    },
+    hear(e) {
+      if (e.type === 'open') { tellHere(); refreshSoon(); }
+      if (e.project !== p.id) return;
+      if (e.type === 'here') setOthers(e.people);
+      if (e.type === 'text') {
+        if (e.by === PAGE) { saved(e.rev); return; }
+        hearText(e.rev, e.body);
+        const who = others.find((o) => o.page === e.by);
+        if (who && !waiting) Object.assign(who, { caret: e.caret, told: JSON.stringify(e.caret) });
+        drawCursors();
+      }
+      if (e.type === 'change' && e.by !== PAGE) { if (e.name !== undefined) hearName(e.name); refreshSoon(); }
     },
     id: p.id,
   };
+  // Several changes in a row are fetched once, and an open menu is left alone until it closes.
+  let refreshTimer = 0;
+  const refreshSoon = () => { refreshTimer ||= setTimeout(() => { refreshTimer = 0; if (current?.id === p.id) attempt(current.refresh); }, 300); };
+  const drawSoon = () => { if (current?.id !== p.id) return; if (popIsOpen()) setTimeout(drawSoon, 400); else draw(); };
   draw();
   document.body.append(wrap);
   if (canEdit) fit(title);
   if (fresh && canEdit) title.focus(); else card.focus({ preventScroll: true });
+  tellHere();
 }
 
 export async function newProject({ me, onChange, parent = null, start = parent?.start ?? today(), end }) {

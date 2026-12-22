@@ -1,5 +1,7 @@
 import { h } from './util.js';
 import { icon, place } from './pop.js';
+import { locate as locateIn } from './live.js';
+import { merge } from './merge.js';
 import { BLOCKS, SHORTCUTS, insert, lengthOf, linkify, restyle, slice, textOf, tidy } from './text.js';
 
 const TAGS = { c: 'code', s: 's', u: 'u', i: 'i', b: 'b' };
@@ -34,6 +36,7 @@ function readSpans(el) {
 }
 
 export const showText = (blocks) => h('div', { class: 'text' }, blocks.map(drawBlock));
+export const redrawText = (el, blocks) => el.replaceChildren(...blocks.map(drawBlock));
 
 // ---------- copying from other apps ----------
 const SKIP = ['STYLE', 'SCRIPT', 'TITLE', 'META', 'LINK', 'NOSCRIPT', 'TEMPLATE'];
@@ -106,7 +109,7 @@ function toHtml(blocks) {
 }
 
 // ---------- the editor ----------
-export function createEditor({ blocks: start, onChange, label }) {
+export function createEditor({ blocks: start, onChange, onCaret, label }) {
   const fresh = (list) => (list.length ? structuredClone(list) : [{ t: 'p', s: [] }]);
   let blocks = fresh(start);
   let pending = null; // styles switched on with nothing selected, for the next typed letters
@@ -141,18 +144,7 @@ export function createEditor({ blocks: start, onChange, label }) {
     const to = r.collapsed ? from : point(r.endContainer, r.endOffset);
     return { from, to, empty: from.i === to.i && from.o === to.o };
   };
-  const locate = ({ i, o }) => {
-    const el = root.childNodes[Math.min(i, blocks.length - 1)];
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let left = o;
-    let last = null;
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (left <= n.data.length) return [n, left];
-      left -= n.data.length;
-      last = n;
-    }
-    return last ? [last, last.data.length] : [el, 0];
-  };
+  const locate = (at) => locateIn(root, at);
   const select = (from, to = from) => {
     const [a, b] = [locate(from), locate(to)];
     getSelection().setBaseAndExtent(a[0], a[1], b[0], b[1]);
@@ -163,24 +155,59 @@ export function createEditor({ blocks: start, onChange, label }) {
     root.replaceChildren(...blocks.map(drawBlock));
     if (from) { select(from, to); root.childNodes[to.i]?.scrollIntoView({ block: 'nearest' }); }
   };
+  // Each step keeps the text before and after it. Undo takes back only that difference, never what others wrote.
   const remember = (kind) => {
-    const now = Date.now();
-    if (kind === 'type' && lastKind === 'type' && now - lastTime < 1000) { lastTime = now; return; }
-    [lastKind, lastTime] = [kind, now];
-    past.push({ blocks: structuredClone(blocks), sel: selection() });
+    const time = Date.now();
+    if (kind === 'type' && lastKind === 'type' && time - lastTime < 1000) { lastTime = time; return; }
+    [lastKind, lastTime] = [kind, time];
+    const now = structuredClone(blocks);
+    if (past.length) past.at(-1).after ??= now;
+    past.push({ blocks: now, sel: selection() });
     if (past.length > 300) past.shift();
     future = [];
   };
   const travel = (from, to) => {
     const step = from.pop();
     if (!step) return;
-    to.push({ blocks: structuredClone(blocks), sel: selection() });
-    blocks = step.blocks;
+    const now = structuredClone(blocks);
+    const r = merge(step.after ?? now, step.blocks, now);
+    to.push({ blocks: now, sel: selection(), after: structuredClone(r.blocks) });
+    blocks = r.blocks;
     lastKind = '';
-    redraw(step.sel?.from ?? { i: 0, o: 0 }, step.sel?.to);
+    const [a, b] = [step.sel?.from ?? { i: 0, o: 0 }, step.sel?.to ?? step.sel?.from ?? { i: 0, o: 0 }];
+    redraw(r.mine(a), r.mine(b));
     changed();
   };
   const changed = () => { onChange(); updateTools(); };
+
+  // ---------- what others write ----------
+  // base is the text both sides started from. own: there is writing here that is not in theirs yet.
+  const join3 = (base, theirs, own, unsure) => {
+    const sel = document.activeElement === root ? selection() : null;
+    if (past.length) past.at(-1).after ??= structuredClone(blocks);
+    lastKind = '';
+    const r = merge(base, blocks, theirs, unsure);
+    const next = own ? r.blocks.map((b) => ({ ...b, s: linkify(b.s) })) : fresh(theirs);
+    // Only the lines that differ are drawn again.
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    const most = Math.min(blocks.length, next.length);
+    let head = 0;
+    while (head < most && same(blocks[head], next[head])) head++;
+    let tail = 0;
+    while (tail < most - head && same(blocks.at(-1 - tail), next.at(-1 - tail))) tail++;
+    const old = [...root.childNodes].slice(head, blocks.length - tail);
+    const after = root.childNodes[blocks.length - tail] ?? null;
+    for (const b of next.slice(head, next.length - tail)) root.insertBefore(drawBlock(b), after);
+    for (const n of old) n.remove();
+    blocks = next;
+    if (linkFor) linkFor = { ...linkFor, from: r.mine(linkFor.from), to: r.mine(linkFor.to) };
+    if (sel) {
+      const [from, to] = [r.mine(sel.from), r.mine(sel.to)];
+      const now = selection();
+      if (!now || !same([now.from, now.to], [from, to])) select(from, to);
+    }
+    updateTools();
+  };
 
   // ---------- editing ----------
   // Takes out what is selected and returns where the caret is left.
@@ -495,10 +522,10 @@ export function createEditor({ blocks: start, onChange, label }) {
     tools.hidden = false;
     place(tools, getSelection().getRangeAt(0).getBoundingClientRect());
   }
-  const onSelect = () => { if (document.activeElement === root) updateTools(); };
+  const onSelect = () => { if (document.activeElement === root) { updateTools(); onCaret(); } };
   const onUp = () => { if (mouseDown) { mouseDown = false; setTimeout(updateTools); } };
   root.addEventListener('mousedown', () => { mouseDown = true; });
-  root.addEventListener('blur', () => { pending = null; setTimeout(updateTools); });
+  root.addEventListener('blur', () => { pending = null; setTimeout(updateTools); onCaret(); });
   document.addEventListener('selectionchange', onSelect);
   document.addEventListener('mouseup', onUp);
 
@@ -537,7 +564,10 @@ export function createEditor({ blocks: start, onChange, label }) {
     el: root,
     popups: [tools, slash],
     get: () => (blocks.length === 1 && !blocks[0].s.length && blocks[0].t === 'p' ? [] : structuredClone(blocks)),
-    set: (list) => { blocks = fresh(list); past = []; future = []; redraw(); },
+    join: join3,
+    // Half-written letters (phone keyboards, accents) must not be disturbed.
+    composing: () => composing,
+    caret: () => { const sel = document.activeElement === root ? selection() : null; return sel && { in: 'text', from: sel.from, to: sel.to }; },
     focus: () => { root.focus(); select({ i: 0, o: 0 }); },
     destroy: () => { document.removeEventListener('selectionchange', onSelect); document.removeEventListener('mouseup', onUp); },
   };

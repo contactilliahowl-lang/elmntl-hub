@@ -1,10 +1,11 @@
-import { api, attempt, avatar, dialog, field, h, toast } from './util.js';
+import { PAGE, api, attempt, avatar, dialog, field, h, toast } from './util.js';
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
 import { showTeam } from './team.js';
 import { closeCard, openCard, refreshCard } from './card.js';
 import { pageIcon } from './pop.js';
+import { onLive, startLive } from './live.js';
 
 const app = document.getElementById('app');
 const PAGES = {
@@ -134,6 +135,7 @@ async function start() {
     }
   };
   window.onhashchange = go;
+  startLive();
   await go();
 }
 
@@ -144,6 +146,21 @@ setInterval(async () => {
   if (state?.me) signedIn = true;
   else if (state && signedIn) location.reload();
 }, 60_000);
+
+// Teammates' changes show up as they happen, a few at a time. A page where you are filling something in waits.
+let soon = 0;
+const catchUp = async () => {
+  soon = 0;
+  const busy = document.querySelector('dialog[open]')
+    || (!document.querySelector('.tl') && document.activeElement?.matches('#page :is(input, textarea)'));
+  if (busy) { soon = setTimeout(catchUp, 2000); return; }
+  if (refresh) await attempt(refresh);
+  window.dispatchEvent(new Event('favorites'));
+};
+onLive((e) => {
+  const onTimeline = document.querySelector('.tl'); // (its card saves small changes without asking it to refresh)
+  if (e.type === 'open' || (e.type === 'change' && (e.by !== PAGE || onTimeline))) soon ||= setTimeout(catchUp, 300);
+});
 
 // Picks up teammates' changes when you come back to the window.
 window.addEventListener('focus', () => { if (refresh) attempt(refresh); attempt(async () => refreshCard()); });
