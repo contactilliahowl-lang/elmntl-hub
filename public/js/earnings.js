@@ -7,7 +7,7 @@ import { chooseMonth, choosePill, moneyCell } from './months.js';
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
 const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
 const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
-const METHODS = { Crypto: 'm-orange', FOP: 's-in_progress', 'USD cash': 's-done', 'UAH cash': 's-in_review', PayPal: 'm-purple' };
+const METHODS = { Crypto: 'm-orange', FOP: 'm-purple', 'USD cash': 's-done', 'UAH cash': 's-done', PayPal: 's-in_progress' };
 const methodPill = (m) => h('span', { class: `pill plain ${METHODS[m] || 's-not_started'}` }, h('span', { class: 'cut' }, m));
 
 // Months on the left, the open month with its projects on the right.
