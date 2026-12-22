@@ -2,6 +2,7 @@ import { PAGE, api, attempt, avatar, dialog, field, h, thisMonth, toast } from '
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
+import { showSubs } from './subs.js';
 import { showTeam } from './team.js';
 import { closeCard, openCard, refreshCard } from './card.js';
 import { pageIcon } from './pop.js';
@@ -12,6 +13,7 @@ const PAGES = {
   timeline: { label: 'Timeline', roles: ['member', 'manager', 'owner'], show: showTimeline },
   reports: { label: 'Reports', roles: ['member', 'manager', 'owner'], show: showReports },
   earnings: { label: 'Earnings', roles: ['owner'], show: showEarnings },
+  subscriptions: { label: 'Subscriptions', roles: ['owner'], show: showSubs },
   team: { label: 'Team', roles: ['owner'], show: showTeam },
 };
 

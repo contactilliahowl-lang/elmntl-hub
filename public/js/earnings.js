@@ -136,7 +136,7 @@ export async function showEarnings(box, { me, args }) {
         h('h1', {}, monthName(month)),
         total('Total budget', t.budget),
         total('Total cost', t.people, 'what people earned on these projects'),
-        total('Total extra costs', t.extra + t.studio, t.studio > 0 && `${money(t.studio)} of it studio costs`),
+        total('Total extra costs', t.extra + t.studio + t.subscriptions, t.studio + t.subscriptions > 0 && `${money(t.studio + t.subscriptions)} of it studio costs`),
         total('Total profit', t.profit),
         h('hr'),
         h('h3', {}, 'Projects'),
@@ -166,7 +166,9 @@ export async function showEarnings(box, { me, args }) {
                 h('button', { class: 'link', onclick: () => open(p.end.slice(0, 7)) }, monthName(p.end.slice(0, 7))))))),
           h('tfoot', {}, h('tr', {}, h('td', { colSpan: 7 }, h('button', { class: 'new-line', onclick: addProject }, icon('plus'), 'New project')))))),
         h('section', { class: 'peek-part' }, h('h3', {}, 'Studio costs'),
-          h('p', { class: 'muted small' }, 'Rent, software and other costs that belong to no single project.'), costList(e.studio, load, null, month)),
+          h('p', { class: 'muted small' }, 'Rent, software and other costs that belong to no single project.'),
+          h('a', { class: 'subs-line', href: '#/subscriptions', title: 'Open the list' }, h('span', { class: 'grow' }, 'Subscriptions'), h('span', { class: 'num' }, money(t.subscriptions)), icon('right')),
+          costList(e.studio, load, null, month)),
         talk.el));
     showSide(box, right, month);
   }

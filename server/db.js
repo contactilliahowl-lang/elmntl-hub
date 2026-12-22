@@ -175,13 +175,30 @@ CREATE TABLE project_months (
 );
 `;
 
+// Version 8: what the studio pays every month. A price counts from its month until the next one, the first also before that.
+const SUBSCRIPTIONS = `
+CREATE TABLE subscriptions (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  start TEXT NOT NULL,
+  end TEXT,
+  CHECK (end IS NULL OR end >= start)
+);
+CREATE TABLE subscription_prices (
+  subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  from_month TEXT NOT NULL,
+  cents INTEGER NOT NULL CHECK (cents >= 0),
+  PRIMARY KEY (subscription_id, from_month)
+);
+`;
+
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 7) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 8) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -242,6 +259,16 @@ export function openDb(file, { beforeUpgrade } = {}) {
   // Version 7: archived projects. Only whole projects have it; their sub-items go along.
   if (version < 7) {
     db.exec('BEGIN; ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 7; COMMIT;');
+  }
+  if (version < 8) {
+    db.exec('BEGIN');
+    try {
+      db.exec(SUBSCRIPTIONS);
+      db.exec('PRAGMA user_version = 8; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
   }
   const cache = new Map();
   const stmt = (sql) => {

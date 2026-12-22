@@ -184,6 +184,38 @@ test('profit is budget minus people minus extra costs', async () => {
   ok(await as.owner('DELETE', `/api/earning-comments/${c.id}`));
 });
 
+test('subscriptions count in every month they are paid', async () => {
+  const now = new Date();
+  const ago = (n) => { const d = new Date(now.getFullYear(), now.getMonth() - n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const totals = async (m) => ok(await as.owner('GET', `/api/earnings/${m}`)).totals;
+  const row = async (m) => ok(await as.owner('GET', '/api/earnings/months')).find((x) => x.month === m);
+  const [was, wasRow, wasAll] = [await totals(ago(1)), await row(ago(0)), await totals('all')];
+  assert.equal(was.subscriptions, 0);
+  const { id } = ok(await as.owner('POST', '/api/subscriptions', {}));
+  const url = `/api/subscriptions/${id}`;
+  const paid = async () => Promise.all([4, 3, 1, 0, -1].map(async (n) => (await totals(ago(n))).subscriptions));
+  ok(await as.owner('PATCH', url, { name: 'Adobe', price: 60 }));
+  assert.deepEqual(await paid(), [0, 0, 0, 6000, 6000]);
+  ok(await as.owner('PATCH', url, { start: ago(3) }));
+  assert.deepEqual(await paid(), [0, 6000, 6000, 6000, 6000]);
+  ok(await as.owner('PATCH', url, { price: 75 })); // from this month on
+  assert.deepEqual(await paid(), [0, 6000, 6000, 7500, 7500]);
+  assert.deepEqual([(await totals(ago(1))).profit, (await row(ago(0))).profit, (await row(ago(0))).extra], [was.profit - 6000, wasRow.profit - 7500, wasRow.extra + 7500]);
+  const months = ok(await as.owner('GET', '/api/earnings/months'));
+  assert.ok(months.some((m) => m.month === ago(3)));
+  const sum = months.filter((m) => m.month >= ago(0)).length * 7500 + months.filter((m) => m.month >= ago(3) && m.month < ago(0)).length * 6000;
+  assert.equal((await totals('all')).profit, wasAll.profit - sum);
+  ok(await as.owner('PATCH', url, { end: ago(1) }));
+  assert.deepEqual(await paid(), [0, 6000, 6000, 0, 0]);
+  assert.deepEqual(ok(await as.owner('GET', '/api/subscriptions')), [{ id, name: 'Adobe', start: ago(3), end: ago(1), cents: 6000 }]);
+  assert.equal((await as.owner('PATCH', url, { start: ago(0) })).status, 400);
+  assert.equal((await as.owner('PATCH', url, { price: -1 })).status, 400);
+  assert.equal((await as.manager('GET', '/api/subscriptions')).status, 403);
+  assert.equal((await as.manager('PATCH', url, { price: 1 })).status, 403);
+  ok(await as.owner('DELETE', url));
+  assert.deepEqual(await paid(), [0, 0, 0, 0, 0]);
+});
+
 test('archived projects keep everything, and sub-items go along', async () => {
   const p = await project({ start: '2035-01-01', end: '2035-01-20', budget: 400, members: [ids.mia] });
   const sub = await project({ parent_id: p.id, start: '2035-01-02', end: '2035-01-03' });

@@ -68,7 +68,8 @@ export function showSide(box, right, month) {
   }
 }
 
-export function chooseMonth(anchor, { months, name, pick }) {
+// extra: something to show under the months. hint: what pointing at one says.
+export function chooseMonth(anchor, { months, name, pick, extra, hint }) {
   let year = Number((months[0]?.month ?? thisMonth()).slice(0, 4));
   pop(anchor, (draw) => h('div', { class: 'month-pick' },
     h('div', { class: 'cal-top' },
@@ -79,9 +80,9 @@ export function chooseMonth(anchor, { months, name, pick }) {
       const m = `${year}-${String(i + 1).padStart(2, '0')}`;
       const there = months.some((x) => x.month === m);
       return h('button', {
-        class: there ? 'there' : '', title: there ? 'Already in the list, opens it' : `Add ${name(m)}`, onclick: () => pick(m, there),
+        class: there ? 'there' : '', title: hint ? hint(m) : there ? 'Already in the list, opens it' : `Add ${name(m)}`, onclick: () => pick(m, there),
       }, label.slice(0, 3));
-    }))), { label: 'Choose a month' });
+    })), extra), { label: 'Choose a month' });
 }
 
 export function choosePill(anchor, { list, now, save, look, label }) {

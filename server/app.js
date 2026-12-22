@@ -7,7 +7,7 @@ import {
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, safeLink } from './card.js';
-import { buildEarnings, buildReport, earningMonths, reportMonths, setMonthlyBudget, setRate } from './money.js';
+import { buildEarnings, buildReport, earningMonths, listSubscriptions, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -459,6 +459,27 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { ok: true };
   });
 
+  // ---------- subscriptions ----------
+  route('GET', '/api/subscriptions', 'owner', () => listSubscriptions(db, thisMonth()));
+  route('POST', '/api/subscriptions', 'owner', () => (
+    { id: Number(db.run('INSERT INTO subscriptions (start) VALUES (?)', thisMonth()).lastInsertRowid) }));
+  route('PATCH', '/api/subscriptions/:id', 'owner', ({ params, body }) => db.tx(() => {
+    const s = db.get('SELECT * FROM subscriptions WHERE id=?', Number(params.id) || 0);
+    need(s, 404, 'That subscription was not found.');
+    if ('name' in body) s.name = freeText(body.name, 'Name', 200).trim();
+    if ('start' in body) s.start = month(body.start);
+    if ('end' in body) s.end = body.end === null ? null : month(body.end);
+    need(/^20/.test(s.start), 400, 'That month is not valid.');
+    need(!s.end || s.end >= s.start, 400, 'The last month is before the first month.');
+    db.run('UPDATE subscriptions SET name=?, start=?, end=? WHERE id=?', s.name, s.start, s.end, s.id);
+    if ('price' in body) setSubscriptionPrice(db, s, thisMonth(), money(body.price, 'Price'));
+    return { ok: true };
+  }));
+  route('DELETE', '/api/subscriptions/:id', 'owner', ({ params }) => {
+    need(db.run('DELETE FROM subscriptions WHERE id=?', Number(params.id) || 0).changes, 404, 'That subscription was not found.');
+    return { ok: true };
+  });
+
   // ---------- reports ----------
   route('GET', '/api/payroll/:month', 'member', ({ me, params }) =>
     db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE')
@@ -652,7 +673,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   route('GET', '/api/earnings/:period', 'owner', ({ params }) => {
     need(/^(all|\d{4}|\d{4}-(0[1-9]|1[0-2]))$/.test(params.period), 400, 'That period is not valid.');
-    const e = buildEarnings(db, params.period);
+    const e = buildEarnings(db, params.period, thisMonth());
     if (params.period.length !== 7) return e;
     return {
       ...e,

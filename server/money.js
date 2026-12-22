@@ -173,8 +173,33 @@ export function setMonthlyBudget(db, project, month, cents) {
 const studioCosts = (db) => db.all(`SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id
   WHERE c.cents>0 AND c.project_id IS NULL ORDER BY c.month DESC, c.id DESC`);
 
-// period is 'all', 'YYYY' or 'YYYY-MM'.
-export function buildEarnings(db, period) {
+// ---------- subscriptions ----------
+function subscriptionsWithPrices(db) {
+  const prices = Map.groupBy(db.all('SELECT * FROM subscription_prices ORDER BY from_month'), (p) => p.subscription_id);
+  return db.all('SELECT * FROM subscriptions ORDER BY id').map((s) => {
+    const own = prices.get(s.id) || [];
+    return { ...s, priceIn: (month) => own.findLast((p) => p.from_month <= month)?.cents ?? 0 };
+  });
+}
+const subscriptionsIn = (subs, month) => subs.filter((s) => s.start <= month && (!s.end || s.end >= month)).reduce((sum, s) => sum + s.priceIn(month), 0);
+// The month whose price is shown and changed: this one, or the nearest in which it is paid.
+const priceMonth = (s, now) => (now < s.start ? s.start : s.end && now > s.end ? s.end : now);
+
+export const listSubscriptions = (db, now) => subscriptionsWithPrices(db)
+  .map(({ priceIn, ...s }) => ({ ...s, cents: priceIn(priceMonth(s, now)) }))
+  .sort((a, b) => Number(!!a.end && a.end < now) - Number(!!b.end && b.end < now));
+
+// A new price counts from this month on. The first one covers the earlier months too.
+export function setSubscriptionPrice(db, s, now, cents) {
+  const month = priceMonth(s, now);
+  const first = month <= s.start || !db.get('SELECT 1 FROM subscription_prices WHERE subscription_id=? AND cents>0', s.id);
+  if (first) db.run('DELETE FROM subscription_prices WHERE subscription_id=? AND from_month<=?', s.id, month);
+  db.run(`INSERT INTO subscription_prices VALUES (?,?,?)
+          ON CONFLICT (subscription_id, from_month) DO UPDATE SET cents=excluded.cents`, s.id, first ? '0000-00' : month, cents);
+}
+
+// period is 'all', 'YYYY' or 'YYYY-MM'. Longer ones add up the months in the list.
+export function buildEarnings(db, period, now) {
   const inPeriod = (month) => period === 'all' || month.startsWith(period);
   const studio = studioCosts(db).filter((c) => inPeriod(c.month));
   const projects = [];
@@ -185,6 +210,9 @@ export function buildEarnings(db, period) {
   }
   const sum = (list, key) => list.reduce((s, x) => s + x[key], 0);
   const studioTotal = sum(studio, 'cents');
+  const subs = subscriptionsWithPrices(db);
+  const months = period.length === 7 ? [period] : earningMonths(db, now).map((m) => m.month).filter(inPeriod);
+  const subscriptions = months.reduce((s, m) => s + subscriptionsIn(subs, m), 0);
   return {
     period,
     projects,
@@ -194,7 +222,8 @@ export function buildEarnings(db, period) {
       people: sum(projects, 'people'),
       extra: sum(projects, 'extra'),
       studio: studioTotal,
-      profit: sum(projects, 'profit') - studioTotal,
+      subscriptions,
+      profit: sum(projects, 'profit') - studioTotal - subscriptions,
     },
   };
 }
@@ -215,5 +244,13 @@ export function earningMonths(db, now) {
   for (const c of studioCosts(db)) { const row = at(c.month); row.extra += c.cents; row.profit -= c.cents; }
   for (const c of db.all('SELECT DISTINCT month FROM earning_comments')) at(c.month);
   for (const { month } of db.all('SELECT month FROM earning_months')) if (!months.has(month)) at(month).can_remove = true;
+  const subs = subscriptionsWithPrices(db);
+  // Months to come are not listed only because something is still being paid for.
+  for (const s of subs) if (s.start <= now) for (const m of monthsBetween(s.start, s.end && s.end < now ? s.end : now)) if (s.priceIn(m)) at(m);
+  for (const row of months.values()) {
+    const cents = subscriptionsIn(subs, row.month);
+    row.extra += cents;
+    row.profit -= cents;
+  }
   return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));
 }
