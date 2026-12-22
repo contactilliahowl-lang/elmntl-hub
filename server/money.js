@@ -31,12 +31,20 @@ export function buildReport(db, user, month) {
       .map((r) => [r.project_id, r]));
   const ids = new Set([...logged.keys(), ...lines.keys()]);
   // Paid months only show what was paid, so later tagging or date changes cannot alter them.
+  // Like in earnings: paid monthly appears in every month it runs, paid once in the month the project ends.
+  const running = []; // paid once, and ends later
   if (!paid) {
     const tagged = db.all(
-      `SELECT DISTINCT COALESCE(p.parent_id, p.id) AS id FROM projects p
+      `SELECT t.id, t.name, t.icon, t.end, COALESCE(y.monthly, 0) AS monthly, MAX(p.start<=? AND p.end>=?) AS runs FROM projects p
        JOIN project_members m ON m.project_id = p.id
-       WHERE m.user_id=? AND p.start<=? AND p.end>=?`, user.id, `${month}-31`, `${month}-01`);
-    for (const t of tagged) ids.add(t.id);
+       JOIN projects t ON t.id = COALESCE(p.parent_id, p.id)
+       LEFT JOIN project_money y ON y.project_id = t.id
+       WHERE m.user_id=? GROUP BY t.id ORDER BY t.end, t.id`, `${month}-31`, `${month}-01`, user.id);
+    for (const { monthly, runs, ...t } of tagged) {
+      const last = t.end.slice(0, 7);
+      if (monthly ? runs : last === month) ids.add(t.id);
+      else if (!monthly && runs && last > month && !ids.has(t.id)) running.push(t);
+    }
   }
   const rows = [...ids]
     .map((id) => db.get('SELECT id, name, icon, stage, start, end FROM projects WHERE id=?', id))
@@ -63,6 +71,7 @@ export function buildReport(db, user, month) {
     paid: !!paid,
     paid_at: paid ? paid.paid_at : null,
     rows,
+    running,
     extras,
     hours: rows.reduce((s, r) => s + Math.round(r.hours * 100), 0) / 100,
     total,
@@ -86,6 +95,11 @@ export function reportMonths(db, user, now) {
       months.add(at);
       if (++m > 12) { m = 1; y++; }
     }
+  }
+  // A project paid once ends in a month where someone tagged on a sub-item may have nothing else.
+  for (const { month } of db.all(`SELECT DISTINCT substr(t.end, 1, 7) AS month FROM projects p JOIN project_members m ON m.project_id=p.id
+    JOIN projects t ON t.id=p.parent_id LEFT JOIN project_money y ON y.project_id=t.id WHERE m.user_id=? AND COALESCE(y.monthly, 0)=0`, user.id)) {
+    if (month <= now) months.add(month);
   }
   const added = db.all('SELECT month FROM report_months WHERE user_id=?', user.id).map((r) => r.month);
   const empty = new Set(added.filter((m) => !months.has(m)));

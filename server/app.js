@@ -506,7 +506,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('PUT', '/api/reports/:user/:month/hours', 'manager', ({ me, params, body }) => {
     const target = editable(me, params.user, params.month);
     const projectId = topProjectId(body.project_id);
-    need(buildReport(db, target, params.month).rows.some((r) => r.project_id === projectId), 400,
+    const { rows, running } = buildReport(db, target, params.month);
+    need(rows.some((r) => r.project_id === projectId) || running.some((r) => r.id === projectId), 400,
       'Tag this person on the project first.');
     const h = toHundredths(body.hours, 'Hours', 744);
     if (h === 0) {

@@ -107,7 +107,7 @@ export const options = (list, value) =>
 export function swap(container, ...nodes) {
   const old = document.activeElement;
   const key = container.contains(old) ? old.dataset.key : null;
-  container.replaceChildren(...nodes);
+  container.replaceChildren(...nodes.filter(Boolean));
   if (!key) return;
   const el = container.querySelector(`[data-key="${CSS.escape(key)}"]`);
   if (!el) return;

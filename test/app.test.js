@@ -51,12 +51,16 @@ before(async () => {
 });
 after(() => { server.close(); server.closeAllConnections(); db.close(); rmSync(filesDir, { recursive: true }); });
 
-test('a tagged project appears in every month it runs, and hours become a price', async () => {
+test('a tagged project appears once or in every month, by how the client pays, and hours become a price', async () => {
   const p = await project({ name: 'Launch film', start: '2026-09-29', end: '2026-11-21', members: [ids.mia] });
-  for (const [m, there] of [['2026-08', false], ['2026-09', true], ['2026-10', true], ['2026-11', true], ['2026-12', false]]) {
+  const shown = () => Promise.all(['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map(async (m) => {
     const r = ok(await as.mia('GET', `/api/reports/${ids.mia}/${m}`));
-    assert.equal(r.rows.some((x) => x.project_id === p.id), there, m);
-  }
+    assert.ok(!JSON.stringify(r).includes('monthly'));
+    return r.rows.some((x) => x.project_id === p.id) ? 'row' : r.running.some((x) => x.id === p.id) ? 'later' : '';
+  }));
+  assert.deepEqual(await shown(), ['', 'later', 'later', 'row', '']);
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: true }));
+  assert.deepEqual(await shown(), ['', 'row', 'row', 'row', '']);
   const r = ok(await as.manager('PUT', `/api/reports/${ids.mia}/2026-10/hours`, { project_id: p.id, hours: 26 }));
   assert.equal(r.rows.find((x) => x.project_id === p.id).price, 65000);
   const x = ok(await as.manager('POST', `/api/reports/${ids.mia}/2026-10/extras`, { label: 'Figma', amount: 40 }));
@@ -66,8 +70,11 @@ test('a tagged project appears in every month it runs, and hours become a price'
 test('tagging on a subtask puts the main project in the report', async () => {
   const p = await project({ start: '2026-03-01', end: '2026-05-30' });
   await project({ parent_id: p.id, start: '2026-04-02', end: '2026-04-03', members: [ids.other] });
-  assert.equal(ok(await as.other('GET', `/api/reports/${ids.other}/2026-04`)).rows[0].project_id, p.id);
-  assert.equal(ok(await as.other('GET', `/api/reports/${ids.other}/2026-05`)).rows.length, 0);
+  const at = async (m) => ok(await as.other('GET', `/api/reports/${ids.other}/${m}`));
+  assert.deepEqual([(await at('2026-04')).running[0].id, (await at('2026-04')).rows.length, (await at('2026-05')).rows[0].project_id], [p.id, 0, p.id]);
+  assert.ok(ok(await as.other('GET', `/api/reports/${ids.other}/months`)).some((m) => m.month === '2026-05'));
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: true }));
+  assert.deepEqual([(await at('2026-04')).rows[0].project_id, (await at('2026-05')).rows.length], [p.id, 0]);
 });
 
 test('hours survive untagging, and unrelated projects are refused', async () => {

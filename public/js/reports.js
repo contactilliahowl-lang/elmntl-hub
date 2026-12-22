@@ -210,6 +210,10 @@ async function showOne(box, me, id, month) {
               }) : money(x.price)),
               h('td', {}, note(x, `n${x.project_id}`, (v) => change('PUT', '/line', { project_id: x.project_id, note: v }))),
               h('td', {}, status(x, (s) => change('PUT', '/line', { project_id: x.project_id, status: s }))))),
+            r.running.map((x) => h('tr', { class: 'later' },
+              h('td', {}, h('button', { class: 'task-name', title: x.name, onclick: () => openCard(x.id, { me, onChange: load }) }, pageIcon(x.icon), h('span', { class: 'cut' }, x.name))),
+              h('td', { colSpan: 4, class: 'muted' }, 'Still running, counts in ',
+                h('button', { class: 'link', onclick: () => open(x.end.slice(0, 7)) }, monthName(x.end.slice(0, 7)))))),
             r.extras.map((x) => h('tr', {},
               h('td', {}, h('div', { class: 'task-name', title: x.project_name ? `Charged to ${x.project_name}` : null }, icon('file'), edit
                 ? textCell({ value: x.label, key: `t${x.id}`, label: 'Task name', placeholder: 'Task name', maxLength: 200, save: (v) => change('PATCH', `/extras/${x.id}`, { label: v }) })
@@ -228,7 +232,7 @@ async function showOne(box, me, id, month) {
               h('td', {}, h('small', {}, 'TASKS'), ` ${count}`),
               h('td', { class: 'num' }, r.hours ? num(r.hours) : ''),
               h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: 2 }))))),
-        !r.rows.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects this person is tagged on in the timeline appear here by themselves.')));
+        !r.rows.length && !r.running.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects this person is tagged on in the timeline appear here by themselves.')));
     showSide(box, right, month);
   }
 
