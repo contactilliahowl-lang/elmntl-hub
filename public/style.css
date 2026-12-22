@@ -125,8 +125,14 @@ select.pill option { background: var(--raised); }
   background: var(--c, var(--bg)); border-right: 1px solid var(--line); border-bottom: 1px solid #ffffff12;
 }
 .tl-name.plain { background: var(--bg); border-bottom-color: transparent; }
-.sub .tl-name { padding-left: 36px; }
-.sub .tl-name .name { font-weight: 400; }
+.sub .tl-name { padding-left: 46px; }
+.new-sub .name { text-align: right; }
+.wire, .trunk { position: absolute; pointer-events: none; border: 0 solid #8f8f8a; border-left-width: 1.5px; }
+.trunk { top: -2px; height: calc(100% + 2px); }
+.wire { top: -2px; height: calc(50% + 2px); border-bottom-width: 1.5px; border-bottom-left-radius: 7px; }
+.wire.tall { top: -50%; height: 100%; border-bottom-left-radius: 12px; }
+.wire.tall.only { top: -2px; height: calc(50% + 2px); }
+.ghost { position: absolute; top: 2px; height: 32px; border-radius: 6px; background: #ffffff14; cursor: pointer; }
 .name { flex: 1; min-width: 0; height: 100%; padding: 0 4px; border: 0; background: none; text-align: left; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-name.plain .name { font-weight: 400; padding-left: 10px; }
 .name:hover { text-decoration: underline; }
@@ -141,6 +147,7 @@ select.pill option { background: var(--raised); }
 .bar .label {
   display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; white-space: nowrap; pointer-events: none;
 }
+.bar .twist { width: 20px; height: 24px; margin: 0 -6px 0 -7px; pointer-events: auto; cursor: pointer; }
 .bar .dates { font-size: 12px; }
 .bar .avatar { width: 20px; height: 20px; margin-right: -4px; background: #6a6a66; }
 .edge { position: absolute; z-index: 1; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }

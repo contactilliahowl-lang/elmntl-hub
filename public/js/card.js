@@ -137,7 +137,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         const kids = projects.some((x) => x.parent_id === p.id);
         dialog({
           title: `Delete ${p.name}?`,
-          text: `This also deletes its text, comments and uploaded files${kids ? ', and its subtasks' : ''}. It cannot be undone.`,
+          text: `This also deletes its text, comments and uploaded files${kids ? ', and its sub-items' : ''}. It cannot be undone.`,
           action: 'Delete',
           danger: true,
           onsubmit: async () => { await api('DELETE', `/projects/${p.id}`); remove(); await attempt(async () => onChange?.()); },
@@ -379,9 +379,9 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   if (fresh && canEdit) title.focus(); else card.focus({ preventScroll: true });
 }
 
-export async function newProject({ me, onChange, parent = null, start = today(), end }) {
+export async function newProject({ me, onChange, parent = null, start = parent?.start ?? today(), end }) {
   const made = await attempt(() => api('POST', '/projects', {
-    start: parent ? parent.start : start, end: parent ? parent.end : end || fromDayNumber(dayNumber(start) + 6), parent_id: parent?.id ?? null,
+    start, end: end || fromDayNumber(dayNumber(start) + 6), parent_id: parent?.id ?? null,
   }));
   if (!made) return;
   await openCard(made.id, { me, onChange, fresh: true });

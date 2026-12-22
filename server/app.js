@@ -91,7 +91,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const topProjectId = (id) => {
     if (id === null || id === undefined) return null;
     const p = findProject(id);
-    need(!p.parent_id, 400, 'Choose a project, not a subtask.');
+    need(!p.parent_id, 400, 'Choose a project, not a sub-item.');
     return p.id;
   };
 
@@ -325,7 +325,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   route('PUT', '/api/projects/:id/budget', 'owner', ({ params, body }) => {
     const p = findProject(params.id);
-    need(!p.parent_id, 400, 'Choose a project, not a subtask.');
+    need(!p.parent_id, 400, 'Choose a project, not a sub-item.');
     const cents = money(body.budget, 'Budget');
     db.run('UPDATE projects SET budget=? WHERE id=?', cents, p.id);
     return { budget: cents };

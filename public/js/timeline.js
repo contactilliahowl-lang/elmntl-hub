@@ -4,6 +4,10 @@ import {
 import { newProject, openCard } from './card.js';
 import { icon } from './pop.js';
 
+// How long a new sub-item is, and where the line to sub-items leaves the project's bar.
+const SUB_DAYS = 5;
+const TRUNK = 13;
+
 const ZOOMS = { days: 40, months: 16, year: 5 };
 const ZOOM_LABELS = [['days', 'Days'], ['months', 'Months'], ['year', 'Year']];
 
@@ -92,6 +96,19 @@ export async function showTimeline(box, { me, args }) {
     bar.style.width = `${(dayNumber(end) - dayNumber(start) + 1) * dw()}px`;
   }
 
+  // The lines from an open project down to each of its sub-items.
+  function placeWires() {
+    const left = (r) => parseFloat(r.bar.style.left);
+    for (const r of rows) {
+      if (!r.up) continue;
+      const x = left(r.up) + TRUNK;
+      const gap = left(r) - 2 - x;
+      r.trunk.style.left = r.wire.style.left = `${x}px`;
+      r.wire.style.width = `${Math.max(0, gap)}px`;
+      r.wire.hidden = gap < 8;
+    }
+  }
+
   function startDrag(e, p, bar, dates) {
     if (!canEdit || e.button !== 0) return;
     e.preventDefault();
@@ -109,6 +126,7 @@ export async function showTimeline(box, { me, args }) {
       end = mode === 'start' ? p.end : addDays(p.end, shift);
       if (end < start) { if (mode === 'start') start = end; else end = start; }
       place(bar, start, end);
+      placeWires();
       dates.textContent = `${showDate(start)} → ${showDate(end)}`;
       bar.classList.toggle('dragging', moved);
     };
@@ -131,16 +149,19 @@ export async function showTimeline(box, { me, args }) {
   }
 
   const open = (p) => openCard(p.id, { me, onChange: load });
-  const create = (parent) => newProject({ me, onChange: load, parent });
+  const create = (parent, start) => newProject({
+    me, onChange: load, parent, start, end: start && addDays(start, SUB_DAYS - 1),
+  });
+  const flip = (p) => { if (view.open.has(p.id)) view.open.delete(p.id); else view.open.add(p.id); draw(); };
 
-  function row(p, children) {
+  function row(p, children, up = null, isLast = false) {
     const isOpen = view.open.has(p.id);
     const people = p.members.map((id) => users.get(id)).filter(Boolean);
     const toggle = p.parent_id ? null : h('button', {
       class: `twist ${isOpen ? 'open' : ''} ${children.length ? '' : 'none'}`,
       'aria-expanded': String(isOpen),
-      'aria-label': `Subtasks of ${p.name}`,
-      onclick: () => { if (isOpen) view.open.delete(p.id); else view.open.add(p.id); draw(); },
+      'aria-label': `Sub-items of ${p.name}`,
+      onclick: () => flip(p),
     }, '▶');
     const dates = h('span', { class: 'dates' }, `${showDate(p.start)} → ${showDate(p.end)}`);
     const bar = h('div', {
@@ -150,7 +171,13 @@ export async function showTimeline(box, { me, args }) {
       onclick: () => { if (!canEdit) open(p); },
     },
     canEdit && h('i', { class: 'edge left', data: { edge: 'start' } }),
-    h('span', { class: 'label' }, h('b', {}, p.name), dates, people.slice(0, 4).map(avatar),
+    h('span', { class: 'label' }, !up && h('button', {
+      class: `twist ${isOpen ? 'open' : ''} ${children.length ? '' : 'none'}`,
+      tabIndex: -1,
+      'aria-hidden': 'true',
+      onpointerdown: (e) => e.stopPropagation(),
+      onclick: (e) => { e.stopPropagation(); flip(p); },
+    }, '▶'), h('b', {}, p.name), dates, people.slice(0, 4).map(avatar),
       people.length > 4 && h('span', { class: 'dates' }, `+${people.length - 4}`)),
     canEdit && h('i', { class: 'edge right', data: { edge: 'end' } }));
     const back = h('button', { class: 'jump', 'aria-label': `Go to the start of ${p.name}`, onclick: () => goTo(dayNumber(p.start) - 1, true) }, '←');
@@ -159,12 +186,47 @@ export async function showTimeline(box, { me, args }) {
       'aria-label': `Go to the end of ${p.name}`,
       onclick: () => goTo(dayNumber(p.end) + 2 - (scroller.clientWidth - nameWidth()) / dw(), true),
     }, '→');
-    rows.push({ p, bar, back, next, label: bar.querySelector('.label') });
-    return h('div', { class: `tl-row ${p.parent_id ? 'sub' : ''}` },
+    const wire = up && h('i', { class: 'wire' });
+    const trunk = up && h('i', { class: 'trunk', hidden: isLast });
+    const r = { p, bar, back, next, up, wire, trunk, label: bar.querySelector('.label') };
+    rows.push(r);
+    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''}` },
       h('div', { class: `tl-name s-${p.stage}` }, toggle,
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
         p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments))),
-      bar, back, next);
+      trunk, wire, bar, back, next);
+    return r;
+  }
+
+  // Pointing at this row shows where the new sub-item would go, and a click puts it there.
+  function newSubRow(p, up, empty) {
+    let day = null;
+    const ghost = h('i', { class: 'ghost', hidden: true });
+    const wire = h('i', { class: `wire tall ${empty ? 'only' : ''}`, hidden: true });
+    const hide = () => { day = null; ghost.hidden = wire.hidden = true; };
+    const point = (e) => {
+      if (e.pointerType !== 'mouse' || e.target.closest('.tl-name')) { hide(); return; }
+      const x = e.clientX - inner.getBoundingClientRect().left - nameWidth();
+      day = addDays(p.start, first + Math.floor(x / dw()) - dayNumber(p.start));
+      place(ghost, day, addDays(day, SUB_DAYS - 1));
+      const from = parseFloat(up.bar.style.left) + TRUNK;
+      const gap = parseFloat(ghost.style.left) - 2 - from;
+      wire.style.left = `${from}px`;
+      wire.style.width = `${Math.max(0, gap)}px`;
+      ghost.hidden = false;
+      wire.hidden = gap < 8;
+    };
+    const now = today();
+    return h('div', {
+      class: 'tl-row new-sub',
+      onpointermove: point,
+      onpointerleave: hide,
+      // Works out the day again: a redraw under a resting mouse makes a new row that has not seen it move.
+      onclick: (e) => { point(e); if (day) create(p, day); },
+    }, h('div', { class: 'tl-name plain' }, h('button', {
+      class: 'name muted',
+      onclick: (e) => { e.stopPropagation(); create(p, now >= p.start && now <= p.end ? now : p.start); },
+    }, '+ New sub-item')), wire, ghost);
   }
 
   const visible = (p) => !view.hidden.has(p.stage);
@@ -187,14 +249,14 @@ export async function showTimeline(box, { me, args }) {
       if (!visible(p)) continue;
       if (view.mine && !family.some((x) => x.members.includes(me.id))) continue;
       if (q && !family.some((x) => x.name.toLowerCase().includes(q))) continue;
-      out.push(row(p, children));
+      const up = row(p, children);
+      out.push(up.el);
       if (view.open.has(p.id)) {
-        out.push(...children.map((c) => row(c, [])));
+        out.push(...children.map((c, i) => row(c, [], up, i === children.length - 1).el));
         if (canEdit) {
-          out.push(h('div', { class: 'tl-row sub' }, h('div', { class: 'tl-name plain' },
-            h('button', { class: 'name muted', onclick: () => create(p) }, '+ Subtask'))));
+          out.push(newSubRow(p, up, !children.length));
         } else if (!children.length) {
-          out.push(h('div', { class: 'tl-row sub' }, h('div', { class: 'tl-name plain muted' }, 'No subtasks')));
+          out.push(h('div', { class: 'tl-row sub' }, h('div', { class: 'tl-name plain muted' }, 'No sub-items')));
         }
       }
     }
@@ -208,6 +270,7 @@ export async function showTimeline(box, { me, args }) {
       : canEdit ? 'No projects yet. Click New to add the first one.' : 'No projects yet.';
     if (!scroller.clientWidth) return;
     for (const r of rows) place(r.bar, r.p.start, r.p.end);
+    placeWires();
     goTo(view.leftDay ?? dayNumber(now) - 7);
     scroller.scrollTop = view.top;
     drawVisible();
