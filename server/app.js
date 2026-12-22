@@ -13,6 +13,7 @@ const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
 };
 const STAGES = ['not_started', 'in_progress', 'in_review', 'done', 'frozen'];
 const ROLES = ['member', 'manager', 'owner'];
@@ -695,6 +696,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(file.startsWith(PUBLIC + sep) && TYPES[extname(file)], 404, 'Not found.');
     const data = await readFile(file).catch(() => { throw new Fail(404, 'Not found.'); });
     res.setHeader('Content-Type', TYPES[extname(file)]);
+    // A font's name has its version, so browsers can keep it: text doesn't jump on every refresh.
+    if (extname(file) === '.woff2') res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.end(data);
   }
 
