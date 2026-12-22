@@ -116,7 +116,7 @@ async function start() {
   drawSide();
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
-      h('div', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), h('span', {}, 'ELMNTL Studio'), dev && h('span', { class: 'dev-tag' }, 'DEV')),
+      h('div', { class: 'brand' }, h('span', {}, 'ELMNTL Studio'), dev && h('span', { class: 'dev-tag' }, 'DEV')),
       h('div', { class: 'links' }, links.flatMap((a) => (a.dataset.page === 'reports' ? [a, people] : [a]))),
       favorites,
       h('div', { class: 'account' }, avatar(me),
