@@ -115,7 +115,11 @@ test('roles only reach what they should', async () => {
   assert.ok(ok(await as.mia('GET', '/api/users')).every((x) => !('login' in x)));
   await expect('mia', 'PATCH', `/api/projects/${p.id}`, 403, { stage: 'done' });
   await expect('mia', 'GET', `/api/reports/${ids.other}/${m}`, 403);
-  await expect('mia', 'GET', `/api/reports/${ids.other}/year/2026`, 403);
+  await expect('mia', 'GET', `/api/reports/${ids.other}/months`, 403);
+  await expect('mia', 'POST', `/api/reports/${ids.other}/${m}/comments`, 403, { text: 'x' });
+  await expect('mia', 'POST', `/api/reports/${ids.mia}/months`, 403, { month: m });
+  await expect('mia', 'PUT', `/api/reports/${ids.mia}/${m}/line`, 403, { project_id: p.id, price: 5 });
+  await expect('manager', 'POST', `/api/reports/${ids.manager}/${m}/extras`, 403, { label: 'x', amount: 5 });
   await expect('mia', 'GET', `/api/projects/${p.id}/costs`, 403);
   await expect('mia', 'PUT', `/api/reports/${ids.mia}/${m}/rate`, 403, { rate: 999 });
   await expect('manager', 'GET', `/api/reports/${ids.manager}/${m}`, 200);
@@ -222,4 +226,37 @@ test('files upload, download and go away with their project', async () => {
   ok(await as.owner('DELETE', `/api/projects/${p.id}`));
   assert.equal(readdirSync(filesDir).length, 0);
   assert.equal((await as.manager('POST', `/api/projects/${(await project()).id}/links`, { url: 'javascript:1' })).status, 400);
+});
+
+test('a report lists its months, and tasks can have their own price and note', async () => {
+  const { id } = ok(await as.owner('POST', '/api/users', { name: 'Ann', login: 'ann', password: PW, role: 'member', rate: 10 }));
+  const p = await project({ start: '2025-11-20', end: '2026-01-05', budget: 1000, members: [id] });
+  const months = async () => ok(await as.manager('GET', `/api/reports/${id}/months`)).map((m) => m.month);
+  const first = await months();
+  assert.deepEqual(first.slice(-3), ['2026-01', '2025-12', '2025-11']);
+  assert.ok(ok(await as.manager('POST', `/api/reports/${id}/months`, { month: '2025-02' })).at(-1).can_remove);
+  ok(await as.manager('DELETE', `/api/reports/${id}/months/2025-02`));
+  assert.deepEqual(await months(), first);
+
+  const url = `/api/reports/${id}/2025-12`;
+  const spent = async () => ok(await as.owner('GET', '/api/earnings/all')).projects.find((x) => x.id === p.id).people;
+  ok(await as.manager('PUT', `${url}/hours`, { project_id: p.id, hours: 3 }));
+  let r = ok(await as.manager('PUT', `${url}/line`, { project_id: p.id, price: 600, note: 'Avant' }));
+  assert.deepEqual([r.total, r.rows[0].hours, r.rows[0].note, await spent()], [60000, 3, 'Avant', 60000]);
+  assert.equal((await as.owner('DELETE', `/api/projects/${p.id}`)).status, 409);
+  r = ok(await as.manager('PUT', `${url}/hours`, { project_id: p.id, hours: 4 }));
+  assert.deepEqual([r.total, r.rows[0].note, await spent()], [4000, 'Avant', 4000]);
+
+  r = ok(await as.manager('POST', `${url}/extras`, {}));
+  const line = `${url}/extras/${r.added}`;
+  assert.equal(r.total, 4000);
+  assert.ok(ok(await as.owner('GET', '/api/earnings/all')).studio.every((c) => c.id !== r.added));
+  r = ok(await as.manager('PATCH', line, { label: 'AA', amount: 190, note: 'n' }));
+  assert.deepEqual([r.total, r.extras[0].label, r.extras[0].note], [23000, 'AA', 'n']);
+  ok(await as.owner('PUT', `${url}/paid`, { paid: true }));
+  assert.equal((await as.owner('PATCH', line, { amount: 1 })).status, 409);
+  assert.equal((await as.owner('PUT', `${url}/line`, { project_id: p.id, price: 1 })).status, 409);
+  r = ok(await as.manager('POST', `${url}/comments`, { text: 'Sent' }));
+  assert.equal(r.comments[0].user_name, 'manager');
+  assert.equal(ok(await as.owner('DELETE', `/api/report-comments/${r.comments[0].id}`)).comments.length, 0);
 });

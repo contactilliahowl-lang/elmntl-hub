@@ -90,7 +90,7 @@ function costList(list, reload, projectId = null, defaultMonth = thisMonth()) {
   h('input', { name: 'amount', class: 'num', placeholder: '$0', inputMode: 'decimal', 'aria-label': 'Amount in dollars', required: true, autocomplete: 'off' }),
   h('button', { class: 'btn', type: 'submit' }, 'Add'));
   return h('div', {}, h('ul', { class: 'plain-list' }, list.map((c) => h('li', {},
-    h('span', { class: 'grow' }, c.label, !projectId && h('span', { class: 'muted small' }, `  ${c.month.slice(5)}/${c.month.slice(0, 4)}${c.user_name ? ` · ${c.user_name}'s report` : ''}`)),
+    h('span', { class: 'grow' }, c.label || 'No name', !projectId && h('span', { class: 'muted small' }, `  ${c.month.slice(5)}/${c.month.slice(0, 4)}${c.user_name ? ` · ${c.user_name}'s report` : ''}`)),
     h('span', { class: 'num' }, money(c.cents)),
     c.user_id ? h('span', { class: 'x-space' }) : h('button', {
       class: 'x', 'aria-label': `Remove ${c.label}`,

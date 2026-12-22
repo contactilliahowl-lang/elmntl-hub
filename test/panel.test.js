@@ -58,7 +58,9 @@ test('a database from the first version is upgraded and keeps its people', () =>
     INSERT INTO users (name, login, password, role) VALUES ('A','a','x','owner');
     CREATE TABLE projects (id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT NOT NULL, stage TEXT NOT NULL, start TEXT NOT NULL,
     end TEXT NOT NULL, budget INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '');
-    INSERT INTO projects (name, stage, start, end, budget, notes) VALUES ('P','done','2026-01-01','2026-01-02',500,'one\n\ntwo');`);
+    INSERT INTO projects (name, stage, start, end, budget, notes) VALUES ('P','done','2026-01-01','2026-01-02',500,'one\n\ntwo');
+    CREATE TABLE costs (id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER, month TEXT NOT NULL, label TEXT NOT NULL, cents INTEGER NOT NULL CHECK (cents > 0));
+    INSERT INTO costs VALUES (7, 1, 1, '2026-01', 'Font', 2000), (9, NULL, NULL, '2026-01', 'Rent', 50000);`);
   old.close();
   let copies = 0;
   for (let i = 0; i < 2; i++) {
@@ -66,6 +68,8 @@ test('a database from the first version is upgraded and keeps its people', () =>
     const p = db.get('SELECT budget, body FROM projects');
     assert.deepEqual([p.budget, JSON.parse(p.body)], [500, [{ t: 'p', s: [{ x: 'one' }] }, { t: 'p', s: [] }, { t: 'p', s: [{ x: 'two' }] }]]);
     assert.deepEqual({ ...db.get('SELECT name, last_seen FROM users') }, { name: 'A', last_seen: 0 });
+    assert.deepEqual(db.all('SELECT id, user_id, project_id, label, cents, note FROM costs').map((c) => Object.values(c)),
+      [[7, 1, 1, 'Font', 2000, ''], [9, null, null, 'Rent', 50000, '']]);
     db.close();
   }
   assert.equal(copies, 1);

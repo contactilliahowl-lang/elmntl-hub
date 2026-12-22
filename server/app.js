@@ -7,7 +7,7 @@ import {
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, safeLink } from './card.js';
-import { buildEarnings, buildReport, setRate } from './money.js';
+import { buildEarnings, buildReport, reportMonths, setRate } from './money.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -110,6 +110,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   };
   const report = (me, target, m) => ({
     ...buildReport(db, target, m), can_edit: canEditReport(me, target), can_pay: me.role === 'owner',
+    comments: db.all(`SELECT c.id, c.user_id, c.text, c.created_at, u.name AS user_name FROM report_comments c
+      JOIN users u ON u.id=c.user_id WHERE c.report_user=? AND c.month=? ORDER BY c.id`, target.id, m),
   });
   const publicUser = (u) => ({ id: u.id, name: u.name, role: u.role, active: !!u.active });
 
@@ -342,6 +344,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       const p = findProject(params.id);
       need(!db.get('SELECT 1 FROM hours WHERE project_id=?', p.id), 409,
         'People have hours on this project, so deleting it would change their pay. Clear the hours first, or set it to Frozen.');
+      need(!db.get('SELECT 1 FROM report_lines WHERE project_id=? AND cents IS NOT NULL', p.id), 409,
+        'People are paid for this project in their reports, so deleting it would change their pay. Clear those prices first, or set it to Frozen.');
       need(!db.get('SELECT 1 FROM costs WHERE project_id=?', p.id), 409,
         'This project has costs. Remove them first, or set it to Frozen.');
       const list = db.all(`SELECT a.file FROM assets a JOIN projects p ON p.id=a.project_id
@@ -463,18 +467,30 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return target;
   };
 
-  route('GET', '/api/reports/:user/year/:year', 'member', ({ me, params }) => {
-    const target = viewable(me, params.user);
-    need(/^\d{4}$/.test(params.year), 400, 'That year is not valid.');
-    return Array.from({ length: 12 }, (_, i) => {
-      const m = `${params.year}-${String(i + 1).padStart(2, '0')}`;
-      const { total, paid } = buildReport(db, target, m);
-      return { month: m, total, paid };
-    });
+  const thisMonth = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const monthList = (target) => reportMonths(db, target, thisMonth());
+  route('GET', '/api/reports/:user/months', 'member', ({ me, params }) => monthList(viewable(me, params.user)));
+  route('POST', '/api/reports/:user/months', 'manager', ({ me, params, body }) => {
+    const target = findUser(params.user);
+    need(canEditReport(me, target), 403, 'You cannot change this report.');
+    need(/^20/.test(month(body.month)), 400, 'That month is not valid.');
+    db.run('INSERT OR IGNORE INTO report_months VALUES (?,?)', target.id, body.month);
+    return monthList(target);
+  });
+  route('DELETE', '/api/reports/:user/months/:month', 'manager', ({ me, params }) => {
+    const target = editable(me, params.user, params.month);
+    db.run('DELETE FROM report_months WHERE user_id=? AND month=?', target.id, params.month);
+    return monthList(target);
   });
 
   route('GET', '/api/reports/:user/:month', 'member', ({ me, params }) =>
     report(me, viewable(me, params.user), month(params.month)));
+
+  const tidyLines = (userId, m) =>
+    db.run("DELETE FROM report_lines WHERE user_id=? AND month=? AND cents IS NULL AND note=''", userId, m);
 
   route('PUT', '/api/reports/:user/:month/hours', 'manager', ({ me, params, body }) => {
     const target = editable(me, params.user, params.month);
@@ -489,6 +505,23 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
               ON CONFLICT (user_id, month, project_id) DO UPDATE SET hundredths=excluded.hundredths`,
       target.id, params.month, projectId, h);
     }
+    // New hours set the price again, also where one was typed in.
+    db.run('UPDATE report_lines SET cents=NULL WHERE user_id=? AND month=? AND project_id=?', target.id, params.month, projectId);
+    tidyLines(target.id, params.month);
+    return report(me, target, params.month);
+  });
+
+  // A price typed by hand, or a note. Price 0 goes back to hours times rate.
+  route('PUT', '/api/reports/:user/:month/line', 'manager', ({ me, params, body }) => {
+    const target = editable(me, params.user, params.month);
+    const row = buildReport(db, target, params.month).rows.find((r) => r.project_id === topProjectId(body.project_id));
+    need(row, 400, 'Tag this person on the project first.');
+    const cents = 'price' in body ? money(body.price, 'Price') || null : row.typed ? row.price : null;
+    const note = 'note' in body ? freeText(body.note, 'Note', 1000).trim() : row.note;
+    db.run(`INSERT INTO report_lines VALUES (?,?,?,?,?)
+            ON CONFLICT (user_id, month, project_id) DO UPDATE SET cents=excluded.cents, note=excluded.note`,
+    target.id, params.month, row.project_id, cents, note);
+    tidyLines(target.id, params.month);
     return report(me, target, params.month);
   });
 
@@ -507,10 +540,20 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   route('POST', '/api/reports/:user/:month/extras', 'manager', ({ me, params, body }) => {
     const target = editable(me, params.user, params.month);
-    const cents = money(body.amount, 'Amount');
-    need(cents > 0, 400, 'Amount must be more than 0.');
-    db.run('INSERT INTO costs (user_id, project_id, month, label, cents) VALUES (?,?,?,?,?)',
-      target.id, topProjectId(body.project_id), params.month, text(body.label, 'Name'), cents);
+    const done = db.run('INSERT INTO costs (user_id, project_id, month, label, cents, note) VALUES (?,?,?,?,?,?)',
+      target.id, topProjectId(body.project_id), params.month, freeText(body.label ?? '', 'Name', 200).trim(),
+      money(body.amount ?? 0, 'Price'), freeText(body.note ?? '', 'Note', 1000).trim());
+    return { ...report(me, target, params.month), added: Number(done.lastInsertRowid) };
+  });
+  route('PATCH', '/api/reports/:user/:month/extras/:id', 'manager', ({ me, params, body }) => {
+    const target = editable(me, params.user, params.month);
+    const c = db.get('SELECT * FROM costs WHERE id=? AND user_id=? AND month=?', Number(params.id) || 0, target.id, params.month);
+    need(c, 404, 'That line was not found.');
+    db.run('UPDATE costs SET label=?, cents=?, note=?, project_id=? WHERE id=?',
+      'label' in body ? freeText(body.label, 'Name', 200).trim() : c.label,
+      'amount' in body ? money(body.amount, 'Price') : c.cents,
+      'note' in body ? freeText(body.note, 'Note', 1000).trim() : c.note,
+      'project_id' in body ? topProjectId(body.project_id) : c.project_id, c.id);
     return report(me, target, params.month);
   });
 
@@ -535,6 +578,20 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       }
     });
     return report(me, target, m);
+  });
+
+  route('POST', '/api/reports/:user/:month/comments', 'member', ({ me, params, body }) => {
+    const target = viewable(me, params.user);
+    db.run('INSERT INTO report_comments (report_user, month, user_id, text, created_at) VALUES (?,?,?,?,?)',
+      target.id, month(params.month), me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
+    return report(me, target, params.month);
+  });
+  route('DELETE', '/api/report-comments/:id', 'member', ({ me, params }) => {
+    const c = db.get('SELECT * FROM report_comments WHERE id=?', Number(params.id) || 0);
+    need(c, 404, 'That comment was not found.');
+    need(c.user_id === me.id || me.role === 'owner', 403, 'You can only delete your own comments.');
+    db.run('DELETE FROM report_comments WHERE id=?', c.id);
+    return report(me, findUser(c.report_user), c.month);
   });
 
   // ---------- earnings ----------

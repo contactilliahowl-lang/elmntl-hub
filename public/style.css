@@ -323,10 +323,6 @@ button.main-value:hover, .value.can:hover, .prop-label:hover, .empty-button:hove
 .favorites button { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); text-align: left; }
 .favorites button:hover { background: var(--hover); }
 
-.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; }
-.prop { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: start; }
-.prop-name { color: var(--muted); padding-top: 5px; }
-.pre { white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 5px; }
 dialog input, dialog select, dialog textarea { background: var(--bg); }
 .plain-list { list-style: none; margin: 0; padding: 0; }
 .plain-list li { display: flex; align-items: center; gap: 10px; min-height: 36px; border-bottom: 1px solid var(--line); }
@@ -347,21 +343,77 @@ td input.num { width: 90px; }
 .prefixed > span { position: absolute; left: 9px; color: var(--muted); }
 .prefixed input { width: 110px; padding-left: 20px; }
 td .prefixed input { width: 110px; }
-.report .end { width: 70px; }
-.add-row input[name=label] { width: 100%; min-width: 150px; }
-.add-row select { max-width: 190px; }
+
+/* Reports: months on the left, the open one on the right */
+.people { display: grid; gap: 1px; max-height: 40vh; overflow: auto; scrollbar-width: thin; }
+.people:empty { display: none; }
+.links .people a { display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 18px; font-size: 13px; }
+.report-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.with-side .report-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+.report-list { overflow: auto; padding: 44px 48px 60px; }
+.report-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.report-head h1 { flex: 1; min-width: 0; font-size: 26px; font-weight: 700; line-height: 34px; overflow-wrap: anywhere; }
+.months td, .months th { border-right: 1px solid var(--line); }
+.months td:last-child, .months th:last-child { border-right: 0; }
+.months td { height: 36px; padding: 2px 10px; }
+.months tbody tr { cursor: pointer; }
+.months tbody tr:hover { background: #ffffff08; }
+.months tr.on { background: #2577cf1f; box-shadow: inset 0 0 0 1px var(--blue); }
+.months th:first-child { width: 46%; }
+.month-name, .task-name { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font-weight: 600; text-align: left; }
+.month-name .ico, .task-name .ico { color: var(--muted); }
+.task-name > svg { width: 16px; height: 16px; flex: none; }
+button.task-name:hover .cut { text-decoration: underline; }
+.open-tag { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); font-size: 11px; opacity: 0; }
+tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opacity: 1; }
+.new-line { display: flex; align-items: center; gap: 7px; width: 100%; height: 34px; padding: 0 10px; border: 0; background: none; color: var(--muted); font-weight: 400; text-align: left; }
+.new-line:hover { background: #ffffff0a; }
+.report-side { display: flex; flex-direction: column; min-width: 0; overflow: auto; background: #202020; border-left: 1px solid var(--line); }
+.side-full.with-side .report-split { grid-template-columns: minmax(0, 1fr); }
+.side-full.with-side .report-list { display: none; }
+.report-page { width: min(860px, 100% - 72px); margin: 0 auto; padding: 12px 0 80px; }
+.report-page > h1 { margin-bottom: 14px; font-size: 26px; font-weight: 700; line-height: 34px; }
+.report-page hr { height: 1px; margin: 16px 0 22px; border: 0; background: #ffffff1a; }
+.report-page .comment-new textarea { flex: 1; height: 28px; padding: 4px 0; border: 0; outline: 0; background: none; resize: none; overflow: hidden; }
+.report-page .prop-label { width: 120px; }
+.report-page .value input { width: 78px; height: 28px; text-align: left; }
+.report-page .value textarea { margin-left: -8px; padding: 3px 8px; resize: none; }
+.report-page .value .prefixed { margin-left: -8px; }
+.report-page .value :is(input, textarea):not(:focus) { border-color: transparent; background: none; }
+.report-page .value :is(input, textarea):hover:not(:focus) { background: #ffffff0e; }
+.pay-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pill-button { padding: 0; border: 0; background: none; }
+.pill-button:hover .pill { filter: brightness(1.2); }
+.tasks { table-layout: fixed; min-width: 520px; }
+.tasks th, .tasks tbody td { border-right: 1px solid var(--line); }
+.tasks th:last-child, .tasks tbody td:last-child { border-right: 0; }
+.tasks tbody td { height: 36px; padding: 2px 8px; overflow-wrap: anywhere; }
+.tasks th:nth-child(2) { width: 68px; }
+.tasks th:nth-child(3) { width: 108px; }
+.tasks th:nth-child(4) { width: 30%; }
+.tasks .end { width: 72px; }
+.tasks tbody .end { padding: 2px 4px; white-space: nowrap; text-align: right; }
+.tasks tbody input { width: 100%; height: 30px; padding: 0 4px; border-color: transparent; background: none; }
+.tasks tbody input:hover { background: #ffffff0a; }
+.tasks tbody input:focus { background: var(--bg); border-color: var(--blue); outline: 0; }
+.tasks .task-name input { margin-left: -5px; font-weight: 600; }
+.tasks tbody .tool { opacity: 0; }
+.tasks tr:hover .tool, .tasks .tool:focus-visible, .tasks .tool.linked { opacity: 1; }
+.tasks .linked { color: #529cf5; }
+.tasks tfoot td { padding: 0; }
+.tasks .sums td { height: 34px; padding: 0 8px; border-top: 1px solid var(--line); }
+.sums small { color: var(--muted); font-size: 10.5px; font-weight: 400; letter-spacing: .04em; }
+.month-pick { width: 224px; padding: 4px; }
+.month-pick .cal-top b { text-align: center; }
+.month-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px; }
+.month-grid button { height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; }
+.month-grid button:hover { background: #ffffff14; }
+.month-grid .there { color: #7d7a75; }
+.pop-note { padding: 4px 8px; }
 tr.off td:not(:last-child) { opacity: .55; }
 .row-actions { white-space: nowrap; text-align: right; }
 .row-actions .link { margin-left: 16px; }
 
-.props { display: grid; gap: 10px; max-width: 560px; }
-.year { display: flex; gap: 2px; scrollbar-width: thin; overflow-x: auto; align-items: stretch; padding: 2px; }
-.year .btn { height: auto; margin-right: 6px; }
-.month { flex: 1; min-width: 50px; display: grid; padding: 5px 7px; border-radius: 6px; border: 1px solid transparent; color: var(--muted); }
-.month:hover { background: var(--hover); }
-.month[aria-current] { background: var(--hover); border-color: #4a4a48; color: var(--text); }
-.month.paid small { color: #7fcb9f; }
-.month.due small { color: #e0b455; }
 .tiles { display: flex; flex-wrap: wrap; gap: 12px 48px; }
 .tile { display: grid; gap: 1px; }
 .tile strong { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -399,7 +451,12 @@ dialog > * + * { margin-top: 12px; }
   .full .bar-top { padding: 10px 12px; }
   .chips { margin: 0; order: 5; }
   .add-line { flex-wrap: wrap; }
-  .favorites { display: none; }
+  .favorites, .links .people { display: none; }
+  .report-list { padding: 18px 14px 50px; }
+  .with-side .report-split { grid-template-columns: minmax(0, 1fr); }
+  .with-side .report-list { display: none; }
+  .report-page { width: calc(100% - 28px); }
+  .tasks tbody .tool { opacity: 1; }
   .peek { width: 100vw; height: 100dvh; border-radius: 0; }
   .peek-page { width: calc(100% - 32px); }
   .peek .peek-title { font-size: 30px; line-height: 38px; }

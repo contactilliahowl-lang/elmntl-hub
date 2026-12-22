@@ -1,4 +1,4 @@
-import { PAGE, api, attempt, avatar, dialog, field, h, toast } from './util.js';
+import { PAGE, api, attempt, avatar, dialog, field, h, thisMonth, toast } from './util.js';
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
@@ -94,12 +94,28 @@ async function start() {
       title: p.name, onclick: () => openCard(p.id, { me, onChange: () => refresh?.() }),
     }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name)))] : []));
   };
-  window.addEventListener('favorites', () => attempt(drawFavorites));
-  attempt(drawFavorites);
+  // Under Reports, one page per person, for those who run them.
+  const people = h('div', { class: 'people' });
+  const markPerson = () => {
+    const [, key, id] = location.hash.split('/');
+    for (const a of people.children) {
+      if (key === 'reports' && a.dataset.user === id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+  };
+  const drawPeople = async () => {
+    if (me.role === 'member') return;
+    const list = await api('GET', `/payroll/${thisMonth()}`);
+    people.replaceChildren(...list.filter((r) => r.user.active).map((r) => h('a', { href: `#/reports/${r.user.id}`, title: r.user.name, data: { user: String(r.user.id) } },
+      h('span', { class: 'emoji' }, '💵'), h('span', { class: 'cut' }, `${r.user.name} | report`))));
+    markPerson();
+  };
+  const drawSide = () => { attempt(drawFavorites); attempt(drawPeople); };
+  window.addEventListener('favorites', drawSide);
+  drawSide();
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
       h('div', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), h('span', {}, 'ELMNTL Studio'), dev && h('span', { class: 'dev-tag' }, 'DEV')),
-      h('div', { class: 'links' }, links),
+      h('div', { class: 'links' }, links.flatMap((a) => (a.dataset.page === 'reports' ? [a, people] : [a]))),
       favorites,
       h('div', { class: 'account' }, avatar(me),
         h('div', {}, h('div', { class: 'account-name' }, me.name), h('div', { class: 'muted small' }, me.role)),
@@ -118,6 +134,7 @@ async function start() {
     for (const a of links) {
       if (PAGES[a.dataset.page] === def) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
+    markPerson();
     document.title = `${def.label} · ELMNTL Studio`;
     await closeCard();
     refresh = null;

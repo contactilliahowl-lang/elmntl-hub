@@ -4,7 +4,7 @@ import { COLORS, EMOJI, SHAPE_NAMES, closePop, icon, pageIcon, pop, popIsOpen } 
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, face, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
-import { linkify } from './text.js';
+import { createTalk } from './talk.js';
 
 let current = null;
 export const closeCard = () => current?.close();
@@ -171,7 +171,6 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const head = h('div');
   const propsBox = h('div');
   const assetsBox = h('section', { class: 'peek-part' });
-  const talkBox = h('section', { class: 'peek-part talk' });
 
   // The name is saved while it is typed. nameBase is the name others have.
   const shownName = (n) => (n === 'Untitled' ? '' : n);
@@ -279,12 +278,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       canEdit ? h('button', { class: 'empty-button', onclick: addAsset }, p.assets.length || uploads.length ? '+ Add a file or link' : 'Empty')
         : !p.assets.length && h('span', { class: 'empty-value pad' }, 'Empty')].flat().filter(Boolean));
 
-    talkList.replaceChildren(...p.comments.map((c) => h('div', { class: 'comment' }, avatar({ name: c.user_name }),
-      h('div', { class: 'grow' }, h('div', { class: 'comment-top' }, h('b', {}, c.user_name), h('span', { class: 'muted small' }, when(c.created_at)),
-        c.can_delete && h('button', {
-          class: 'tool', 'aria-label': 'Delete comment', title: 'Delete',
-          onclick: () => dialog({ title: 'Delete this comment?', action: 'Delete', danger: true, onsubmit: async () => took(await api('DELETE', `/comments/${c.id}`)) }),
-        }, icon('trash'))), showText(commentText(c.text))))));
+    talk.draw(p.comments);
   }
 
   // ---------- assets ----------
@@ -325,21 +319,11 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   }
 
   // ---------- comments ----------
-  const talkList = h('div', { class: 'comments' });
-  const say = async () => {
-    const v = write.value.trim();
-    if (!v || send.disabled) return;
-    send.disabled = true;
-    if (await took(await attempt(() => api('POST', `/projects/${p.id}/comments`, { text: v })))) { write.value = ''; fit(write); }
-    send.disabled = !write.value.trim();
-  };
-  const write = h('textarea', {
-    rows: 1, placeholder: 'Add a comment...', 'aria-label': 'Add a comment', maxLength: 5000,
-    oninput: () => { fit(write); send.disabled = !write.value.trim(); },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); say(); } },
+  const talk = createTalk({
+    me,
+    post: async (text) => took(await attempt(() => api('POST', `/projects/${p.id}/comments`, { text }))),
+    remove: async (cid) => took(await api('DELETE', `/comments/${cid}`)),
   });
-  const send = h('button', { class: 'tool', 'aria-label': 'Send', title: 'Send', disabled: true, onclick: say }, icon('send'));
-  talkBox.append(h('div', { class: 'part-name' }, 'Discussions'), talkList, h('div', { class: 'comment-new' }, avatar(me), write, send));
 
   // ---------- the text ----------
   // base is the newest text the app is known to have, and p.rev its number. What is written here goes out
@@ -470,7 +454,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   }
 
   // ---------- putting it together ----------
-  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, talkBox, h('hr'), textBox);
+  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, talk.el, h('hr'), textBox);
   const card = h('article', {
     class: 'peek', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
@@ -559,12 +543,4 @@ export async function newProject({ me, onChange, parent = null, start = parent?.
   await attempt(async () => onChange?.());
 }
 
-const commentText = (text) => text.split('\n').map((x) => ({ t: 'p', s: linkify([{ x }]) }));
 const fileSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
-const when = (iso) => {
-  const min = Math.floor((Date.now() - Date.parse(iso)) / 60000);
-  if (min < 1) return 'just now';
-  if (min < 60) return `${min}m ago`;
-  if (min < 1440) return `${Math.floor(min / 60)}h ago`;
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-};

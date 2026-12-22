@@ -102,13 +102,50 @@ CREATE TABLE favorites (
 );
 `;
 
+// Version 3: reports as a list of months with tasks. A task can have a price of its own, a note, or no price yet.
+const REPORTS = `
+CREATE TABLE report_lines (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  month TEXT NOT NULL,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  cents INTEGER CHECK (cents > 0), -- empty: hours times rate
+  note TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (user_id, month, project_id)
+);
+CREATE TABLE report_months (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  month TEXT NOT NULL,
+  PRIMARY KEY (user_id, month)
+);
+CREATE TABLE report_comments (
+  id INTEGER PRIMARY KEY,
+  report_user INTEGER NOT NULL REFERENCES users(id),
+  month TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE costs_new (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id),
+  project_id INTEGER REFERENCES projects(id),
+  month TEXT NOT NULL,
+  label TEXT NOT NULL,
+  cents INTEGER NOT NULL CHECK (cents >= 0),
+  note TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO costs_new (id, user_id, project_id, month, label, cents) SELECT id, user_id, project_id, month, label, cents FROM costs;
+DROP TABLE costs;
+ALTER TABLE costs_new RENAME TO costs;
+`;
+
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 2) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 3) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -121,6 +158,16 @@ export function openDb(file, { beforeUpgrade } = {}) {
       const put = db.prepare('UPDATE projects SET body=? WHERE id=?');
       for (const p of db.prepare("SELECT id, notes FROM projects WHERE notes<>''").all()) put.run(JSON.stringify(notesToBody(p.notes)), p.id);
       db.exec('PRAGMA user_version = 2; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  if (version < 3) {
+    db.exec('BEGIN');
+    try {
+      db.exec(REPORTS);
+      db.exec('PRAGMA user_version = 3; COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;

@@ -26,7 +26,10 @@ export function buildReport(db, user, month) {
   const logged = new Map(
     db.all('SELECT project_id, hundredths FROM hours WHERE user_id=? AND month=?', user.id, month)
       .map((r) => [r.project_id, r.hundredths]));
-  const ids = new Set(logged.keys());
+  const lines = new Map(
+    db.all('SELECT project_id, cents, note FROM report_lines WHERE user_id=? AND month=?', user.id, month)
+      .map((r) => [r.project_id, r]));
+  const ids = new Set([...logged.keys(), ...lines.keys()]);
   // Paid months only show what was paid, so later tagging or date changes cannot alter them.
   if (!paid) {
     const tagged = db.all(
@@ -36,14 +39,18 @@ export function buildReport(db, user, month) {
     for (const t of tagged) ids.add(t.id);
   }
   const rows = [...ids]
-    .map((id) => db.get('SELECT id, name, stage, start, end FROM projects WHERE id=?', id))
+    .map((id) => db.get('SELECT id, name, icon, stage, start, end FROM projects WHERE id=?', id))
     .sort((a, b) => a.start.localeCompare(b.start) || a.id - b.id)
     .map((p) => {
       const h = logged.get(p.id) || 0;
-      return { project_id: p.id, name: p.name, stage: p.stage, hours: h / 100, price: priceOf(h, rate) };
+      const { cents = null, note = '' } = lines.get(p.id) || {};
+      return {
+        project_id: p.id, name: p.name, icon: p.icon, stage: p.stage, hours: h / 100,
+        price: cents ?? priceOf(h, rate), typed: cents !== null, note,
+      };
     });
   const extras = db.all(
-    `SELECT c.id, c.label, c.cents, c.project_id, p.name AS project_name FROM costs c
+    `SELECT c.id, c.label, c.cents, c.note, c.project_id, p.name AS project_name FROM costs c
      LEFT JOIN projects p ON p.id = c.project_id WHERE c.user_id=? AND c.month=? ORDER BY c.id`, user.id, month);
   return {
     user: { id: user.id, name: user.name, role: user.role, active: !!user.active },
@@ -59,20 +66,52 @@ export function buildReport(db, user, month) {
   };
 }
 
+// The months in someone's list: every one with something in it, the ones added by hand, and this month.
+export function reportMonths(db, user, now) {
+  const months = new Set([now]);
+  for (const t of ['hours', 'costs', 'paid_months', 'report_lines']) {
+    for (const r of db.all(`SELECT DISTINCT month FROM ${t} WHERE user_id=?`, user.id)) months.add(r.month);
+  }
+  for (const r of db.all('SELECT DISTINCT month FROM report_comments WHERE report_user=?', user.id)) months.add(r.month);
+  const tagged = db.all(
+    'SELECT p.start, p.end FROM projects p JOIN project_members m ON m.project_id=p.id WHERE m.user_id=?', user.id);
+  for (const p of tagged) {
+    const last = p.end.slice(0, 7) < now ? p.end.slice(0, 7) : now;
+    let [y, m] = p.start.split('-').map(Number);
+    for (let at = p.start.slice(0, 7); at <= last; at = `${y}-${String(m).padStart(2, '0')}`) {
+      months.add(at);
+      if (++m > 12) { m = 1; y++; }
+    }
+  }
+  const added = db.all('SELECT month FROM report_months WHERE user_id=?', user.id).map((r) => r.month);
+  const empty = new Set(added.filter((m) => !months.has(m)));
+  return [...new Set([...months, ...added])].sort().reverse().map((m) => {
+    const { total, paid } = buildReport(db, user, m);
+    return { month: m, total, paid, can_remove: empty.has(m) };
+  });
+}
+
 // period is 'all', 'YYYY' or 'YYYY-MM'. A project counts, with its full cost, in the period it ends.
 export function buildEarnings(db, period) {
   const inPeriod = (s) => period === 'all' || s.startsWith(period);
   const people = new Map();
   const rates = new Map();
+  const add = (id, cents) => people.set(id, (people.get(id) || 0) + cents);
+  const typed = new Set();
+  for (const l of db.all('SELECT * FROM report_lines WHERE cents IS NOT NULL')) {
+    typed.add(`${l.user_id}|${l.month}|${l.project_id}`);
+    add(l.project_id, l.cents);
+  }
   for (const h of db.all('SELECT * FROM hours')) {
+    if (typed.has(`${h.user_id}|${h.month}|${h.project_id}`)) continue;
     const key = `${h.user_id}|${h.month}`;
     if (!rates.has(key)) rates.set(key, rateFor(db, h.user_id, h.month));
-    people.set(h.project_id, (people.get(h.project_id) || 0) + priceOf(h.hundredths, rates.get(key)));
+    add(h.project_id, priceOf(h.hundredths, rates.get(key)));
   }
   const extra = new Map();
   const studio = [];
   const costs = db.all(
-    'SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id ORDER BY c.month DESC, c.id DESC');
+    'SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id WHERE c.cents>0 ORDER BY c.month DESC, c.id DESC');
   for (const c of costs) {
     if (c.project_id) extra.set(c.project_id, (extra.get(c.project_id) || 0) + c.cents);
     else if (inPeriod(c.month)) studio.push(c);
