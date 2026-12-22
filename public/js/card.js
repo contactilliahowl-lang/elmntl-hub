@@ -499,7 +499,14 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   });
   const textEl = editor ? editor.el : showText(p.body);
   const textCursors = createCursors(textEl);
-  const textBox = h('div', { class: 'peek-text' }, textEl, textCursors.el);
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const makeTodos = () => {
+    if (editor.composing()) return;
+    const { lists, points } = editor.makeTodos();
+    toast(points ? `Made ${count(lists, 'to-do list')} with ${count(points, 'point')}. Ctrl+Z takes it back.` : 'No lists found. Points start with 1), 1. or -');
+  };
+  const todoButton = canEdit && h('button', { class: 'text-tool', title: 'Find the lists in the text and turn them into to-dos', onclick: makeTodos }, icon('todo'), 'Make to-do lists');
+  const textBox = h('div', { class: 'peek-text' }, todoButton, textEl, textCursors.el);
 
   // ---------- who else is here ----------
   let others = []; // [{ page, id, name, caret }], with carets as places in base

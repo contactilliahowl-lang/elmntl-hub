@@ -1,6 +1,7 @@
 import { h, toast } from './util.js';
 import { icon, place } from './pop.js';
 import { locate as locateIn } from './live.js';
+import { toTodos } from './lists.js';
 import { follow, merge } from './merge.js';
 import { IN_ROW, drawRow, isPhoto, readRow, rowsOf, viewPhoto } from './photos.js';
 import { BLOCKS, SHORTCUTS, insert, lengthOf, linkify, restyle, slice, textOf, tidy } from './text.js';
@@ -796,6 +797,18 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     join: join3,
     // Half-written letters (phone keyboards, accents) must not be disturbed.
     composing: () => composing,
+    // Lists in the text become to-dos. Answers how many.
+    makeTodos: () => {
+      const r = toTodos(blocks);
+      if (!r.points) return r;
+      remember('lists');
+      blocks = r.blocks.map((b) => (b.p ? b : { ...b, s: linkify(b.s) }));
+      redraw();
+      root.focus({ preventScroll: true }); // so Ctrl+Z takes it back
+      select(end(r.first));
+      changed();
+      return r;
+    },
     caret: () => { const sel = document.activeElement === root ? selection() : null; return sel && { in: 'text', from: sel.from, to: sel.to }; },
     focus: () => { root.focus(); select({ i: 0, o: 0 }); },
     destroy: () => { gone = true; document.removeEventListener('selectionchange', onSelect); document.removeEventListener('mouseup', onUp); },
