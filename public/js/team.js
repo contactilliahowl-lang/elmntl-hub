@@ -2,6 +2,7 @@ import { ROLES, api, attempt, dialog, field, h, options, parseNumber, swap, toas
 
 const ABOUT = [
   ['Member', 'Sees projects and comments on them, and sees their own report.'],
+  ['Lead', 'Can do exactly the same as a manager.'],
   ['Manager', "Also edits projects and members' reports. Cannot see budgets or studio earnings, or change their own pay."],
   ['Owner', 'Sees and changes everything, marks reports as paid, and manages the team.'],
 ];

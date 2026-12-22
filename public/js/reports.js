@@ -113,7 +113,7 @@ async function showOne(box, me, id, month) {
   const chooseStatus = (e, list, now, save) => choosePill(e.currentTarget, { list, now, save, look: statusPill, label: 'Status' });
 
   function drawList() {
-    const canAdd = me.role === 'owner' || (me.role === 'manager' && who.role === 'member');
+    const canAdd = me.role === 'owner' || (me.role !== 'member' && who.role === 'member');
     swap(left,
       h('div', { class: 'report-head' }, h('h1', {}, h('span', { class: 'emoji' }, '💵'), ` ${who.name} | report`),
         canAdd && h('button', { class: 'btn primary', onclick: pickMonth }, 'New')),

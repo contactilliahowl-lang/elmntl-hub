@@ -51,6 +51,38 @@ before(async () => {
 });
 after(() => { server.close(); server.closeAllConnections(); db.close(); rmSync(filesDir, { recursive: true }); });
 
+test('a lead can do exactly what a manager can', async () => {
+  for (const key of ['lead', 'boss']) {
+    ids[key] = ok(await as.owner('POST', '/api/users', { name: key, login: key, password: PW, role: key === 'lead' ? 'lead' : 'manager', rate: 25 })).id;
+    as[key] = client();
+    ok(await as[key]('POST', '/api/login', { login: key, password: PW }));
+  }
+  assert.equal(ok(await as.lead('GET', '/api/me')).me.role, 'lead');
+  const p = await project({ name: 'Shared', start: '2022-01-01', end: '2022-01-20', members: [ids.mia] });
+  const all = async (who, own, colleague) => {
+    const answers = [];
+    for (const [method, path, body] of [
+      ['GET', '/api/users'], ['POST', '/api/users', {}], ['PATCH', `/api/users/${ids.mia}`, { role: 'owner' }],
+      ['PATCH', `/api/projects/${p.id}`, { stage: 'in_review' }], ['PUT', `/api/projects/${p.id}/budget`, { budget: 5 }], ['PUT', `/api/projects/${p.id}/money`, { monthly: true }],
+      ['POST', `/api/projects/${p.id}/links`, { url: 'https://a.test' }], ['GET', `/api/projects/${p.id}/costs`],
+      ['POST', '/api/costs', { label: 'x', amount: 1, project_id: null, month: '2022-01' }],
+      ['GET', '/api/earnings/months'], ['GET', '/api/earnings/2022-01'], ['GET', '/api/subscriptions'], ['GET', '/api/payroll/2022-01'],
+      ...[ids.mia, own, colleague, ids.owner].flatMap((id) => [
+        ['GET', `/api/reports/${id}/2022-01`], ['PUT', `/api/reports/${id}/2022-01/rate`, { rate: 30 }], ['PUT', `/api/reports/${id}/2022-01/payment`, { payment: 'x' }],
+        ['PUT', `/api/reports/${id}/2022-01/hours`, { project_id: p.id, hours: 2 }], ['POST', `/api/reports/${id}/months`, { month: '2022-02' }]]),
+    ]) answers.push([method, path.replace(`/${own}/`, '/me/').replace(`/${colleague}/`, '/colleague/'), (await who(method, path, body)).status]);
+    return answers;
+  };
+  const [lead, manager] = [await all(as.lead, ids.lead, ids.boss), await all(as.boss, ids.boss, ids.lead)];
+  assert.deepEqual(lead, manager);
+  const got = (path, method = 'GET') => lead.find(([m, x]) => m === method && x === path)[2];
+  assert.deepEqual([got('/api/earnings/months'), got(`/api/projects/${p.id}`, 'PATCH'), got('/api/reports/me/2022-01/rate', 'PUT'), got('/api/reports/colleague/2022-01/rate', 'PUT'), got(`/api/reports/${ids.mia}/2022-01/rate`, 'PUT')], [403, 200, 403, 403, 200]);
+  assert.equal((await as.owner('PATCH', `/api/users/${ids.lead}`, { role: 'chief' })).status, 400);
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/2022-01/hours`, { project_id: p.id, hours: 0 }));
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/2022-01/rate`, { rate: 25 }));
+  for (const key of ['lead', 'boss']) ok(await as.owner('PATCH', `/api/users/${ids[key]}`, { active: false }));
+});
+
 test('a tagged project appears once or in every month, by how the client pays, and hours become a price', async () => {
   const p = await project({ name: 'Launch film', start: '2026-09-29', end: '2026-11-21', members: [ids.mia] });
   const shown = () => Promise.all(['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map(async (m) => {

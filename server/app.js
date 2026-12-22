@@ -16,7 +16,9 @@ const TYPES = {
   '.woff2': 'font/woff2',
 };
 const STAGES = ['not_started', 'in_progress', 'in_review', 'done', 'frozen'];
-const ROLES = ['member', 'manager', 'owner'];
+// A lead can do exactly what a manager can. Only the name is different.
+const RANKS = { member: 0, lead: 1, manager: 1, owner: 2 };
+const ROLES = Object.keys(RANKS);
 const MAX_FILE = 1024 ** 3;
 const MAX_PHOTO = 50 * 1024 ** 2;
 const SENT = Symbol('the answer was already sent');
@@ -81,7 +83,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     routes.push({ method, pattern, access, fn, kind });
   };
 
-  const atLeast = (user, role) => ROLES.indexOf(user.role) >= ROLES.indexOf(role);
+  const atLeast = (user, role) => RANKS[user.role] >= RANKS[role];
   const hasUsers = () => !!db.get('SELECT 1 FROM users LIMIT 1');
   const findUser = (id) => {
     const u = db.get('SELECT * FROM users WHERE id=?', Number(id) || 0);
@@ -100,8 +102,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return p.id;
   };
 
-  // Managers run members' reports, but never their own pay or another manager's.
-  const canEditReport = (me, target) => me.role === 'owner' || (me.role === 'manager' && target.role === 'member');
+  // Managers and leads run members' reports, but never their own pay or each other's.
+  const canEditReport = (me, target) => me.role === 'owner' || (atLeast(me, 'manager') && target.role === 'member');
   const canViewReport = (me, target) => me.id === target.id || canEditReport(me, target);
   const editable = (me, userId, m) => {
     const target = findUser(userId);

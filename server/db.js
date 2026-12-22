@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 13) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 14) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -288,6 +288,33 @@ export function openDb(file, { beforeUpgrade } = {}) {
         PRIMARY KEY (subscription_id, set_on)
       );
       PRAGMA user_version = 13; COMMIT;`);
+  }
+  // Version 14: the role "lead". SQLite can't change the list of roles in place, so the table is made anew
+  // the way its manual says. The other tables point at people by id and stay as they are.
+  if (version < 14) {
+    db.exec('PRAGMA foreign_keys = OFF; BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          login TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          password TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('member','lead','manager','owner')),
+          payment TEXT NOT NULL DEFAULT '',
+          active INTEGER NOT NULL DEFAULT 1,
+          last_seen INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO users_new (id, name, login, password, role, payment, active, last_seen)
+          SELECT id, name, login, password, role, payment, active, last_seen FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;`);
+      if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The upgrade would have broken links between tables.');
+      db.exec('PRAGMA user_version = 14; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    } finally { db.exec('PRAGMA foreign_keys = ON'); }
   }
   const cache = new Map();
   const stmt = (sql) => {

@@ -3,7 +3,7 @@ export const STAGES = [
   ['done', 'Done'], ['frozen', 'Frozen'],
 ];
 export const stageName = (s) => STAGES.find(([k]) => k === s)[1];
-export const ROLES = [['member', 'Member'], ['manager', 'Manager'], ['owner', 'Owner']];
+export const ROLES = [['member', 'Member'], ['lead', 'Lead'], ['manager', 'Manager'], ['owner', 'Owner']];
 
 // Builds elements. Text always goes in as text, never as HTML.
 export function h(tag, props = {}, ...children) {

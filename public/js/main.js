@@ -10,8 +10,8 @@ import { onLive, startLive } from './live.js';
 
 const app = document.getElementById('app');
 const PAGES = {
-  timeline: { label: 'Timeline', roles: ['member', 'manager', 'owner'], show: showTimeline },
-  reports: { label: 'Reports', roles: ['member', 'manager', 'owner'], show: showReports },
+  timeline: { label: 'Timeline', roles: ['member', 'lead', 'manager', 'owner'], show: showTimeline },
+  reports: { label: 'Reports', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
   earnings: { label: 'Earnings', roles: ['owner'], show: showEarnings },
   subscriptions: { label: 'Subscriptions', roles: ['owner'], show: showSubs },
   team: { label: 'Team', roles: ['owner'], show: showTeam },
