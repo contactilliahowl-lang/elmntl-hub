@@ -1,6 +1,6 @@
 import { api, attempt, dayNumber, dialog, h, money, monthName, shiftMonth, showDate, swap, thisMonth, today } from './util.js';
 import { closePop, icon } from './pop.js';
-import { chooseDay, chooseMonth, choosePill, moneyCell, textCell } from './months.js';
+import { chooseDay, chooseMonth, choosePill, moneyCell, sizable, textCell } from './months.js';
 
 const EVERY = [1, 3, 4, 6, 12];
 const everyName = (n) => (n === 1 ? 'Month' : `${n} months`);
@@ -66,7 +66,7 @@ export async function showSubs(box) {
     swap(box,
       h('div', { class: 'report-head' }, h('h1', {}, 'Subscriptions'), h('button', { class: 'btn primary', onclick: add }, 'New')),
       h('p', { class: 'muted' }, 'What the studio pays regularly. Earnings counts each one in the months it is paid, under Studio costs. Right-click a line to change how often it renews.'),
-      h('div', { class: 'table-wrap' }, h('table', { class: 'tasks subs' },
+      h('div', { class: 'table-wrap' }, sizable('subscriptions', h('table', { class: 'tasks subs' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Every'), h('th', {}, 'Start date'), h('th', {}, 'Renews'), h('th', {}, 'Last month'))),
         h('tbody', {}, list.map((s) => h('tr', { class: counts(s) ? '' : 'later', oncontextmenu: (e) => rightClick(e, s) },
           h('td', {}, h('div', { class: 'task-name' }, icon('file'),
@@ -85,7 +85,7 @@ export async function showSubs(box) {
         h('tfoot', {},
           h('tr', {}, h('td', { colSpan: 6 }, h('button', { class: 'new-line', onclick: add }, icon('plus'), 'New subscription'))),
           h('tr', { class: 'sums' }, h('td', {}, h('small', {}, 'THIS MONTH')),
-            h('td', { class: 'num' }, money(list.filter((s) => counts(s) && until(s, now) === 0).reduce((sum, s) => sum + s.cents, 0))), h('td', { colSpan: 4 }))))));
+            h('td', { class: 'num' }, money(list.filter((s) => counts(s) && until(s, now) === 0).reduce((sum, s) => sum + s.cents, 0))), h('td', { colSpan: 4 })))))));
   }
 
   await load();

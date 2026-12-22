@@ -85,6 +85,55 @@ export function chooseMonth(anchor, { months, name, pick, extra, hint }) {
     })), extra), { label: 'Choose a month' });
 }
 
+// Lets people drag the column edges of a table. The widths are kept in this browser under name.
+// A double click on an edge puts all columns back.
+const NARROWEST = 50;
+const onScreen = new Map(); // name -> sets the widths of the table that is on the page now
+export function sizable(name, table) {
+  const key = `columns:${name}`;
+  const heads = [...table.tHead.rows[0].cells];
+  const use = (widths) => {
+    table.classList.toggle('sized', !!widths);
+    heads.forEach((th, i) => { th.style.width = widths ? `${widths[i]}px` : ''; });
+    table.style.width = widths ? `${widths.reduce((sum, w) => sum + w, 0)}px` : '';
+  };
+  onScreen.set(name, use);
+  // The page can be drawn again in the middle of a drag, so this never holds on to one table.
+  const show = (widths) => onScreen.get(name)(widths);
+  const keep = (widths) => { try { if (widths) localStorage.setItem(key, JSON.stringify(widths)); else localStorage.removeItem(key); } catch { /* storage is off */ } };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved) && saved.length === heads.length && saved.every((w) => w >= NARROWEST && w < 5000)) use(saved);
+  } catch { /* nothing usable was kept */ }
+  heads.forEach((th, i) => {
+    const edge = h('span', { class: 'col-edge', title: 'Drag to change the width. Double-click to reset.' });
+    edge.addEventListener('dblclick', () => { show(null); keep(null); });
+    edge.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      const start = heads.map((x) => Math.max(NARROWEST, Math.round(x.getBoundingClientRect().width)));
+      let widths = null;
+      const move = (ev) => {
+        const by = Math.round(ev.clientX - e.clientX);
+        if (!widths && Math.abs(by) < 3) return; // only a click
+        widths = start.map((w, n) => (n === i ? Math.min(4000, Math.max(NARROWEST, w + by)) : w));
+        show(widths);
+      };
+      const stop = () => {
+        for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, stop);
+        document.removeEventListener('pointermove', move);
+        document.body.classList.remove('sizing');
+        if (widths) { show(widths); keep(widths); }
+      };
+      document.addEventListener('pointermove', move);
+      for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, stop);
+      document.body.classList.add('sizing');
+    });
+    th.append(edge);
+  });
+  return table;
+}
+
 // A calendar for one day. day is the chosen one, or null. month is what it opens at.
 export function chooseDay(anchor, { day, month, pick, label }) {
   let at = month;

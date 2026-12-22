@@ -2,7 +2,7 @@ import { api, attempt, dayNumber, fadeOut, fromDayNumber, h, money, monthName, p
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
 import { createTalk } from './talk.js';
-import { chooseMonth, choosePill, moneyCell, showSide } from './months.js';
+import { chooseMonth, choosePill, moneyCell, showSide, sizable } from './months.js';
 
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
 const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
@@ -140,7 +140,7 @@ export async function showEarnings(box, { me, args }) {
         total('Total profit', t.profit),
         h('hr'),
         h('h3', {}, 'Projects'),
-        h('div', { class: 'table-wrap' }, h('table', { class: 'tasks' },
+        h('div', { class: 'table-wrap' }, sizable('earnings', h('table', { class: 'tasks' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Project name'), h('th', { class: 'num' }, 'Budget'), h('th', { class: 'num' }, 'Cost'), h('th', { class: 'num' }, 'Extra costs'),
             h('th', { class: 'num' }, 'Profit'), h('th', {}, 'Payment method'), h('th', {}, 'Status'))),
           h('tbody', {},
@@ -164,7 +164,7 @@ export async function showEarnings(box, { me, args }) {
             e.running.map((p) => h('tr', { class: 'later' }, h('td', {}, name(p)),
               h('td', { colSpan: 6, class: 'muted' }, 'Still running, counts in ',
                 h('button', { class: 'link', onclick: () => open(p.end.slice(0, 7)) }, monthName(p.end.slice(0, 7))))))),
-          h('tfoot', {}, h('tr', {}, h('td', { colSpan: 7 }, h('button', { class: 'new-line', onclick: addProject }, icon('plus'), 'New project')))))),
+          h('tfoot', {}, h('tr', {}, h('td', { colSpan: 7 }, h('button', { class: 'new-line', onclick: addProject }, icon('plus'), 'New project'))))))),
         h('section', { class: 'peek-part' }, h('h3', {}, 'Studio costs'),
           h('p', { class: 'muted small' }, 'Rent, software and other costs that belong to no single project.'),
           h('a', { class: 'subs-line', href: '#/subscriptions', title: 'Open the list' }, h('span', { class: 'grow' }, 'Subscriptions'), h('span', { class: 'num' }, money(t.subscriptions)), icon('right')),

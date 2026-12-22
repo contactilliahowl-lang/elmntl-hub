@@ -4,7 +4,7 @@ import {
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { openCard } from './card.js';
 import { createTalk } from './talk.js';
-import { chooseMonth, choosePill, moneyCell, showSide, textCell } from './months.js';
+import { chooseMonth, choosePill, moneyCell, showSide, sizable, textCell } from './months.js';
 
 const isMonth = (m) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(m || '');
 // status: name and colour. A whole month is only ever paid or not.
@@ -197,7 +197,7 @@ async function showOne(box, me, id, month) {
         prop('text', 'Payment', payment),
         talk.el,
         h('hr'),
-        h('div', { class: 'table-wrap' }, h('table', { class: 'tasks' },
+        h('div', { class: 'table-wrap' }, sizable('report', h('table', { class: 'tasks' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Task'), h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Shortly about'), h('th', {}, 'Status'))),
           h('tbody', {},
             r.rows.map((x) => h('tr', {},
@@ -231,7 +231,7 @@ async function showOne(box, me, id, month) {
             h('tr', { class: 'sums' },
               h('td', {}, h('small', {}, 'TASKS'), ` ${count}`),
               h('td', { class: 'num' }, r.hours ? num(r.hours) : ''),
-              h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: 2 }))))),
+              h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: 2 })))))),
         !r.rows.length && !r.running.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects this person is tagged on in the timeline appear here by themselves.')));
     showSide(box, right, month);
   }

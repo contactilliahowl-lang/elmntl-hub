@@ -509,6 +509,16 @@ tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opaci
 .month-grid .there { color: #7d7a75; }
 .pop-note { padding: 4px 8px; }
 
+/* Columns with a width of their own */
+.tasks th { position: relative; overflow: hidden; text-overflow: ellipsis; }
+.col-edge { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
+.col-edge::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 3px; background: var(--blue); opacity: 0; transition: opacity var(--t) var(--ease); }
+.col-edge:hover::after, .sizing .col-edge:active::after { opacity: 1; }
+body.sizing, body.sizing * { cursor: col-resize !important; user-select: none; }
+table.tasks.sized { min-width: 0; }
+.tasks.sized tbody td { overflow: hidden; }
+.tasks.sized tbody td > :is(.month-cell, .renews) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Subscriptions */
 .tasks.subs th:nth-child(2) { width: 110px; }
 .tasks.subs th:nth-child(3) { width: 105px; }
