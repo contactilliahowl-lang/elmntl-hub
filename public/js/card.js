@@ -21,7 +21,13 @@ window.addEventListener('beforeunload', (e) => { if (current?.unsaved()) { curre
 export async function openCard(id, { me, onChange, fresh = false }) {
   if (current && !(await current.close())) return;
   const loaded = await attempt(() => Promise.all([api('GET', `/projects/${id}`), api('GET', '/projects'), api('GET', '/users')]));
+  // The address names the open card, so refreshing the page opens it again. Closing puts back what was there.
+  const here = `#/project/${id}`;
+  const back = /^#\/project\//.test(location.hash) ? '#/timeline' : location.hash || '#/timeline';
+  const leave = () => { if (location.hash === here) history.replaceState(null, '', back); };
+  if (!loaded) leave();
   if (!loaded || current) return;
+  history.replaceState(null, '', here);
   let [p, projects, userList] = loaded;
   let users = new Map(userList.map((u) => [u.id, u]));
   const canEdit = p.can_edit;
@@ -481,7 +487,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     editor?.destroy?.();
     wrap.remove();
     current = null;
-    if (/^#\/project\//.test(location.hash)) history.replaceState(null, '', '#/timeline');
+    leave();
     if (before?.isConnected) before.focus({ preventScroll: true });
   };
   current = {
