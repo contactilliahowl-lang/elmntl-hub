@@ -181,7 +181,10 @@ function subscriptionsWithPrices(db) {
     return { ...s, priceIn: (month) => own.findLast((p) => p.from_month <= month)?.cents ?? 0 };
   });
 }
-const subscriptionsIn = (subs, month) => subs.filter((s) => s.start <= month && (!s.end || s.end >= month)).reduce((sum, s) => sum + s.priceIn(month), 0);
+const monthCount = (month) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5));
+// It is paid in its first month and then every so many months, each time in full.
+const paidIn = (s, month) => s.start <= month && (!s.end || s.end >= month) && (monthCount(month) - monthCount(s.start)) % s.every === 0;
+const subscriptionsIn = (subs, month) => subs.filter((s) => paidIn(s, month)).reduce((sum, s) => sum + s.priceIn(month), 0);
 // The month whose price is shown and changed: this one, or the nearest in which it is paid.
 const priceMonth = (s, now) => (now < s.start ? s.start : s.end && now > s.end ? s.end : now);
 
@@ -246,7 +249,7 @@ export function earningMonths(db, now) {
   for (const { month } of db.all('SELECT month FROM earning_months')) if (!months.has(month)) at(month).can_remove = true;
   const subs = subscriptionsWithPrices(db);
   // Months to come are not listed only because something is still being paid for.
-  for (const s of subs) if (s.start <= now) for (const m of monthsBetween(s.start, s.end && s.end < now ? s.end : now)) if (s.priceIn(m)) at(m);
+  for (const s of subs) if (s.start <= now) for (const m of monthsBetween(s.start, s.end && s.end < now ? s.end : now)) if (paidIn(s, m) && s.priceIn(m)) at(m);
   for (const row of months.values()) {
     const cents = subscriptionsIn(subs, row.month);
     row.extra += cents;

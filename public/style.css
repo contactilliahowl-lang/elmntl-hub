@@ -510,12 +510,13 @@ tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opaci
 .pop-note { padding: 4px 8px; }
 
 /* Subscriptions */
-.tasks.subs th:nth-child(2) { width: 135px; }
-.tasks.subs th:nth-child(3) { width: 130px; }
-.tasks.subs th:nth-child(4) { width: 185px; }
-.tasks.subs th:nth-child(5) { width: 145px; }
+.tasks.subs th:nth-child(2) { width: 110px; }
+.tasks.subs th:nth-child(3) { width: 105px; }
+.tasks.subs th:nth-child(4) { width: 130px; }
+.tasks.subs th:nth-child(5) { width: 190px; }
+.tasks.subs th:nth-child(6) { width: 145px; }
 .renews { padding: 0 4px; white-space: nowrap; }
-.tasks.subs { min-width: 800px; }
+.tasks.subs { min-width: 880px; }
 .month-cell { width: 100%; height: 30px; padding: 0 4px; border: 0; border-radius: 6px; background: none; text-align: left; }
 .month-cell:hover { background: #ffffff0a; }
 .subs .later input, .subs .later .month-cell, .subs .later .renews { color: var(--muted); }

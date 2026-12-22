@@ -501,10 +501,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       s.start = exact ? day(body.start, 'Start date').slice(0, 7) : month(body.start);
       s.day = exact ? Number(body.start.slice(8)) : null;
     }
+    if ('every' in body) s.every = oneOf(body.every, [1, 3, 4, 6, 12], 'renewal');
     if ('end' in body) s.end = body.end === null ? null : month(body.end);
     need(/^20/.test(s.start), 400, 'That month is not valid.');
     need(!s.end || s.end >= s.start, 400, 'The last month is before the first month.');
-    db.run('UPDATE subscriptions SET name=?, start=?, day=?, end=? WHERE id=?', s.name, s.start, s.day, s.end, s.id);
+    db.run('UPDATE subscriptions SET name=?, start=?, day=?, every=?, end=? WHERE id=?', s.name, s.start, s.day, s.every, s.end, s.id);
     if ('price' in body) setSubscriptionPrice(db, s, thisMonth(), money(body.price, 'Price'));
     return { ok: true };
   }));

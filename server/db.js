@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 10) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 11) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -274,6 +274,8 @@ export function openDb(file, { beforeUpgrade } = {}) {
   if (version < 9) db.exec('BEGIN; ALTER TABLE assets ADD COLUMN photo INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 9; COMMIT;');
   // Version 10: the day of the month a subscription renews on. NULL until someone chooses it.
   if (version < 10) db.exec('BEGIN; ALTER TABLE subscriptions ADD COLUMN day INTEGER; PRAGMA user_version = 10; COMMIT;');
+  // Version 11: how many months there are between a subscription's payments.
+  if (version < 11) db.exec('BEGIN; ALTER TABLE subscriptions ADD COLUMN every INTEGER NOT NULL DEFAULT 1; PRAGMA user_version = 11; COMMIT;');
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, db.prepare(sql));
