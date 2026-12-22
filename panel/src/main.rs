@@ -691,6 +691,7 @@ impl ApplicationHandler<Ev> for App {
             return;
         }
         if std::mem::take(&mut self.show) {
+            self.updater.check_soon();
             match &self.view {
                 Some(v) => {
                     v.window.set_minimized(false);

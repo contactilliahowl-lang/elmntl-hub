@@ -85,6 +85,11 @@ impl Updater {
         self.next_check = Instant::now();
     }
 
+    /// The window opened: the button should name the newest version.
+    pub fn check_soon(&mut self) {
+        self.next_check = self.next_check.min(Instant::now());
+    }
+
     pub fn install(&mut self, wake: impl Fn() + Send + 'static) {
         if self.rx.is_some() && !matches!(self.state, State::Available(_)) {
             return;
@@ -94,7 +99,7 @@ impl Updater {
         self.state = State::Downloading(r.clone());
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(Done::Installed(install(&r, &host::exe())));
+            let _ = tx.send(Done::Installed(install(&newest(r, check()), &part_file(), &host::exe())));
             wake();
         });
         self.rx = Some(rx);
@@ -193,6 +198,14 @@ fn check() -> Result<Option<Release>, String> {
     Ok((numbers(&r.version) > numbers(env!("CARGO_PKG_VERSION"))).then_some(r))
 }
 
+/// A newer version may have come out since `found` was. Every release is complete, so the ones between are skipped.
+fn newest(found: Release, now: Result<Option<Release>, String>) -> Release {
+    match now {
+        Ok(Some(r)) if numbers(&r.version) > numbers(&found.version) => r,
+        _ => found,
+    }
+}
+
 fn fingerprint(file: &Path) -> std::io::Result<String> {
     let (mut f, mut h, mut buf) = (std::fs::File::open(file)?, Sha256::new(), vec![0; 1 << 16]);
     loop {
@@ -203,12 +216,11 @@ fn fingerprint(file: &Path) -> std::io::Result<String> {
     }
 }
 
-fn install(r: &Release, exe: &Path) -> Result<(), String> {
-    let part = part_file();
-    let _ = std::fs::remove_file(&part);
-    system::download(&format!("{REPO}/download/v{}/{ASSET}", r.version), Some(&part), r.size)?;
-    let done = swap(r, &part, exe);
-    let _ = std::fs::remove_file(&part);
+fn install(r: &Release, part: &Path, exe: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_file(part);
+    system::download(&format!("{REPO}/download/v{}/{ASSET}", r.version), Some(part), r.size)?;
+    let done = swap(r, part, exe);
+    let _ = std::fs::remove_file(part);
     done
 }
 
@@ -253,6 +265,36 @@ mod tests {
         assert_eq!(numbers("1.2"), None);
     }
 
+    fn release(version: &str) -> Release {
+        Release { version: version.into(), size: 3, sha256: "0".repeat(64), notes: String::new() }
+    }
+
+    #[test]
+    fn an_update_skips_the_versions_between() {
+        let pick = |now| newest(release("1.4.0"), now).version;
+        assert_eq!(pick(Ok(Some(release("1.10.0")))), "1.10.0");
+        assert_eq!(pick(Ok(Some(release("1.3.0")))), "1.4.0", "GitHub can be a little behind");
+        assert_eq!(pick(Ok(None)), "1.4.0");
+        assert_eq!(pick(Err("offline".into())), "1.4.0");
+    }
+
+    /// Downloads the real newest release: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn from_an_old_version_straight_to_the_newest() {
+        let dir = std::env::temp_dir().join(format!("hub-real-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, part) = (dir.join("a.exe"), dir.join("p"));
+        std::fs::write(&exe, "old").unwrap();
+        let json = system::download(&format!("{REPO}/latest/download/update.json"), None, 200_000).unwrap();
+        let latest = read_release(&json, PUBLIC_KEY).unwrap();
+        let r = newest(release("1.3.0"), Ok(Some(latest.clone())));
+        install(&r, &part, &exe).unwrap();
+        println!("1.3.0 -> {}", r.version);
+        assert_eq!(fingerprint(&exe).unwrap(), latest.sha256);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_damaged_download_changes_nothing() {
         let dir = std::env::temp_dir().join(format!("hub-swap-{}", std::process::id()));
@@ -260,7 +302,7 @@ mod tests {
         let (exe, part) = (dir.join("a.exe"), dir.join("p"));
         std::fs::write(&exe, "old").unwrap();
         std::fs::write(&part, "new").unwrap();
-        let mut r = Release { version: "1.0.0".into(), size: 3, sha256: "0".repeat(64), notes: String::new() };
+        let mut r = release("1.0.0");
         assert!(swap(&r, &part, &exe).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
         r.sha256 = fingerprint(&part).unwrap();
