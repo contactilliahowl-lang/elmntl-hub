@@ -4,7 +4,7 @@ import {
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { openCard } from './card.js';
 import { createTalk } from './talk.js';
-import { chooseMonth, choosePill, moneyCell, textCell } from './months.js';
+import { chooseMonth, choosePill, moneyCell, showSide, textCell } from './months.js';
 
 const isMonth = (m) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(m || '');
 // status: name and colour. A whole month is only ever paid or not.
@@ -61,7 +61,7 @@ async function showOne(box, me, id, month) {
   let talk = null;
 
   const left = h('div', { class: 'report-list' });
-  const right = h('aside', { class: 'report-side', 'aria-label': 'Report' });
+  const right = h('aside', { class: 'report-side', hidden: true, 'aria-label': 'Report' });
   box.append(h('div', { class: 'report-split' }, left, right));
 
   const setAddress = () => {
@@ -144,9 +144,7 @@ async function showOne(box, me, id, month) {
   });
 
   function drawReport() {
-    right.hidden = !month;
-    box.classList.toggle('with-side', !!month);
-    if (!month || !r) { right.replaceChildren(); return; }
+    if (!month || !r) { showSide(box, right, null); return; }
     const edit = r.can_edit && !r.paid;
     talk ??= createTalk({
       me,
@@ -231,6 +229,7 @@ async function showOne(box, me, id, month) {
               h('td', { class: 'num' }, r.hours ? num(r.hours) : ''),
               h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: 2 }))))),
         !r.rows.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects this person is tagged on in the timeline appear here by themselves.')));
+    showSide(box, right, month);
   }
 
   function draw() { drawList(); drawReport(); }

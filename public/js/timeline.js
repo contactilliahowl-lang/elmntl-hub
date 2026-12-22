@@ -1,5 +1,5 @@
 import {
-  MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, options, showDate, stageName, today,
+  MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, motion, options, showDate, stageName, today,
 } from './util.js';
 import { newProject, openCard } from './card.js';
 import { icon } from './pop.js';
@@ -154,7 +154,22 @@ export async function showTimeline(box, { me, args }) {
   const create = (parent, start) => newProject({
     me, onChange: load, parent, start, end: start && addDays(start, SUB_DAYS - 1),
   });
-  const flip = (p) => { if (view.open.has(p.id)) view.open.delete(p.id); else view.open.add(p.id); draw(); };
+  // Sub-items unfold when their project opens, and fold away before the redraw when it closes.
+  let unfolding = null;
+  const flip = (p) => {
+    if (view.open.has(p.id)) {
+      view.open.delete(p.id);
+      const { el } = rows.find((r) => r.p.id === p.id);
+      for (const t of el.querySelectorAll('.twist')) t.classList.remove('open');
+      for (let n = el.nextElementSibling; n?.matches('.sub, .new-sub'); n = n.nextElementSibling) n.classList.add('fold');
+      setTimeout(() => { if (!dragging) draw(); }, motion());
+    } else {
+      view.open.add(p.id);
+      unfolding = p.id;
+      draw();
+      unfolding = null;
+    }
+  };
 
   function row(p, children, up = null, isLast = false) {
     const isOpen = view.open.has(p.id);
@@ -253,12 +268,17 @@ export async function showTimeline(box, { me, args }) {
       if (q && !family.some((x) => x.name.toLowerCase().includes(q))) continue;
       const up = row(p, children);
       out.push(up.el);
+      const at = out.length;
       if (view.open.has(p.id)) {
         out.push(...children.map((c, i) => row(c, [], up, i === children.length - 1).el));
         if (canEdit) {
           out.push(newSubRow(p, up, !children.length));
         } else if (!children.length) {
           out.push(h('div', { class: 'tl-row sub' }, h('div', { class: 'tl-name plain muted' }, 'No sub-items')));
+        }
+        if (unfolding === p.id) {
+          for (const n of out.slice(at)) n.classList.add('unfold');
+          for (const t of up.el.querySelectorAll('.twist')) t.classList.add('turn');
         }
       }
     }

@@ -1,5 +1,5 @@
 // The project card: opens over the page, like a page in Notion.
-import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
+import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fadeOut, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
 import { COLORS, EMOJI, SHAPE_NAMES, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, face, onLive } from './live.js';
@@ -469,7 +469,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     sizes.disconnect();
     api('POST', '/live/here', { project: null }).catch(() => {});
     editor?.destroy?.();
-    wrap.remove();
+    fadeOut(wrap);
     current = null;
     leave();
     if (before?.isConnected) before.focus({ preventScroll: true });

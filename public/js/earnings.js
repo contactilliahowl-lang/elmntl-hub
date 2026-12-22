@@ -1,8 +1,8 @@
-import { api, attempt, dayNumber, fromDayNumber, h, money, monthName, parseNumber, shiftMonth, swap, thisMonth, toast, today } from './util.js';
+import { api, attempt, dayNumber, fadeOut, fromDayNumber, h, money, monthName, parseNumber, shiftMonth, swap, thisMonth, toast, today } from './util.js';
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
 import { createTalk } from './talk.js';
-import { chooseMonth, choosePill, moneyCell } from './months.js';
+import { chooseMonth, choosePill, moneyCell, showSide } from './months.js';
 
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
 const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
@@ -19,7 +19,7 @@ export async function showEarnings(box, { me, args }) {
   let talk = null;
 
   const left = h('div', { class: 'report-list' });
-  const right = h('aside', { class: 'report-side', 'aria-label': 'Month' });
+  const right = h('aside', { class: 'report-side', hidden: true, 'aria-label': 'Month' });
   box.append(h('div', { class: 'report-split' }, left, right));
 
   let turn = 0;
@@ -92,7 +92,7 @@ export async function showEarnings(box, { me, args }) {
       const costs = await attempt(() => api('GET', `/projects/${p.id}/costs`));
       if (costs) list.replaceChildren(costList(costs, async () => { await fill(); await attempt(load); }, p.id));
     };
-    const win = h('dialog', { onclose: () => win.remove() }, h('h2', {}, `Extra costs, ${p.name}`),
+    const win = h('dialog', { onclose: () => fadeOut(win) }, h('h2', {}, `Extra costs, ${p.name}`),
       h('p', { class: 'muted' }, 'Costs added in people\'s reports are counted too, but only listed there.'), list,
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => win.close() }, 'Close')));
     document.body.append(win);
@@ -106,9 +106,7 @@ export async function showEarnings(box, { me, args }) {
   });
 
   function drawMonth() {
-    right.hidden = !month;
-    box.classList.toggle('with-side', !!month);
-    if (!month || !e) { right.replaceChildren(); return; }
+    if (!month || !e) { showSide(box, right, null); return; }
     const t = e.totals;
     talk ??= createTalk({
       me,
@@ -165,6 +163,7 @@ export async function showEarnings(box, { me, args }) {
         h('section', { class: 'peek-part' }, h('h3', {}, 'Studio costs'),
           h('p', { class: 'muted small' }, 'Rent, software and other costs that belong to no single project.'), costList(e.studio, load, null, month)),
         talk.el));
+    showSide(box, right, month);
   }
 
   function draw() { drawList(); drawMonth(); }

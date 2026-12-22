@@ -1,5 +1,5 @@
 // Parts that Reports and Earnings share: table fields, the month picker and the status menu.
-import { MONTHS, attempt, h, money, parseNumber, thisMonth, toast } from './util.js';
+import { MONTHS, attempt, h, money, motion, parseNumber, thisMonth, toast } from './util.js';
 import { closePop, icon, pop } from './pop.js';
 
 // A text field in a table that saves when you leave it.
@@ -47,6 +47,27 @@ export function moneyCell({ cents, key, label, save }) {
 }
 
 // months: the ones already in the list. pick(month, there) opens or adds one.
+// The open month slides in from the right, and slides out still showing what it had.
+export function showSide(box, right, month) {
+  box.classList.toggle('with-side', !!month);
+  right.inert = !month;
+  if (month) {
+    clearTimeout(right.going);
+    right.going = null;
+    right.hidden = false;
+    const other = right.dataset.month && right.dataset.month !== month;
+    if (other) right.lastElementChild.classList.add('appear');
+    right.dataset.month = month;
+  } else if (!right.hidden) {
+    right.going ??= setTimeout(() => {
+      right.going = null;
+      right.hidden = true;
+      right.replaceChildren();
+      delete right.dataset.month;
+    }, motion());
+  }
+}
+
 export function chooseMonth(anchor, { months, name, pick }) {
   let year = Number((months[0]?.month ?? thisMonth()).slice(0, 4));
   pop(anchor, (draw) => h('div', { class: 'month-pick' },

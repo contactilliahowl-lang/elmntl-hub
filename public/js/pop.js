@@ -1,4 +1,4 @@
-import { h } from './util.js';
+import { fadeOut, h } from './util.js';
 
 // Line icons, 16 by 16. Fixed drawings only, never anything a person typed.
 const LINES = {
@@ -69,7 +69,7 @@ export function place(el, rect) {
 }
 
 let open = null;
-export function closePop() { const o = open; open = null; if (o) { o.box.remove(); o.onClose?.(); } }
+export function closePop() { const o = open; open = null; if (o) { fadeOut(o.box); o.onClose?.(); } }
 export const popIsOpen = () => !!open;
 
 // A small menu at a button. fill(draw) returns what is inside; call draw to show it anew.

@@ -41,10 +41,23 @@ export async function api(method, path, body) {
   return data;
 }
 
+// How long things take to appear and go, the same as --t in style.css.
+export const motion = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350);
+
+// Lets something fade out (.leaving) before it is gone. It can't be used any more meanwhile.
+export function fadeOut(el) {
+  for (const type of ['input', 'change', 'blur', 'focusout', 'keydown', 'click', 'pointerdown']) {
+    el.addEventListener(type, (e) => e.stopImmediatePropagation(), true);
+  }
+  el.inert = true;
+  el.classList.add('leaving');
+  setTimeout(() => el.remove(), motion());
+}
+
 export function toast(message, kind = 'info') {
   const el = h('div', { class: `toast ${kind}` }, message);
   document.getElementById('toasts').append(el);
-  setTimeout(() => el.remove(), kind === 'error' ? 7000 : 3000);
+  setTimeout(() => fadeOut(el), kind === 'error' ? 7000 : 3000);
 }
 
 // Runs a save, shows any problem, and returns undefined when it failed.
@@ -146,7 +159,7 @@ export function dialog({ title, text, fields = [], action, danger, onsubmit }) {
   h('h2', {}, title), text && h('p', { class: 'muted' }, text), fields, error,
   h('div', { class: 'actions' },
     h('button', { class: 'btn', type: 'button', onclick: () => box.close() }, 'Cancel'), button));
-  const box = h('dialog', { onclose: () => box.remove() }, form);
+  const box = h('dialog', { onclose: () => fadeOut(box) }, form);
   document.body.append(box);
   box.showModal();
   return box;
