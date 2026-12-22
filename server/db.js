@@ -146,13 +146,30 @@ ALTER TABLE report_lines ADD COLUMN status ${STATUS};
 ALTER TABLE costs ADD COLUMN status ${STATUS};
 `;
 
+// Version 5: studio earnings by month. Kept apart from projects, because only owners may see it.
+const EARNINGS = `
+CREATE TABLE project_money (
+  project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  method TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'unfinished' CHECK (status IN ('unfinished','waiting','paid'))
+);
+CREATE TABLE earning_months (month TEXT PRIMARY KEY);
+CREATE TABLE earning_comments (
+  id INTEGER PRIMARY KEY,
+  month TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`;
+
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 4) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 5) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -185,6 +202,16 @@ export function openDb(file, { beforeUpgrade } = {}) {
     try {
       db.exec(LINE_STATUS);
       db.exec('PRAGMA user_version = 4; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  if (version < 5) {
+    db.exec('BEGIN');
+    try {
+      db.exec(EARNINGS);
+      db.exec('PRAGMA user_version = 5; COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;

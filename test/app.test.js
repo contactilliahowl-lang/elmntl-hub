@@ -147,10 +147,34 @@ test('profit is budget minus people minus extra costs', async () => {
   const e = ok(await as.owner('GET', '/api/earnings/2030-02'));
   const row = e.projects.find((x) => x.id === p.id);
   assert.deepEqual([row.people, row.extra, row.profit], [30000, 10000, 160000]);
-  assert.deepEqual([e.totals.studio, e.totals.made, e.totals.expected, e.totals.frozen], [10000, 150000, 50000, 30000]);
+  assert.equal(e.totals.studio, 10000);
   assert.equal(e.totals.profit, 230000);
   assert.ok(q.id && f.id);
-  assert.equal(ok(await as.owner('GET', '/api/earnings/2030-01')).projects.length, 0);
+  // A project counts once, in the month it ends, and is only mentioned in the months before.
+  const jan = ok(await as.owner('GET', '/api/earnings/2030-01'));
+  assert.deepEqual([jan.projects.length, jan.running.map((x) => x.id)], [0, [p.id]]);
+  assert.equal(e.running.length, 0);
+  const list = ok(await as.owner('GET', '/api/earnings/months'));
+  const { month: _, ...feb } = list.find((x) => x.month === '2030-02');
+  assert.deepEqual(feb, { budget: 280000, people: 30000, extra: 20000, profit: 230000, can_remove: false });
+  assert.equal(list.find((x) => x.month === '2030-01').profit, 0);
+
+  assert.deepEqual([row.method, row.status], ['', 'unfinished']);
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { method: 'Crypto' }));
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { status: 'paid' }));
+  assert.equal((await as.owner('PUT', `/api/projects/${p.id}/money`, { status: 'late' })).status, 400);
+  const again = ok(await as.owner('GET', '/api/earnings/2030-02'));
+  assert.deepEqual([again.projects.find((x) => x.id === p.id).method, again.projects.find((x) => x.id === p.id).status, again.methods], ['Crypto', 'paid', ['Crypto']]);
+  for (const [method, path, body] of [['PUT', `/api/projects/${p.id}/money`, { status: 'paid' }], ['GET', '/api/earnings/months'], ['POST', '/api/earnings/2030-02/comments', { text: 'x' }]]) {
+    assert.equal((await as.manager(method, path, body)).status, 403, path);
+  }
+  assert.ok(!JSON.stringify(ok(await as.manager('GET', `/api/projects/${p.id}`))).includes('Crypto'));
+  assert.ok(ok(await as.owner('POST', '/api/earnings/months', { month: '2031-05' }))[0].can_remove);
+  assert.notEqual(ok(await as.owner('DELETE', '/api/earnings/months/2031-05'))[0].month, '2031-05');
+  ok(await as.owner('POST', '/api/earnings/2030-02/comments', { text: 'Invoice sent' }));
+  const [c] = ok(await as.owner('GET', '/api/earnings/2030-02')).comments;
+  assert.equal(c.text, 'Invoice sent');
+  ok(await as.owner('DELETE', `/api/earning-comments/${c.id}`));
 });
 
 test('bad input is refused', async () => {

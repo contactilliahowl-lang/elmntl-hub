@@ -121,7 +121,8 @@ export function buildEarnings(db, period) {
     else if (inPeriod(c.month)) studio.push(c);
   }
   const projects = db
-    .all('SELECT id, name, stage, start, end, budget FROM projects WHERE parent_id IS NULL ORDER BY end DESC, id DESC')
+    .all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, COALESCE(m.method,'') AS method, COALESCE(m.status,'unfinished') AS status
+      FROM projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`)
     .filter((p) => inPeriod(p.end))
     .map((p) => {
       const pe = people.get(p.id) || 0;
@@ -140,9 +141,30 @@ export function buildEarnings(db, period) {
       extra: sum(projects, 'extra'),
       studio: studioTotal,
       profit: sum(projects, 'profit') - studioTotal,
-      made: sum(projects.filter((p) => p.stage === 'done'), 'profit') - studioTotal,
-      expected: sum(projects.filter((p) => !['done', 'frozen'].includes(p.stage)), 'profit'),
-      frozen: sum(projects.filter((p) => p.stage === 'frozen'), 'profit'),
     },
   };
+}
+
+// Every month from the first to the last one in which a project runs or the studio spent something, and those added by hand.
+export function earningMonths(db, now) {
+  const { projects, studio } = buildEarnings(db, 'all');
+  const months = new Map();
+  const at = (month) => {
+    if (!months.has(month)) months.set(month, { month, budget: 0, people: 0, extra: 0, profit: 0, can_remove: false });
+    return months.get(month);
+  };
+  at(now);
+  for (const p of projects) {
+    let [y, m] = p.start.split('-').map(Number);
+    for (let k = p.start.slice(0, 7); k < p.end.slice(0, 7); k = `${y}-${String(m).padStart(2, '0')}`) {
+      at(k);
+      if (++m > 12) { m = 1; y++; }
+    }
+    const row = at(p.end.slice(0, 7));
+    for (const key of ['budget', 'people', 'extra', 'profit']) row[key] += p[key];
+  }
+  for (const c of studio) { const row = at(c.month); row.extra += c.cents; row.profit -= c.cents; }
+  for (const c of db.all('SELECT DISTINCT month FROM earning_comments')) at(c.month);
+  for (const { month } of db.all('SELECT month FROM earning_months')) if (!months.has(month)) at(month).can_remove = true;
+  return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));
 }

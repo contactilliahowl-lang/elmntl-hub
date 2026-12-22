@@ -1,61 +1,92 @@
-import { MONTHS, api, attempt, h, money, monthName, numberInput, options, parseNumber, showDate, stagePill, swap, thisMonth, toast } from './util.js';
-import { openCard } from './card.js';
+import { api, attempt, dayNumber, fromDayNumber, h, money, monthName, parseNumber, shiftMonth, swap, thisMonth, toast, today } from './util.js';
+import { closePop, icon, pageIcon, pop } from './pop.js';
+import { newProject, openCard } from './card.js';
+import { createTalk } from './talk.js';
+import { chooseMonth, choosePill, moneyCell } from './months.js';
 
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
+const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
+const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
+const METHODS = { Crypto: 'm-orange', FOP: 's-in_progress' };
+const methodPill = (m) => h('span', { class: `pill plain ${METHODS[m] || 's-not_started'}` }, h('span', { class: 'cut' }, m));
 
+// Months on the left, the open month with its projects on the right.
 export async function showEarnings(box, { me, args }) {
-  const period = /^(all|20\d{2}|20\d{2}-(0[1-9]|1[0-2]))$/.test(args[0] || '') ? args[0] : thisMonth().slice(0, 4);
-  const year = period === 'all' ? '' : period.slice(0, 4);
-  const title = period === 'all' ? 'all time' : period.length === 4 ? period : monthName(period);
-  let projects = [];
+  box.classList.add('full', 'earn');
+  let month = /^20\d{2}-(0[1-9]|1[0-2])$/.test(args[0] || '') ? args[0] : null;
+  let months = [];
+  let e = null; // the open month
+  let talk = null;
 
+  const left = h('div', { class: 'report-list' });
+  const right = h('aside', { class: 'report-side', 'aria-label': 'Month' });
+  box.append(h('div', { class: 'report-split' }, left, right));
+
+  let turn = 0;
   const load = async () => {
-    const [e, p] = await Promise.all([api('GET', `/earnings/${period}`), api('GET', '/projects')]);
-    projects = p;
-    draw(e);
+    const mine = ++turn;
+    const [list, one] = await Promise.all([api('GET', '/earnings/months'), month && api('GET', `/earnings/${month}`)]);
+    if (mine !== turn) return; // another month was opened meanwhile
+    months = list;
+    e = one;
+    draw();
   };
+  const open = async (m) => {
+    closePop();
+    document.activeElement?.blur(); // saves what was being typed
+    month = m === month ? null : m;
+    talk = null;
+    right.scrollTop = 0;
+    const to = `#/earnings${month ? `/${month}` : ''}`;
+    if (location.hash !== to) history.pushState(null, '', to);
+    await attempt(load);
+  };
+  const change = async (method, path, body) => { await api(method, path, body); await attempt(load); return true; };
 
-  const draw = (e) => {
-    const now = Number(thisMonth().slice(0, 4));
-    const years = [...new Set([now, now + 1, Number(year) || now, ...projects.map((p) => Number(p.end.slice(0, 4)))])].sort((a, b) => b - a);
-    const go = (v) => { location.hash = `#/earnings/${v}`; };
-    const t = e.totals;
-    const tile = (label, value, note) => h('div', { class: 'tile' }, h('span', {}, label), h('strong', {}, signed(value)), h('small', { class: 'muted' }, note));
-    swap(box,
-      h('header', { class: 'bar-top' }, h('h1', {}, `Earnings, ${title}`), h('div', { class: 'spacer' }),
-        h('select', { 'aria-label': 'Year', data: { key: 'year' }, onchange: (ev) => go(ev.target.value) },
-          options([['all', 'All time'], ...years.map((y) => [String(y), String(y)])], year || 'all')),
-        year && h('select', { 'aria-label': 'Month', data: { key: 'month' }, onchange: (ev) => go(ev.target.value) },
-          options([[year, 'Whole year'], ...MONTHS.map((m, i) => [`${year}-${String(i + 1).padStart(2, '0')}`, m])], period))),
-      h('div', { class: 'tiles' },
-        tile('Profit made', t.made, 'Done projects, minus studio costs'),
-        tile('Expected', t.expected, 'Projects not finished yet'),
-        tile('Frozen', t.frozen, 'Projects on hold')),
-      h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Project'), h('th', {}, 'Stage'), h('th', {}, 'Ends'), h('th', { class: 'num' }, 'Budget'),
-          h('th', { class: 'num' }, 'People'), h('th', { class: 'num' }, 'Extra costs'), h('th', { class: 'num' }, 'Profit'))),
-        h('tbody', {},
-          e.projects.map((p) => h('tr', {},
+  const pickMonth = (ev) => chooseMonth(ev.currentTarget, {
+    months, name: monthName,
+    pick: async (m, there) => {
+      if (!there && !await attempt(() => api('POST', '/earnings/months', { month: m }))) return;
+      if (m === month) closePop(); else await open(m);
+    },
+  });
+
+  function drawList() {
+    const years = [...new Set(months.map((m) => m.month.slice(0, 4)))];
+    const cells = (m, bold) => ['budget', 'people', 'extra', 'profit'].map((k) => h('td', { class: `num c-${k}${bold ? ' strong' : ''}` },
+      m[k] ? signed(m[k]) : h('span', { class: 'muted' }, '–')));
+    swap(left,
+      h('div', { class: 'report-head' }, h('h1', {}, 'Studio Monthly Earnings'), h('button', { class: 'btn primary', onclick: pickMonth }, 'New')),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'months' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Month'), h('th', { class: 'num c-budget' }, 'Total budget'), h('th', { class: 'num c-people' }, 'Total cost'),
+          h('th', { class: 'num c-extra' }, 'Total extra costs'), h('th', { class: 'num c-profit' }, 'Total profit'))),
+        years.map((year) => {
+          const list = months.filter((m) => m.month.startsWith(year));
+          const sum = (k) => list.reduce((s, m) => s + m[k], 0);
+          return h('tbody', {}, list.map((m) => h('tr', { class: m.month === month ? 'on' : '', onclick: () => open(m.month) },
             h('td', {}, h('button', {
-              class: 'link strong',
-              onclick: () => openCard(p.id, { me, onChange: load }),
-            }, p.name)),
-            h('td', {}, stagePill(p.stage)), h('td', { class: 'muted' }, showDate(p.end)),
-            h('td', { class: 'num' }, numberInput({
-              value: p.budget / 100, key: `b${p.id}`, label: `Budget of ${p.name} in dollars`, prefix: '$',
-              save: async (n) => { await api('PUT', `/projects/${p.id}/budget`, { budget: n }); await attempt(load); return true; },
-            })),
-            h('td', { class: 'num' }, money(p.people)), h('td', { class: 'num' }, h('button', { class: 'link strong', 'aria-label': `Extra costs of ${p.name}`, onclick: () => projectCosts(p) }, money(p.extra))), h('td', { class: 'num strong' }, signed(p.profit)))),
-          !e.projects.length && h('tr', {}, h('td', { colSpan: 7, class: 'muted' }, 'No projects end in this period.')),
-          t.studio > 0 && h('tr', {}, h('td', { colSpan: 5 }, 'Studio costs'), h('td', { class: 'num' }, money(t.studio)), h('td', { class: 'num strong' }, signed(-t.studio)))),
-        h('tfoot', {}, h('tr', {}, h('td', { colSpan: 3 }, 'Total'), h('td', { class: 'num' }, money(t.budget)), h('td', { class: 'num' }, money(t.people)),
-          h('td', { class: 'num' }, money(t.extra + t.studio)), h('td', { class: 'num' }, signed(t.profit)))))),
-      h('p', { class: 'muted small' }, 'A project counts in the period it ends, with everything spent on it.'),
-      h('section', { class: 'narrow' }, h('h2', {}, 'Studio costs'),
-        h('p', { class: 'muted' }, 'Costs that belong to no single project. For the costs of one project, click its number under Extra costs.'),
-        costList(e.studio, load, null, period.length === 7 ? period : thisMonth())));
-  };
-  const projectCosts = (p) => {
+              class: 'month-name', 'aria-expanded': String(m.month === month), data: { key: m.month }, onclick: (ev) => { ev.stopPropagation(); open(m.month); },
+            }, h('span', { class: 'emoji' }, '💰'), h('span', { class: 'grow' }, monthName(m.month)),
+            h('span', { class: 'open-tag', 'aria-hidden': 'true' }, m.month === month ? 'CLOSE' : 'OPEN'))),
+            cells(m))),
+          h('tr', { class: 'year-sum' }, h('td', {}, `All of ${year}`), cells({ budget: sum('budget'), people: sum('people'), extra: sum('extra'), profit: sum('profit') }, true)));
+        }))),
+      h('button', { class: 'new-line', onclick: pickMonth }, icon('plus'), 'New month'));
+  }
+
+  function chooseMethod(ev, p) {
+    const save = (m) => { closePop(); if (m !== p.method) attempt(() => change('PUT', `/projects/${p.id}/money`, { method: m })); };
+    const list = [...new Set([...Object.keys(METHODS), ...e.methods])];
+    const typed = h('input', {
+      placeholder: 'Or type a new one', 'aria-label': 'New payment method', maxLength: 60,
+      onkeydown: (k) => { if (k.key === 'Enter' && typed.value.trim()) save(typed.value.trim()); },
+    });
+    pop(ev.currentTarget, () => [typed, h('div', { class: 'pop-list' }, list.map((m) => h('button', { class: 'pop-item', onclick: () => save(m) },
+      methodPill(m), h('span', { class: 'grow' }), m === p.method && icon('todo'))),
+    p.method && h('button', { class: 'pop-item muted', onclick: () => save('') }, 'Clear'))], { label: 'Payment method' });
+  }
+
+  function projectCosts(p) {
     const list = h('div');
     const fill = async () => {
       const costs = await attempt(() => api('GET', `/projects/${p.id}/costs`));
@@ -67,13 +98,83 @@ export async function showEarnings(box, { me, args }) {
     document.body.append(win);
     win.showModal();
     fill();
-  };
+  }
+
+  // A new project that ends in this month, so that it counts here.
+  const addProject = () => newProject({
+    me, onChange: load, start: month === thisMonth() ? today() : `${month}-01`, end: fromDayNumber(dayNumber(`${shiftMonth(month, 1)}-01`) - 1),
+  });
+
+  function drawMonth() {
+    right.hidden = !month;
+    box.classList.toggle('with-side', !!month);
+    if (!month || !e) { right.replaceChildren(); return; }
+    const t = e.totals;
+    talk ??= createTalk({
+      me,
+      post: (text) => attempt(() => change('POST', `/earnings/${month}/comments`, { text })),
+      remove: (id) => change('DELETE', `/earning-comments/${id}`),
+    });
+    talk.draw(e.comments);
+    const total = (label, cents, note) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, label),
+      h('div', { class: 'value' }, signed(cents), note && h('span', { class: 'muted small' }, note)));
+    const name = (p) => h('button', { class: 'task-name', title: p.name, onclick: () => openCard(p.id, { me, onChange: load }) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name));
+
+    swap(right,
+      h('div', { class: 'peek-top' },
+        h('button', { class: 'tool', title: 'Close', 'aria-label': 'Close', onclick: () => open(month) }, '»'),
+        h('button', { class: 'tool', title: 'Full page', 'aria-label': 'Full page', onclick: () => box.classList.toggle('side-full') }, icon('expand')),
+        h('span', { class: 'grow' }),
+        months.find((m) => m.month === month)?.can_remove && !e.comments.length && h('button', {
+          class: 'tool', title: 'Remove this empty month', 'aria-label': 'Remove this empty month',
+          onclick: () => attempt(async () => { await api('DELETE', `/earnings/months/${month}`); await open(month); }),
+        }, icon('trash'))),
+      h('div', { class: 'report-page' },
+        h('div', { class: 'emoji earn-icon' }, '💰'),
+        h('h1', {}, monthName(month)),
+        total('Total budget', t.budget),
+        total('Total cost', t.people, 'what people earned on these projects'),
+        total('Total extra costs', t.extra + t.studio, t.studio > 0 && `${money(t.studio)} of it studio costs`),
+        total('Total profit', t.profit),
+        h('hr'),
+        h('h3', {}, 'Projects'),
+        h('div', { class: 'table-wrap' }, h('table', { class: 'tasks' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'Project name'), h('th', { class: 'num' }, 'Budget'), h('th', { class: 'num' }, 'Cost'), h('th', { class: 'num' }, 'Extra costs'),
+            h('th', { class: 'num' }, 'Profit'), h('th', {}, 'Payment method'), h('th', {}, 'Status'))),
+          h('tbody', {},
+            e.projects.map((p) => h('tr', {},
+              h('td', {}, name(p)),
+              h('td', { class: 'num' }, moneyCell({
+                cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars`, save: (n) => change('PUT', `/projects/${p.id}/budget`, { budget: n }),
+              })),
+              h('td', { class: 'num' }, money(p.people)),
+              h('td', { class: 'num' }, h('button', { class: 'link strong', title: 'See and add extra costs', 'aria-label': `Extra costs of ${p.name}`, onclick: () => projectCosts(p) }, money(p.extra))),
+              h('td', { class: 'num strong' }, signed(p.profit)),
+              h('td', {}, h('button', { class: 'pill-button', 'aria-label': `Payment method of ${p.name}`, onclick: (ev) => chooseMethod(ev, p) },
+                p.method ? methodPill(p.method) : h('span', { class: 'empty-value' }, 'Empty'))),
+              h('td', {}, h('button', {
+                class: 'pill-button', 'aria-label': `Status of ${p.name}`,
+                onclick: (ev) => choosePill(ev.currentTarget, {
+                  list: Object.keys(STATUSES), now: p.status, look: statusPill, label: 'Status', save: (s) => change('PUT', `/projects/${p.id}/money`, { status: s }),
+                }),
+              }, statusPill(p.status))))),
+            e.running.map((p) => h('tr', { class: 'later' }, h('td', {}, name(p)),
+              h('td', { colSpan: 6, class: 'muted' }, 'Still running, counts in ',
+                h('button', { class: 'link', onclick: () => open(p.end.slice(0, 7)) }, monthName(p.end.slice(0, 7))))))),
+          h('tfoot', {}, h('tr', {}, h('td', { colSpan: 7 }, h('button', { class: 'new-line', onclick: addProject }, icon('plus'), 'New project')))))),
+        h('section', { class: 'peek-part' }, h('h3', {}, 'Studio costs'),
+          h('p', { class: 'muted small' }, 'Rent, software and other costs that belong to no single project.'), costList(e.studio, load, null, month)),
+        talk.el));
+  }
+
+  function draw() { drawList(); drawMonth(); }
+
   await load();
   return load;
 }
 
-// Cost lines with an add row. projectId null means a studio cost, which needs a month.
-function costList(list, reload, projectId = null, defaultMonth = thisMonth()) {
+// Cost lines with an add row. projectId null means a studio cost of that month.
+function costList(list, reload, projectId = null, month = thisMonth()) {
   const form = h('form', {
     class: 'add-line',
     onsubmit: async (e) => {
@@ -81,16 +182,15 @@ function costList(list, reload, projectId = null, defaultMonth = thisMonth()) {
       const v = Object.fromEntries(new FormData(form));
       const amount = parseNumber(v.amount);
       if (!(amount > 0)) { toast('Type an amount.', 'error'); return; }
-      const ok = await attempt(() => api('POST', '/costs', { label: v.label, amount, month: v.month || thisMonth(), project_id: projectId }));
+      const ok = await attempt(() => api('POST', '/costs', { label: v.label, amount, month, project_id: projectId }));
       if (ok) await reload();
     },
   },
   h('input', { name: 'label', placeholder: projectId ? 'Assets, fonts, travel' : 'Rent, software', 'aria-label': 'Cost name', required: true, maxLength: 200 }),
-  !projectId && h('input', { name: 'month', type: 'month', value: defaultMonth, 'aria-label': 'Month', required: true }),
   h('input', { name: 'amount', class: 'num', placeholder: '$0', inputMode: 'decimal', 'aria-label': 'Amount in dollars', required: true, autocomplete: 'off' }),
   h('button', { class: 'btn', type: 'submit' }, 'Add'));
   return h('div', {}, h('ul', { class: 'plain-list' }, list.map((c) => h('li', {},
-    h('span', { class: 'grow' }, c.label || 'No name', !projectId && h('span', { class: 'muted small' }, `  ${c.month.slice(5)}/${c.month.slice(0, 4)}${c.user_name ? ` · ${c.user_name}'s report` : ''}`)),
+    h('span', { class: 'grow' }, c.label || 'No name', c.user_name && h('span', { class: 'muted small' }, `  ${c.user_name}'s report`)),
     h('span', { class: 'num' }, money(c.cents)),
     c.user_id ? h('span', { class: 'x-space' }) : h('button', {
       class: 'x', 'aria-label': `Remove ${c.label}`,

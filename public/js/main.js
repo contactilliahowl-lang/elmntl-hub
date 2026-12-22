@@ -175,8 +175,8 @@ const catchUp = async () => {
   window.dispatchEvent(new Event('favorites'));
 };
 onLive((e) => {
-  const onTimeline = document.querySelector('.tl'); // (its card saves small changes without asking it to refresh)
-  if (e.type === 'open' || (e.type === 'change' && (e.by !== PAGE || onTimeline))) soon ||= setTimeout(catchUp, 300);
+  const behindCard = document.querySelector('.tl, .report-split'); // (the card saves small changes without asking these to refresh)
+  if (e.type === 'open' || (e.type === 'change' && (e.by !== PAGE || behindCard))) soon ||= setTimeout(catchUp, 300);
 });
 
 // Picks up teammates' changes when you come back to the window.

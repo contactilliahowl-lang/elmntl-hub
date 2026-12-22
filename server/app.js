@@ -7,7 +7,7 @@ import {
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, safeLink } from './card.js';
-import { buildEarnings, buildReport, reportMonths, setRate } from './money.js';
+import { buildEarnings, buildReport, earningMonths, reportMonths, setRate } from './money.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -603,9 +603,49 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   });
 
   // ---------- earnings ----------
+  route('GET', '/api/earnings/months', 'owner', () => earningMonths(db, thisMonth()));
+  route('POST', '/api/earnings/months', 'owner', ({ body }) => {
+    need(/^20/.test(month(body.month)), 400, 'That month is not valid.');
+    db.run('INSERT OR IGNORE INTO earning_months VALUES (?)', body.month);
+    return earningMonths(db, thisMonth());
+  });
+  route('DELETE', '/api/earnings/months/:month', 'owner', ({ params }) => {
+    db.run('DELETE FROM earning_months WHERE month=?', month(params.month));
+    return earningMonths(db, thisMonth());
+  });
+  route('PUT', '/api/projects/:id/money', 'owner', ({ params, body }) => {
+    const p = findProject(params.id);
+    need(!p.parent_id, 400, 'Choose a project, not a sub-item.');
+    const old = db.get('SELECT method, status FROM project_money WHERE project_id=?', p.id) || { method: '', status: 'unfinished' };
+    const method = 'method' in body ? freeText(body.method, 'Payment method', 60).trim() : old.method;
+    const status = 'status' in body ? oneOf(body.status, ['unfinished', 'waiting', 'paid'], 'status') : old.status;
+    db.run(`INSERT INTO project_money (project_id, method, status) VALUES (?,?,?)
+            ON CONFLICT (project_id) DO UPDATE SET method=excluded.method, status=excluded.status`, p.id, method, status);
+    return { method, status };
+  });
+  route('POST', '/api/earnings/:month/comments', 'owner', ({ me, params, body }) => {
+    db.run('INSERT INTO earning_comments (month, user_id, text, created_at) VALUES (?,?,?,?)',
+      month(params.month), me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
+    return { ok: true };
+  });
+  route('DELETE', '/api/earning-comments/:id', 'owner', ({ params }) => {
+    need(db.run('DELETE FROM earning_comments WHERE id=?', Number(params.id) || 0).changes, 404, 'That comment was not found.');
+    return { ok: true };
+  });
+
   route('GET', '/api/earnings/:period', 'owner', ({ params }) => {
     need(/^(all|\d{4}|\d{4}-(0[1-9]|1[0-2]))$/.test(params.period), 400, 'That period is not valid.');
-    return buildEarnings(db, params.period);
+    const e = buildEarnings(db, params.period);
+    if (params.period.length !== 7) return e;
+    return {
+      ...e,
+      // Projects that run in this month but end, and so count, in a later one.
+      running: db.all(`SELECT id, name, icon, end FROM projects WHERE parent_id IS NULL AND start<=? AND end>? ORDER BY end, id`,
+        `${params.period}-31`, `${params.period}-31`),
+      methods: db.all("SELECT DISTINCT method FROM project_money WHERE method<>'' ORDER BY method COLLATE NOCASE").map((r) => r.method),
+      comments: db.all(`SELECT c.id, c.user_id, c.text, c.created_at, u.name AS user_name FROM earning_comments c
+        JOIN users u ON u.id=c.user_id WHERE c.month=? ORDER BY c.id`, params.period),
+    };
   });
 
   // ---------- plumbing ----------

@@ -414,14 +414,38 @@ tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opaci
 .month-grid button:hover { background: #ffffff14; }
 .month-grid .there { color: #7d7a75; }
 .pop-note { padding: 4px 8px; }
+
+/* Earnings, on top of the look of Reports */
+.m-orange { --c: #6b3f22; --dot: #e0935a; }
+.pill.plain { max-width: 100%; }
+span.pill.plain::before { display: none; }
+.earn .months { white-space: nowrap; }
+.earn .months th:first-child { width: 34%; }
+.months .year-sum { cursor: default; }
+.months tbody .year-sum:hover { background: none; }
+.year-sum td { border-right: 0; color: var(--muted); }
+.earn .months tbody + tbody tr:first-child td { border-top: 14px solid transparent; }
+.earn.with-side .report-split { grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr); }
+.earn.with-side .report-list { padding: 44px 24px 60px; }
+.earn.with-side :is(.c-people, .c-extra, .c-budget, .open-tag) { display: none; }
+.earn .report-page { width: min(1080px, 100% - 48px); }
+.earn-icon { font-size: 34px; line-height: 42px; }
+.earn .prop-label { width: 150px; }
+.earn .report-page h3 { margin-bottom: 8px; }
+.earn .tasks { min-width: 780px; }
+.earn .tasks th:nth-child(n) { width: auto; }
+.earn .tasks th:nth-child(2) { width: 100px; }
+.earn .tasks th:nth-child(3) { width: 92px; }
+.earn .tasks th:nth-child(4) { width: 96px; }
+.earn .tasks th:nth-child(5) { width: 100px; }
+.earn .tasks th:nth-child(6) { width: 128px; }
+.earn .tasks th:nth-child(7) { width: 150px; }
+.later .task-name { color: var(--muted); }
+.later .link { text-decoration: underline; }
 tr.off td:not(:last-child) { opacity: .55; }
 .row-actions { white-space: nowrap; text-align: right; }
 .row-actions .link { margin-left: 16px; }
 
-.tiles { display: flex; flex-wrap: wrap; gap: 12px 48px; }
-.tile { display: grid; gap: 1px; }
-.tile strong { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.narrow { max-width: 640px; display: grid; gap: 8px; margin-top: 14px; }
 .about { display: grid; gap: 8px; margin: 8px 0 0; }
 .about div { display: grid; grid-template-columns: 90px 1fr; }
 .about dt { font-weight: 600; }
@@ -449,6 +473,10 @@ dialog > * + * { margin-top: 12px; }
   .with-side .open-tag { display: none; }
   .report-page { width: calc(100% - 32px); }
   .tasks th:nth-child(4) { width: 20%; }
+}
+@media (max-width: 1400px) {
+  .earn.with-side .report-split { grid-template-columns: minmax(0, 1fr); }
+  .earn.with-side .report-list { display: none; }
 }
 @media (max-width: 1180px) {
   .with-side .report-split { grid-template-columns: minmax(0, 1fr); }
