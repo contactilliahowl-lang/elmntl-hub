@@ -32,7 +32,7 @@ function authScreen({ title, text, fields, action, submit }) {
         await start();
       } catch (err) { error.textContent = err.message; button.disabled = false; }
     },
-  }, h('h1', {}, title), text && h('p', { class: 'muted' }, text), fields, error, button);
+  }, h('img', { class: 'auth-logo', src: '/icon-192.png', alt: '' }), h('h1', {}, title), text && h('p', { class: 'muted' }, text), fields, error, button);
   app.replaceChildren(h('main', { class: 'auth-page' }, form));
   form.querySelector('input')?.focus();
 }

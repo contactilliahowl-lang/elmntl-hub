@@ -207,7 +207,7 @@ test('subscriptions count in every month they are paid', async () => {
   assert.equal((await totals('all')).profit, wasAll.profit - sum);
   ok(await as.owner('PATCH', url, { end: ago(1) }));
   assert.deepEqual(await paid(), [0, 6000, 6000, 0, 0]);
-  assert.deepEqual(ok(await as.owner('GET', '/api/subscriptions')), [{ id, name: 'Adobe', start: ago(3), end: ago(1), day: null, every: 1, cents: 6000 }]);
+  assert.deepEqual(ok(await as.owner('GET', '/api/subscriptions')), [{ id, name: 'Adobe', start: ago(3), end: ago(1), day: null, every: 1, renews: null, paid: false, cents: 6000 }]);
   ok(await as.owner('PATCH', url, { every: 3, end: null }));
   assert.deepEqual(await paid(), [0, 6000, 0, 7500, 0]);
   ok(await as.owner('PATCH', url, { every: 12 }));
@@ -221,6 +221,20 @@ test('subscriptions count in every month they are paid', async () => {
   assert.equal((await as.owner('PATCH', url, { price: -1 })).status, 400);
   assert.equal((await as.manager('GET', '/api/subscriptions')).status, 403);
   assert.equal((await as.manager('PATCH', url, { price: 1 })).status, 403);
+  // A renewal date of one's own. Months that were paid before stay, and it counts on from that date.
+  const list = async () => ok(await as.owner('GET', '/api/subscriptions'))[0];
+  const ahead = async () => Promise.all([-1, -2, -3, -5].map(async (n) => (await totals(ago(n))).subscriptions));
+  ok(await as.owner('PATCH', url, { start: `${ago(3)}-01`, every: 1, end: null }));
+  const [past, before] = [(await paid()).slice(0, 3), await ahead()];
+  assert.equal(before.filter(Boolean).length, 4);
+  ok(await as.owner('PATCH', url, { renews: `${ago(-2)}-10` }));
+  assert.deepEqual([(await paid()).slice(0, 3), (await ahead()).map(Boolean), (await list()).renews], [past, [false, true, true, true], `${ago(-2)}-10`]);
+  ok(await as.owner('PATCH', url, { every: 3 }));
+  assert.deepEqual((await ahead()).map(Boolean), [false, true, false, true]);
+  assert.equal((await as.owner('PATCH', url, { renews: `${ago(1)}-10` })).status, 400);
+  assert.equal((await as.owner('PATCH', url, { renews: 'soon' })).status, 400);
+  ok(await as.owner('PATCH', url, { every: 1, renews: null }));
+  assert.deepEqual([await ahead(), (await list()).renews], [before, null]);
   ok(await as.owner('DELETE', url));
   assert.deepEqual(await paid(), [0, 0, 0, 0, 0]);
 });

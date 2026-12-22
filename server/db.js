@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 12) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 13) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -278,6 +278,17 @@ export function openDb(file, { beforeUpgrade } = {}) {
   if (version < 11) db.exec('BEGIN; ALTER TABLE subscriptions ADD COLUMN every INTEGER NOT NULL DEFAULT 1; PRAGMA user_version = 11; COMMIT;');
   // Version 12: the link to the drive folder with the final exports.
   if (version < 12) db.exec("BEGIN; ALTER TABLE projects ADD COLUMN master TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 12; COMMIT;");
+  // Version 13: renewal dates people chose themselves, and the day each one was chosen.
+  if (version < 13) {
+    db.exec(`BEGIN;
+      CREATE TABLE subscription_renewals (
+        subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+        set_on TEXT NOT NULL,
+        date TEXT NOT NULL,
+        PRIMARY KEY (subscription_id, set_on)
+      );
+      PRAGMA user_version = 13; COMMIT;`);
+  }
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, db.prepare(sql));

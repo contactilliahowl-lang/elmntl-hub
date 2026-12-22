@@ -13,8 +13,9 @@ const onDay = (month, day) => {
   const [y, m] = month.split('-').map(Number);
   return `${month}-${String(Math.min(day, new Date(Date.UTC(y, m, 0)).getUTCDate())).padStart(2, '0')}`;
 };
-// The next renewal from today on, or null when there is none.
-export function renewal(s, now) {
+// The next renewal from today on, or null when there is none. It counts on from the date someone chose, if any.
+export function renewal(sub, now) {
+  const s = sub.renews ? { ...sub, start: sub.renews.slice(0, 7), day: Number(sub.renews.slice(8)) } : sub;
   if (!s.day) return null;
   let month = shiftMonth(now.slice(0, 7), until(s, now.slice(0, 7)));
   if (onDay(month, s.day) < now) month = shiftMonth(month, s.every);
@@ -34,6 +35,13 @@ export async function showSubs(box) {
   const pickStart = (e, s) => chooseDay(e.currentTarget, {
     day: s.day && onDay(s.start, s.day), month: s.start, label: 'Start date', pick: (d) => attempt(() => change('PATCH', `/${s.id}`, { start: d })),
   });
+  const pickRenewal = (e, s) => {
+    const next = renewal(s, today());
+    chooseDay(e.currentTarget, {
+      day: next, month: (next || today()).slice(0, 7), label: 'Next renewal', pick: (d) => { if (d !== next) attempt(() => change('PATCH', `/${s.id}`, { renews: d })); },
+      extra: s.renews && h('button', { class: 'pop-item', onclick: () => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { renews: null })); } }, icon('restore'), 'Count from the start date'),
+    });
+  };
   const pickEvery = (anchor, s) => choosePill(anchor, {
     list: EVERY, now: s.every, label: 'Renews every', look: (n) => (n === 1 ? 'Every month' : `Every ${n} months`), save: (n) => change('PATCH', `/${s.id}`, { every: n }),
   });
@@ -47,10 +55,11 @@ export async function showSubs(box) {
     extra: s.end && h('button', { class: 'pop-item', onclick: () => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { end: null })); } }, 'Still paying'),
     pick: (m) => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { end: m })); },
   });
+  const ended = (s) => (s.day || s.renews ? !renewal(s, today()) : !!s.end && s.end < thisMonth());
   const renews = (s) => {
     const next = renewal(s, today());
     if (next) return [showDate(next), h('span', { class: 'muted small' }, ` ${inDays(dayNumber(next) - dayNumber(today()))}`)];
-    return h('span', { class: 'muted' }, s.day ? 'Ended' : 'Choose the date');
+    return h('span', { class: 'muted' }, ended(s) ? 'Ended' : 'Choose the date');
   };
   const remove = (s) => dialog({
     title: `Delete ${s.name || 'this subscription'}?`,
@@ -76,7 +85,7 @@ export async function showSubs(box) {
           })),
           h('td', {}, h('button', { class: 'month-cell', 'aria-label': `How often ${label(s)} renews`, onclick: (e) => pickEvery(e.currentTarget, s) }, everyName(s.every))),
           h('td', {}, h('button', { class: 'month-cell', 'aria-label': `Start date of ${label(s)}`, onclick: (e) => pickStart(e, s) }, s.day ? showDate(onDay(s.start, s.day)) : monthName(s.start))),
-          h('td', {}, s.day ? h('span', { class: 'renews' }, renews(s)) : h('button', { class: 'month-cell', 'aria-label': `Choose the start date of ${label(s)}`, onclick: (e) => pickStart(e, s) }, renews(s))),
+          h('td', {}, ended(s) ? h('span', { class: 'renews' }, renews(s)) : h('button', { class: 'month-cell', 'aria-label': `Next renewal of ${label(s)}`, onclick: (e) => pickRenewal(e, s) }, renews(s))),
           h('td', {}, h('button', {
             class: 'month-cell', 'aria-label': `Last month of ${label(s)}`,
             onclick: (e) => pickEnd(e, s),
@@ -84,7 +93,7 @@ export async function showSubs(box) {
         h('tfoot', {},
           h('tr', {}, h('td', { colSpan: 6 }, h('button', { class: 'new-line', onclick: add }, icon('plus'), 'New subscription'))),
           h('tr', { class: 'sums' }, h('td', {}, h('small', {}, 'THIS MONTH')),
-            h('td', { class: 'num' }, money(list.filter((s) => counts(s) && until(s, now) === 0).reduce((sum, s) => sum + s.cents, 0))), h('td', { colSpan: 4 })))))));
+            h('td', { class: 'num' }, money(list.filter((s) => s.paid).reduce((sum, s) => sum + s.cents, 0))), h('td', { colSpan: 4 })))))));
   }
 
   await load();

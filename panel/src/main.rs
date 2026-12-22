@@ -320,10 +320,9 @@ impl App {
             let _ = menu.append(item);
             self.menu[i] = Some(item.id().clone());
         }
-        let icon = image::load_from_memory(include_bytes!("../assets/icon-256.png"))
-            .map(|i| image::imageops::resize(&i.to_rgba8(), 32, 32, image::imageops::FilterType::Lanczos3))
+        let icon = image::load_from_memory(include_bytes!("../assets/icon-32.png"))
             .ok()
-            .and_then(|i| tray_icon::Icon::from_rgba(i.into_raw(), 32, 32).ok());
+            .and_then(|i| tray_icon::Icon::from_rgba(i.to_rgba8().into_raw(), 32, 32).ok());
         let mut b = TrayIconBuilder::new().with_tooltip(title()).with_menu(Box::new(menu)).with_menu_on_left_click(false);
         if let Some(i) = icon {
             b = b.with_icon(i);

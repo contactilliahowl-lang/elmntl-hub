@@ -135,7 +135,7 @@ export function sizable(name, table) {
 }
 
 // A calendar for one day. day is the chosen one, or null. month is what it opens at.
-export function chooseDay(anchor, { day, month, pick, label }) {
+export function chooseDay(anchor, { day, month, pick, label, extra }) {
   let at = month;
   pop(anchor, (draw) => {
     const [y, m] = at.split('-').map(Number);
@@ -152,7 +152,7 @@ export function chooseDay(anchor, { day, month, pick, label }) {
             class: `day ${d === day ? 'edge-day' : ''} ${d.slice(0, 7) === at ? '' : 'out'} ${d === today() ? 'now' : ''}`, 'aria-label': showDate(d),
             onclick: () => { closePop(); pick(d); },
           }, String(Number(d.slice(8))));
-        })));
+        })), extra);
   }, { label });
 }
 

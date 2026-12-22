@@ -12,7 +12,7 @@ import { buildEarnings, buildReport, earningMonths, listSubscriptions, reportMon
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',
+  '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.woff2': 'font/woff2',
 };
 const STAGES = ['not_started', 'in_progress', 'in_review', 'done', 'frozen'];
@@ -524,6 +524,17 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(/^20/.test(s.start), 400, 'That month is not valid.');
     need(!s.end || s.end >= s.start, 400, 'The last month is before the first month.');
     db.run('UPDATE subscriptions SET name=?, start=?, day=?, every=?, end=? WHERE id=?', s.name, s.start, s.day, s.every, s.end, s.id);
+    if ('start' in body) db.run('DELETE FROM subscription_renewals WHERE subscription_id=? AND date<?', s.id, body.start);
+    if ('renews' in body) { // null: count from the start date again
+      if (body.renews === null) db.run('DELETE FROM subscription_renewals WHERE subscription_id=?', s.id);
+      else {
+        const date = day(body.renews, 'Renewal date');
+        need(date >= todayHere(), 400, 'Choose today or a later day.');
+        need(date.slice(0, 7) >= s.start && (!s.day || date >= `${s.start}-${String(s.day).padStart(2, '0')}`), 400, 'It cannot renew before its start date.');
+        need(!s.end || date.slice(0, 7) <= s.end, 400, 'That is after its last month.');
+        db.run('INSERT OR REPLACE INTO subscription_renewals VALUES (?,?,?)', s.id, todayHere(), date);
+      }
+    }
     if ('price' in body) setSubscriptionPrice(db, s, thisMonth(), money(body.price, 'Price'));
     return { ok: true };
   }));
@@ -548,10 +559,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return target;
   };
 
-  const thisMonth = () => {
+  const todayHere = () => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
+  const thisMonth = () => todayHere().slice(0, 7);
   const monthList = (target) => reportMonths(db, target, thisMonth());
   route('GET', '/api/reports/:user/months', 'member', ({ me, params }) => monthList(viewable(me, params.user)));
   route('POST', '/api/reports/:user/months', 'manager', ({ me, params, body }) => {

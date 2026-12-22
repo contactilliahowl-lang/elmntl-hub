@@ -591,6 +591,7 @@ tr.off td:not(:last-child) { opacity: .55; }
 /* Forms */
 .auth-page { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .auth { width: min(340px, 100%); display: grid; gap: 14px; }
+.auth-logo { width: 72px; height: 72px; }
 .field { display: grid; gap: 5px; }
 .field > span { color: var(--muted); }
 .form-error { color: var(--red); }
