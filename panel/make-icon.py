@@ -29,3 +29,4 @@ sizes = [16, 24, 32, 48, 64, 128, 256]
 icon(256).save(OUT / "icon.ico", sizes=[(n, n) for n in sizes], append_images=[icon(n) for n in sizes[:-1]])
 icon(32).save(WEB / "icon-32.png")
 icon(192).save(WEB / "icon-192.png")
+icon(512).save(WEB / "icon-512.png")

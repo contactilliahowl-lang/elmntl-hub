@@ -4,7 +4,9 @@ Timeline, monthly reports, roles and studio earnings. Runs on your own PC, in th
 
 ## Start
 
-Open `ELMNTL Hub Server.exe` ([newest version](https://github.com/contactilliahowl-lang/elmntl-hub/releases/latest/download/ELMNTL-Hub-Server.exe)). It has everything inside, so nothing needs installing. Keep it in a folder of its own: it puts `data` (your studio) and `runtime` (its unpacked program) next to itself.
+Open `ELMNTL Hub Server.exe` ([newest version](https://github.com/contactilliahowl-lang/elmntl-hub/releases/latest/download/ELMNTL-Hub-Server.exe)). It has everything inside. Keep it in a folder of its own: it puts `data` (your studio) and `runtime` (its unpacked program) next to itself.
+
+From then on Windows search finds two things. **ELMNTL Hub** opens the app in its own window and starts the server if needed. **ELMNTL Hub Server** opens the server window. Untick **In Windows search** there to remove both.
 
 - **Open Hub** opens the app in the browser. The first time, that button creates the owner account.
 - **Let the team connect from the same network** lets people in the office in, at the address shown. The connection is not encrypted, so use it only on a network you trust. If Windows asks about Node.js, allow private networks only.
@@ -26,6 +28,8 @@ It uses [Tailscale](https://tailscale.com) Funnel, which is free. Only the PC wi
 3. Copy the address, `https://elmntl-hub....ts.net`, and send it to the team. The first time it can take 10 minutes to work.
 
 The PC has to be on and awake. Anyone with the address can open the sign-in page, so use strong passwords. Wrong passwords are limited.
+
+Teammates can press **Install app** at the bottom of the menu (Chrome, Edge and similar browsers). The Hub then opens in its own window and is in their Windows search too.
 
 ## Your data
 

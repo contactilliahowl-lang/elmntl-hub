@@ -13,7 +13,7 @@ const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.woff2': 'font/woff2',
+  '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
 };
 const STAGES = ['not_started', 'in_progress', 'in_review', 'done', 'frozen'];
 // A lead can do exactly what a manager can. Only the name is different.

@@ -47,10 +47,12 @@ pub struct Config {
     pub team: bool,
     /// Anyone with the address may open the sign-in page, from anywhere.
     pub anywhere: bool,
+    /// The exe that Windows search opens. Empty: someone switched that off. None: not done yet.
+    pub search: Option<String>,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { port: if dev() { 4601 } else { 4600 }, team: false, anywhere: false }
+        Config { port: if dev() { 4601 } else { 4600 }, team: false, anywhere: false, search: None }
     }
 }
 impl Config {

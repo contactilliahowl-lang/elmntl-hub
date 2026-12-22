@@ -1,6 +1,7 @@
 //! ELMNTL Hub Server: keeps the Hub web app online, with a small window and an icon by the
 //! clock. Closing the window leaves it running. One per folder: it holds runtime\panel.lock,
 //! and starting it again shows the window of the one that runs (the file runtime\show).
+//! `--open` opens the Hub itself, and starts the server first if needed ("ELMNTL Hub" in Windows search).
 //! `--tray` starts without the window (used by "Start with Windows"). `--quit` and `--update`
 //! tell the one that runs to stop, or to install the update it found.
 #![windows_subsystem = "windows"]
@@ -14,6 +15,7 @@ mod view;
 
 use std::fs::File;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use egui::{Align, Layout, ScrollArea, Vec2};
@@ -32,7 +34,7 @@ use update::Updater;
 use view::{TICK, View};
 
 const TITLE: &str = "ELMNTL Hub Server";
-const SIGNALS: [&str; 3] = ["show", "quit", "update"];
+const SIGNALS: [&str; 4] = ["show", "quit", "update", "open"];
 const RETRY: Duration = Duration::from_secs(5);
 
 enum Ev {
@@ -63,6 +65,10 @@ struct App {
     retry_at: Instant,
     asked_at: Instant,
     status: Status,
+    /// The web app has told how it is.
+    known: bool,
+    /// Open the Hub as soon as it runs.
+    open: bool,
     /// What the last action said, and whether it's a problem.
     notice: Option<(String, bool, Instant)>,
     view: Option<View>,
@@ -72,6 +78,8 @@ struct App {
     tip: String,
     menu: [Option<MenuId>; 3],
     autostart: bool,
+    /// Putting the Hub in Windows search takes a second, so it's done on the side.
+    linking: Option<Receiver<Result<(), String>>>,
     confirm: Option<Confirm>,
     copied: Option<Instant>,
     backups_open: bool,
@@ -97,13 +105,19 @@ fn lock() -> std::io::Result<Option<File>> {
 
 fn main() {
     let arg = |name: &str| std::env::args().any(|a| a == name);
-    let tray_only = arg("--tray");
+    let (tray_only, open) = (arg("--tray"), arg("--open"));
     let _ = host::exe();
     let signal = |name: &str| host::runtime_dir().join(name);
     // (A folder that can't be written to is explained in the window.)
     let held = lock();
     if let Ok(None) = held {
-        let name = if arg("--quit") { "quit" } else if arg("--update") { "update" } else { "show" };
+        // Opened from here, because Windows puts a window in front only for the program someone just started.
+        let port = Config::load().port;
+        if open && std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)).is_ok() {
+            system::open_app(&format!("http://localhost:{port}/"));
+            return;
+        }
+        let name = if arg("--quit") { "quit" } else if arg("--update") { "update" } else if open { "open" } else { "show" };
         if !tray_only {
             let _ = std::fs::write(signal(name), b"");
         }
@@ -123,14 +137,17 @@ fn main() {
         retry_at: Instant::now(),
         asked_at: Instant::now(),
         status: Status::default(),
+        known: false,
+        open,
         notice: None,
         view: None,
-        show: !tray_only,
+        show: !tray_only && !open,
         quit: false,
         tray: None,
         tip: String::new(),
         menu: [None, None, None],
         autostart: system::autostart(),
+        linking: None,
         confirm: None,
         copied: None,
         backups_open: false,
@@ -141,6 +158,7 @@ fn main() {
         show_after: false,
     };
     app.set_reach();
+    app.keep_links();
     event_loop.run_app(&mut app).expect("event loop error");
     let again = app.restart.then(|| app.show_after);
     drop(app); // stops the web app ...
@@ -186,6 +204,32 @@ impl App {
         }
     }
 
+    /// The first time, and when the exe was moved. Not if someone switched it off.
+    fn keep_links(&mut self) {
+        let me = host::exe().to_string_lossy().into_owned();
+        let done = match &self.cfg.search {
+            Some(p) => p.is_empty() || *p == me && system::start_menu().is_none_or(|d| system::has_links(&d)),
+            None => false,
+        };
+        if !host::dev() && !done {
+            self.set_links(true);
+        }
+    }
+
+    fn set_links(&mut self, on: bool) {
+        let Some(dir) = system::start_menu() else { return };
+        self.cfg.search = Some(if on { host::exe().to_string_lossy().into_owned() } else { String::new() });
+        if let Err(e) = self.cfg.save() {
+            self.say(format!("Couldn't save the setting: {e}"), true);
+        }
+        let (tell, wake, (send, answer)) = (host::exe(), self.waker(), channel());
+        self.linking = Some(answer);
+        std::thread::spawn(move || {
+            let _ = send.send(if on { system::make_links(&dir, &tell) } else { system::remove_links(&dir) });
+            wake();
+        });
+    }
+
     fn ask_update(&mut self) {
         match self.online() {
             0 => self.updater.install(self.waker()),
@@ -206,6 +250,15 @@ impl App {
     fn tick(&mut self) {
         if std::fs::remove_file(host::runtime_dir().join("show")).is_ok() {
             self.show = true;
+        }
+        if std::fs::remove_file(host::runtime_dir().join("open")).is_ok() {
+            self.open = true;
+        }
+        if let Some(done) = self.linking.as_ref().and_then(|l| l.try_recv().ok()) {
+            self.linking = None;
+            if let Err(e) = done {
+                self.say(format!("Couldn't change Windows search: {e}"), true);
+            }
         }
         if std::fs::remove_file(host::runtime_dir().join("quit")).is_ok() {
             self.quit = true;
@@ -242,7 +295,7 @@ impl App {
                     Updater::clean_up();
                     self.ask(json!({ "do": "status" }));
                 }
-                Some(Msg::Status(s)) => self.status = s,
+                Some(Msg::Status(s)) => (self.status, self.known) = (s, true),
                 Some(Msg::Notice(n)) => self.say(n, false),
                 Some(Msg::Error(e)) => self.say(e, true),
                 Some(Msg::Fatal(e)) => {
@@ -265,6 +318,16 @@ impl App {
         if let Some(why) = down {
             self.run = Run::Down(why);
             self.retry_at = Instant::now() + RETRY;
+        }
+        if self.open {
+            match &self.run {
+                Run::Up(_) if self.known => {
+                    system::open_app(&self.local_url());
+                    self.open = false;
+                }
+                Run::Down(_) => (self.show, self.open) = (true, false), // the window says why
+                _ => {}
+            }
         }
         if self.asked_at.elapsed() >= TICK {
             self.asked_at = Instant::now();
@@ -478,6 +541,14 @@ impl App {
                     match system::set_autostart(on) {
                         Ok(()) => self.autostart = on,
                         Err(e) => self.say(format!("Couldn't change Start with Windows: {e}"), true),
+                    }
+                }
+                let mut found = self.cfg.search.as_ref().is_some_and(|p| !p.is_empty());
+                if !host::dev() {
+                    ui.add_space(8.0);
+                    let box_ = egui::Checkbox::new(&mut found, text("In Windows search", 14.0, WHITE));
+                    if ui.add_enabled(self.linking.is_none(), box_).changed() {
+                        self.set_links(found);
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

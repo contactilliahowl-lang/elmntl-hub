@@ -17,6 +17,20 @@ const PAGES = {
   team: { label: 'Team', roles: ['owner'], show: showTeam },
 };
 
+// The browser says when the Hub can be installed as an app. On the PC with the server, the server window does that.
+let install = null;
+const installLink = h('button', {
+  class: 'link', hidden: true,
+  onclick: async () => { const ask = install; install = null; installLink.hidden = true; await ask?.prompt(); },
+}, 'Install app');
+window.addEventListener('beforeinstallprompt', (e) => {
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) return;
+  e.preventDefault();
+  install = e;
+  installLink.hidden = false;
+});
+window.addEventListener('appinstalled', () => { installLink.hidden = true; });
+
 function authScreen({ title, text, fields, action, submit }) {
   const error = h('p', { class: 'form-error', role: 'alert' });
   const button = h('button', { class: 'btn primary wide', type: 'submit' }, action);
@@ -121,6 +135,7 @@ async function start() {
       favorites,
       h('div', { class: 'account' }, avatar(me),
         h('div', {}, h('div', { class: 'account-name' }, me.name), h('div', { class: 'muted small' }, me.role)),
+        installLink,
         h('button', { class: 'link', onclick: changePassword }, 'Password'),
         h('button', {
           class: 'link',
