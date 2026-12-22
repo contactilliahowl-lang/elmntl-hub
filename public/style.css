@@ -185,6 +185,7 @@ select.pill option { background: var(--raised); }
 .twist:hover { background: #ffffff1c; }
 .twist.none { opacity: .45; }
 .twist.open { rotate: 90deg; }
+.bar b { font-weight: 600; }
 .bar { position: absolute; z-index: 1; top: 2px; height: 32px; border-radius: 6px; background: var(--c); box-shadow: inset 0 0 0 1px #ffffff12; cursor: pointer; }
 .bar:hover { filter: brightness(1.15); }
 .bar.editable { cursor: grab; touch-action: pan-y; user-select: none; }
