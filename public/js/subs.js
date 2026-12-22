@@ -1,5 +1,5 @@
 import { api, attempt, dayNumber, dialog, h, money, monthName, shiftMonth, showDate, swap, thisMonth, today } from './util.js';
-import { closePop, icon } from './pop.js';
+import { atMouse, closePop, icon } from './pop.js';
 import { chooseDay, chooseMonth, choosePill, moneyCell, sizable, textCell } from './months.js';
 
 const EVERY = [1, 3, 4, 6, 12];
@@ -40,8 +40,7 @@ export async function showSubs(box) {
   // A right click opens the menu where the mouse is.
   const rightClick = (e, s) => {
     e.preventDefault();
-    const spot = new DOMRect(e.clientX, e.clientY, 0, 0);
-    pickEvery({ getBoundingClientRect: () => spot, contains: () => false }, s);
+    pickEvery(atMouse(e), s);
   };
   const pickEnd = (e, s) => chooseMonth(e.currentTarget, {
     months: s.end ? [{ month: s.end }] : [], name: monthName, hint: monthName,

@@ -13,6 +13,7 @@ const LINES = {
   plus: '<path d="M8 3v10M3 8h10"/>', close: '<path d="M4 4l8 8M12 4l-8 8"/>', more: '<path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.200"/>',
   expand: '<path d="M6.500 6.500L2.800 2.800M2.800 6V2.800H6M9.500 9.500l3.700 3.700M13.200 10v3.200H10"/>',
   star: '<path d="M8 1.900l1.850 3.900 4.250.550-3.100 2.950.800 4.200L8 11.450 4.200 13.500l.800-4.200L1.900 6.350l4.250-.550z"/>',
+  download: '<circle cx="8" cy="8" r="6.2"/><path d="M8 4.800v6M5.500 8.500L8 11l2.500-2.500"/>', rename: '<path d="M2.500 13.500h11M4 10.800l.500-2.300 6-6 1.800 1.800-6 6z"/>',
   link: '<path d="M6.800 9.200a2.600 2.600 0 0 0 3.700 0l2.300-2.300a2.600 2.600 0 0 0-3.700-3.700l-.900.900M9.200 6.800a2.600 2.600 0 0 0-3.700 0L3.200 9.100a2.600 2.600 0 0 0 3.700 3.700l.900-.900"/>',
   comment: '<path d="M2.500 3h11v8H7l-2.800 2.500V11H2.500zM5 5.800h6M5 8.200h4"/>',
   send: '<path d="M8 13V3.500M4 7.200l4-4 4 4"/>', smile: '<circle cx="8" cy="8" r="6"/><path d="M5.500 9.500c1.200 1.700 3.800 1.700 5 0M6 6.200h.01M10 6.200h.01"/>',
@@ -74,6 +75,12 @@ export function place(el, rect) {
 let open = null;
 export function closePop() { const o = open; open = null; if (o) { fadeOut(o.box); o.onClose?.(); } }
 export const popIsOpen = () => !!open;
+
+// Where the mouse is, for a menu that opens with a right click.
+export const atMouse = (e) => {
+  const spot = new DOMRect(e.clientX, e.clientY, 0, 0);
+  return { getBoundingClientRect: () => spot, contains: () => false };
+};
 
 // A small menu at a button. fill(draw) returns what is inside; call draw to show it anew.
 export function pop(anchor, fill, { onClose, label } = {}) {

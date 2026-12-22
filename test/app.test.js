@@ -362,6 +362,21 @@ test('files upload, download and go away with their project', async () => {
   assert.equal(await got.text(), '<b>hi</b>');
   assert.match(got.headers.get('content-disposition'), /^attachment/);
   assert.equal((await fetch(`${base}/api/files/${a.id}`)).status, 401);
+  // Renaming keeps the ending, so a file never turns into something else.
+  const rename = (id, name, who = as.manager) => who('PATCH', `/api/assets/${id}`, { name });
+  assert.equal(ok(await rename(a.id, 'Brief v2')).assets[0].name, 'Brief v2.html');
+  assert.equal(ok(await rename(a.id, 'logo.png')).assets[0].name, 'logo.png.html');
+  assert.equal(ok(await rename(a.id, 'Brief.HTML')).assets[0].name, 'Brief.HTML');
+  assert.equal((await rename(a.id, ' ')).status, 400);
+  assert.equal((await rename(a.id, 'x', as.mia)).status, 403);
+  const link = ok(await as.manager('POST', `/api/projects/${p.id}/links`, { url: 'https://drive.test/a' })).assets[1];
+  assert.equal(ok(await rename(link.id, 'Sources')).assets[1].name, 'Sources');
+  assert.equal(ok(await rename(link.id, '')).assets[1].name, 'https://drive.test/a');
+  const master = (v) => as.manager('PATCH', `/api/projects/${p.id}`, { master: v });
+  assert.equal(ok(await master('https://drive.test/final')).master, 'https://drive.test/final');
+  assert.equal((await master('javascript:1')).status, 400);
+  assert.equal(ok(await as.mia('GET', `/api/projects/${p.id}`)).master, 'https://drive.test/final');
+  assert.equal(ok(await master('')).master, '');
   assert.equal(readdirSync(filesDir).length, 1);
   ok(await as.owner('DELETE', `/api/projects/${p.id}`));
   assert.equal(readdirSync(filesDir).length, 0);

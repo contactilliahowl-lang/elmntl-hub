@@ -1,6 +1,6 @@
 // The project card: opens over the page, like a page in Notion.
 import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fadeOut, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
-import { COLORS, EMOJI, SHAPE_NAMES, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
+import { COLORS, EMOJI, SHAPE_NAMES, atMouse, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, face, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
@@ -189,6 +189,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const head = h('div');
   const propsBox = h('div');
   const assetsBox = h('section', { class: 'peek-part' });
+  const masterBox = h('section', { class: 'peek-part' });
 
   // The name is saved while it is typed. nameBase is the name others have.
   const shownName = (n) => (n === 'Untitled' ? '' : n);
@@ -283,25 +284,101 @@ export async function openCard(id, { me, onChange, fresh = false }) {
 
     assetsBox.replaceChildren(...[
       h('div', { class: 'part-name' }, icon('assets'), 'Assets'),
-      p.assets.map((a) => h('div', { class: 'asset' },
-        h('a', { href: a.url || `/api/files/${a.id}`, target: '_blank', rel: 'noopener noreferrer', class: 'cut' }, icon(a.url ? 'link' : 'file'), h('span', { class: 'cut' }, a.name.replace(/^https?:\/\/(www\.)?/, ''))),
-        a.bytes !== null && h('span', { class: 'muted small' }, fileSize(a.bytes)),
-        canEdit && h('button', {
-          class: 'tool', 'aria-label': `Remove ${a.name}`, title: 'Remove',
-          onclick: () => {
-            const drop = async () => took(await api('DELETE', `/assets/${a.id}`));
-            if (a.url) attempt(drop);
-            else dialog({ title: `Delete ${a.name}?`, text: 'The uploaded file is deleted too. It cannot be undone.', action: 'Delete', danger: true, onsubmit: drop });
-          },
-        }, icon('close')))),
-      uploads.map((u) => h('div', { class: 'asset muted' }, icon('file'), h('span', { class: 'cut' }, u.name), h('span', { class: 'small' }, `${u.done}%`))),
-      canEdit ? h('button', { class: 'empty-button', onclick: addAsset }, p.assets.length || uploads.length ? '+ Add a file or link' : 'Empty')
-        : !p.assets.length && h('span', { class: 'empty-value pad' }, 'Empty')].flat().filter(Boolean));
+      p.assets.length || uploads.length
+        ? h('div', { class: 'assets' }, p.assets.map(assetCard),
+          uploads.map((u) => h('div', { class: 'asset muted' }, h('div', { class: 'asset-in' }, icon('file'), h('span', { class: 'cut' }, u.name), h('span', { class: 'small' }, `${u.done}%`)))),
+          canEdit && h('button', { class: 'asset asset-add', onclick: addAsset, 'aria-label': 'Add a file or link', title: 'Add a file or link' }, icon('plus')))
+        : canEdit ? h('button', { class: 'empty-button', onclick: addAsset }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
+    drawMaster();
 
     talk.draw(p.comments);
   }
 
   // ---------- assets ----------
+  const shortLink = (v) => v.replace(/^https?:\/\/(www\.)?/, '');
+  const asLink = (v) => (!v || /^[a-z]+:/i.test(v) ? v : `https://${v}`);
+  const pictures = new Map(); // kept, so they don't blink when the card is drawn again
+  const picture = (a) => {
+    if (!a.picture) return null;
+    if (!pictures.has(a.picture)) {
+      pictures.set(a.picture, h('img', { alt: '', draggable: false, src: `/api/photos/${a.picture}`, onerror: () => { pictures.set(a.picture, null); draw(); } }));
+    }
+    return pictures.get(a.picture);
+  };
+  const address = (a) => a.url || `/api/files/${a.id}`;
+  function assetCard(a) {
+    const shown = picture(a);
+    const box = h('div', { class: `asset ${shown ? 'with-picture' : ''}`, oncontextmenu: (e) => { e.preventDefault(); assetMenu(atMouse(e), box, a); } },
+      h('a', {
+        class: 'asset-in', href: address(a), target: '_blank', rel: 'noopener noreferrer', draggable: false,
+        title: a.bytes === null ? a.name : `${a.name}, ${fileSize(a.bytes)}`,
+      }, shown || icon(a.url ? 'link' : 'file'), h('span', { class: 'cut' }, shortLink(a.name))),
+      h('button', { class: 'tool', 'aria-label': `More: ${a.name}`, title: 'More', onclick: (e) => assetMenu(e.currentTarget, box, a) }, icon('more')));
+    return box;
+  }
+  function assetMenu(anchor, box, a) {
+    const link = (name, label, more) => h('a', { class: 'pop-item', href: address(a), onclick: () => closePop(), ...more }, icon(name), label);
+    const drop = async () => took(await api('DELETE', `/assets/${a.id}`));
+    pop(anchor, () => h('div', { class: 'pop-list' },
+      (a.url || a.picture) && link('relation', 'View original', { target: '_blank', rel: 'noopener noreferrer' }),
+      !a.url && link('download', 'Download', { download: a.name }),
+      canEdit && h('button', { class: 'pop-item', onclick: () => renameAsset(box, a) }, icon('rename'), 'Rename'),
+      canEdit && h('button', {
+        class: 'pop-item',
+        onclick: () => {
+          closePop();
+          if (a.url) attempt(drop);
+          else dialog({ title: `Delete ${a.name}?`, text: 'The uploaded file is deleted too. It cannot be undone.', action: 'Delete', danger: true, onsubmit: drop });
+        },
+      }, icon('trash'), 'Delete')), { label: a.name });
+  }
+  // The ending of a file (.pdf) is shown next to the field and always stays.
+  function renameAsset(box, a) {
+    const ending = a.url ? '' : /[^.](\.[^.]+)$/.exec(a.name)?.[1] || '';
+    const old = a.name === a.url ? '' : a.name.slice(0, a.name.length - ending.length);
+    let keep = true;
+    const input = h('input', {
+      value: old, maxLength: 200, placeholder: a.url ? shortLink(a.url) : 'Name', 'aria-label': 'Name', autocomplete: 'off',
+      onkeydown: (e) => { if (e.key === 'Enter') closePop(); if (e.key === 'Escape') keep = false; },
+    });
+    pop(box, () => h('div', { class: 'rename' }, input, ending && h('span', { class: 'muted' }, ending)), {
+      label: 'Rename',
+      onClose: async () => {
+        const name = input.value.trim();
+        if (!keep || name === old || (!name && !a.url)) return;
+        await took(await attempt(() => api('PATCH', `/assets/${a.id}`, { name: name && name + ending })));
+      },
+    });
+    input.select();
+  }
+
+  // The link to the final exports. While it is being typed, nothing else draws over it.
+  let masterOpen = false;
+  function drawMaster(edit = false) {
+    if (masterOpen) return;
+    masterOpen = edit;
+    const input = canEdit && (edit || !p.master) && h('input', {
+      value: p.master, placeholder: 'Paste a link', 'aria-label': 'Master export drive', inputMode: 'url', autocomplete: 'off', maxLength: 4000,
+      onfocus: () => { masterOpen = true; },
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } },
+      onpaste: () => { if (!input.value) setTimeout(() => input.blur()); },
+      onblur: async () => {
+        const master = asLink(input.value.trim());
+        if (master !== p.master && !(await save({ master }))) return; // what was typed stays, to correct it
+        masterOpen = false;
+        drawMaster();
+      },
+    });
+    masterBox.replaceChildren(
+      h('div', { class: 'part-name' }, icon('archive'), 'Master export drive'),
+      input ? h('div', { class: 'master' }, icon('link'), input)
+        : p.master ? h('div', { class: 'master' }, icon('link'),
+          h('a', { href: p.master, target: '_blank', rel: 'noopener noreferrer', class: 'cut', title: p.master }, shortLink(p.master)),
+          canEdit && h('button', { class: 'tool', title: 'Change the link', 'aria-label': 'Change the master export link', onclick: () => drawMaster(true) }, icon('rename')))
+          : h('span', { class: 'empty-value pad' }, 'Empty'));
+    if (edit) { input.focus(); input.select(); }
+  }
+
   const uploads = [];
   const upload = (file) => new Promise((done) => {
     const u = { name: file.name, done: 0 };
@@ -329,7 +406,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     const add = async () => {
       const v = link.value.trim();
       if (!v) return;
-      const url = /^[a-z]+:/i.test(v) ? v : `https://${v}`;
+      const url = asLink(v);
       if (await took(await attempt(() => api('POST', `/projects/${p.id}/links`, { url })))) closePop();
     };
     const link = h('input', { placeholder: 'Paste a link', 'aria-label': 'Link', onkeydown: (ev) => { if (ev.key === 'Enter') add(); } });
@@ -476,7 +553,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   }
 
   // ---------- putting it together ----------
-  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, talk.el, h('hr'), textBox);
+  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, masterBox, talk.el, h('hr'), textBox);
   const card = h('article', {
     class: 'peek', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },

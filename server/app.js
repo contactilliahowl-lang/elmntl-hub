@@ -233,17 +233,19 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   };
   const isMonthly = (id) => !!db.get('SELECT monthly FROM project_money WHERE project_id=?', id)?.monthly;
   const card = (me, id) => {
-    const { body, body_rev: rev, parent_id: parentId } = findProject(id);
+    const { body, body_rev: rev, parent_id: parentId, master } = findProject(id);
     const canEdit = atLeast(me, 'manager');
     return {
       ...listProjects(me).find((x) => x.id === Number(id)),
       body: JSON.parse(body),
       rev,
+      master,
       can_edit: canEdit,
       ...(me.role === 'owner' && !parentId ? { monthly: isMonthly(id) } : {}),
       blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=?', id).map((x) => x.id),
       blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=?', id).map((x) => x.id),
-      assets: db.all('SELECT id, name, url, bytes FROM assets WHERE project_id=? AND photo=0 ORDER BY id', id),
+      assets: db.all('SELECT id, name, url, bytes, file FROM assets WHERE project_id=? AND photo=0 ORDER BY id', id)
+        .map(({ file, ...a }) => ({ ...a, picture: file && isImage(a.name) ? file : null })),
       comments: db.all(`SELECT c.id, c.text, c.created_at, c.user_id, u.name AS user_name FROM comments c
         JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.id`, id)
         .map((c) => ({ ...c, can_delete: c.user_id === me.id || me.role === 'owner' })),
@@ -284,6 +286,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(typeof v === 'string', 400, 'Name is not valid.');
     return v.trim() ? text(v, 'Name') : 'Untitled';
   };
+  const masterLink = (v) => {
+    const link = v === '' ? '' : safeLink(v);
+    need(link !== null, 400, 'That is not a web link.');
+    return link;
+  };
   const saveProject = (old, body) => {
     const p = {
       name: 'name' in body ? projectName(body.name) : old.name,
@@ -293,14 +300,15 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       icon: 'icon' in body ? icon(body.icon) : old.icon,
       type: 'type' in body ? JSON.stringify(tags(body.type)) : old.type,
       lead: 'lead_id' in body ? (body.lead_id === null ? null : findUser(body.lead_id).id) : old.lead_id,
+      master: 'master' in body ? masterLink(body.master) : old.master,
       parent: 'parent_id' in body ? newParent(body.parent_id, old) : old.parent_id,
     };
     need(p.end >= p.start, 400, 'The end date is before the start date.');
     need(!('archived' in body) || typeof body.archived === 'boolean', 400, 'Choose archived or not.');
     need(!body.archived || !p.parent, 400, 'Archive the whole project. Its sub-items go with it.');
     const archived = p.parent ? 0 : Number(body.archived ?? old.archived);
-    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=?,archived=? WHERE id=?',
-      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, old.id);
+    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=?,archived=?,master=? WHERE id=?',
+      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, p.master, old.id);
     if ('members' in body) saveMembers(old.id, body.members);
     if ('blocked_by' in body) saveBlocks(old.id, body.blocked_by, 'blocked_id', 'blocker_id');
     if ('blocking' in body) saveBlocks(old.id, body.blocking, 'blocker_id', 'blocked_id');
@@ -424,7 +432,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     } catch (e) { await files.remove([saved.id]); throw e; } // (the project was deleted meanwhile)
     return card(me, id);
   }, 'upload');
-  // Photos in the text. Their address never shows anything else, so browsers may keep them.
+  // Pictures, in the text and under Assets. Their address never shows anything else, so browsers may keep them.
   route('POST', '/api/projects/:id/photos', 'manager', async ({ params, req }) => {
     const { id } = findProject(params.id);
     const name = req.headers['x-file-name'] || '';
@@ -438,8 +446,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { file: saved.id };
   }, 'upload');
   route('GET', '/api/photos/:file', 'member', async ({ params, res }) => {
-    const a = db.get('SELECT * FROM assets WHERE file=? AND photo=1', params.file);
-    need(a, 404, 'That photo was not found.');
+    const a = db.get('SELECT * FROM assets WHERE file=?', params.file);
+    need(a && isImage(a.name), 404, 'That photo was not found.');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     await files.send(res, a).catch(() => {
       res.setHeader('Cache-Control', 'no-store');
@@ -457,6 +465,16 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(a.file, 404, 'That file was not found.');
     await files.send(res, a).catch(() => { throw new Fail(404, 'That file is missing from the data folder.'); });
     return SENT;
+  });
+  // The ending of a file says what it is, so it always stays. A link without a name shows its address.
+  route('PATCH', '/api/assets/:id', 'manager', ({ me, params, body }) => {
+    const a = findAsset(params.id);
+    need(!a.photo, 404, 'That file was not found.');
+    let name = a.url && body.name === '' ? a.url : text(body.name, 'Name', a.url ? 4000 : 255);
+    const ending = a.file ? extname(a.name) : '';
+    if (!name.toLowerCase().endsWith(ending.toLowerCase())) name = text(name + ending, 'Name', 255);
+    db.run('UPDATE assets SET name=? WHERE id=?', name, a.id);
+    return card(me, a.project_id);
   });
   route('DELETE', '/api/assets/:id', 'manager', async ({ me, params }) => {
     const a = findAsset(params.id);
