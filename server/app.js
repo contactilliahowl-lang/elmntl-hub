@@ -496,11 +496,15 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const s = db.get('SELECT * FROM subscriptions WHERE id=?', Number(params.id) || 0);
     need(s, 404, 'That subscription was not found.');
     if ('name' in body) s.name = freeText(body.name, 'Name', 200).trim();
-    if ('start' in body) s.start = month(body.start);
+    if ('start' in body) { // a date, or only a month when the day isn't known
+      const exact = String(body.start).length > 7;
+      s.start = exact ? day(body.start, 'Start date').slice(0, 7) : month(body.start);
+      s.day = exact ? Number(body.start.slice(8)) : null;
+    }
     if ('end' in body) s.end = body.end === null ? null : month(body.end);
     need(/^20/.test(s.start), 400, 'That month is not valid.');
     need(!s.end || s.end >= s.start, 400, 'The last month is before the first month.');
-    db.run('UPDATE subscriptions SET name=?, start=?, end=? WHERE id=?', s.name, s.start, s.end, s.id);
+    db.run('UPDATE subscriptions SET name=?, start=?, day=?, end=? WHERE id=?', s.name, s.start, s.day, s.end, s.id);
     if ('price' in body) setSubscriptionPrice(db, s, thisMonth(), money(body.price, 'Price'));
     return { ok: true };
   }));

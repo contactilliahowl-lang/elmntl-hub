@@ -1,5 +1,5 @@
 // Parts that Reports and Earnings share: table fields, the month picker and the status menu.
-import { MONTHS, attempt, h, money, motion, parseNumber, thisMonth, toast } from './util.js';
+import { MONTHS, attempt, fromDayNumber, h, money, monthName, motion, parseNumber, shiftMonth, showDate, thisMonth, toast, today } from './util.js';
 import { closePop, icon, pop } from './pop.js';
 
 // A text field in a table that saves when you leave it.
@@ -83,6 +83,28 @@ export function chooseMonth(anchor, { months, name, pick, extra, hint }) {
         class: there ? 'there' : '', title: hint ? hint(m) : there ? 'Already in the list, opens it' : `Add ${name(m)}`, onclick: () => pick(m, there),
       }, label.slice(0, 3));
     })), extra), { label: 'Choose a month' });
+}
+
+// A calendar for one day. day is the chosen one, or null. month is what it opens at.
+export function chooseDay(anchor, { day, month, pick, label }) {
+  let at = month;
+  pop(anchor, (draw) => {
+    const [y, m] = at.split('-').map(Number);
+    const first = Date.UTC(y, m - 1, 1) / 86400000;
+    const from = first - ((new Date(first * 86400000).getUTCDay() + 6) % 7);
+    const go = (n) => () => { at = shiftMonth(at, n); draw(); };
+    return h('div', { class: 'cal' },
+      h('div', { class: 'cal-top' }, h('b', { class: 'grow' }, monthName(at)),
+        h('button', { class: 'tool', 'aria-label': 'Earlier month', onclick: go(-1) }, icon('left')), h('button', { class: 'tool', 'aria-label': 'Later month', onclick: go(1) }, icon('right'))),
+      h('div', { class: 'cal-grid' }, ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => h('span', { class: 'muted small' }, d)),
+        Array.from({ length: 42 }, (_, n) => {
+          const d = fromDayNumber(from + n);
+          return h('button', {
+            class: `day ${d === day ? 'edge-day' : ''} ${d.slice(0, 7) === at ? '' : 'out'} ${d === today() ? 'now' : ''}`, 'aria-label': showDate(d),
+            onclick: () => { closePop(); pick(d); },
+          }, String(Number(d.slice(8))));
+        })));
+  }, { label });
 }
 
 export function choosePill(anchor, { list, now, save, look, label }) {

@@ -1,6 +1,20 @@
-import { api, attempt, dialog, h, money, monthName, swap, thisMonth } from './util.js';
+import { api, attempt, dayNumber, dialog, h, money, monthName, shiftMonth, showDate, swap, thisMonth, today } from './util.js';
 import { closePop, icon } from './pop.js';
-import { chooseMonth, moneyCell, textCell } from './months.js';
+import { chooseDay, chooseMonth, moneyCell, textCell } from './months.js';
+
+// It renews on the same day every month, or on the last day of a month that is too short.
+const onDay = (month, day) => {
+  const [y, m] = month.split('-').map(Number);
+  return `${month}-${String(Math.min(day, new Date(Date.UTC(y, m, 0)).getUTCDate())).padStart(2, '0')}`;
+};
+// The next renewal from today on, or null when there is none.
+export function renewal(s, now) {
+  if (!s.day) return null;
+  let month = s.start > now.slice(0, 7) ? s.start : now.slice(0, 7);
+  if (onDay(month, s.day) < now) month = shiftMonth(month, 1);
+  return s.end && month > s.end ? null : onDay(month, s.day);
+}
+const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 
 // What the studio pays every month. Earnings counts the total in each month.
 export async function showSubs(box) {
@@ -11,10 +25,19 @@ export async function showSubs(box) {
     const { id } = await change('POST', '', {});
     box.querySelector(`[data-key="n${id}"]`)?.focus();
   });
-  const pick = (e, s, key, extra) => chooseMonth(e.currentTarget, {
-    months: s[key] ? [{ month: s[key] }] : [], name: monthName, extra, hint: monthName,
-    pick: (m) => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { [key]: m })); },
+  const pickStart = (e, s) => chooseDay(e.currentTarget, {
+    day: s.day && onDay(s.start, s.day), month: s.start, label: 'Start date', pick: (d) => attempt(() => change('PATCH', `/${s.id}`, { start: d })),
   });
+  const pickEnd = (e, s) => chooseMonth(e.currentTarget, {
+    months: s.end ? [{ month: s.end }] : [], name: monthName, hint: monthName,
+    extra: s.end && h('button', { class: 'pop-item', onclick: () => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { end: null })); } }, 'Still paying'),
+    pick: (m) => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { end: m })); },
+  });
+  const renews = (s) => {
+    const next = renewal(s, today());
+    if (next) return [showDate(next), h('span', { class: 'muted small' }, ` ${inDays(dayNumber(next) - dayNumber(today()))}`)];
+    return h('span', { class: 'muted' }, s.day ? 'Ended' : 'Choose the date');
+  };
   const remove = (s) => dialog({
     title: `Delete ${s.name || 'this subscription'}?`,
     text: 'It also disappears from past months in Earnings. If you only stopped paying for it, set its last month instead.',
@@ -29,7 +52,7 @@ export async function showSubs(box) {
       h('div', { class: 'report-head' }, h('h1', {}, 'Subscriptions'), h('button', { class: 'btn primary', onclick: add }, 'New')),
       h('p', { class: 'muted' }, 'What the studio pays every month. The total is counted in Earnings, under Studio costs.'),
       h('div', { class: 'table-wrap' }, h('table', { class: 'tasks subs' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price per month'), h('th', {}, 'First month'), h('th', {}, 'Last month'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price per month'), h('th', {}, 'Start date'), h('th', {}, 'Renews'), h('th', {}, 'Last month'))),
         h('tbody', {}, list.map((s) => h('tr', { class: counts(s) ? '' : 'later' },
           h('td', {}, h('div', { class: 'task-name' }, icon('file'),
             textCell({ value: s.name, key: `n${s.id}`, label: 'Subscription name', placeholder: 'Name', maxLength: 200, save: (v) => change('PATCH', `/${s.id}`, { name: v }) }),
@@ -37,17 +60,16 @@ export async function showSubs(box) {
           h('td', { class: 'num', title: 'A new price counts from this month on' }, moneyCell({
             cents: s.cents, key: `p${s.id}`, label: `Price of ${label(s)} per month in dollars, from this month on`, save: (n) => change('PATCH', `/${s.id}`, { price: n }),
           })),
-          h('td', {}, h('button', { class: 'month-cell', 'aria-label': `First month of ${label(s)}`, onclick: (e) => pick(e, s, 'start') }, monthName(s.start))),
+          h('td', {}, h('button', { class: 'month-cell', 'aria-label': `Start date of ${label(s)}`, onclick: (e) => pickStart(e, s) }, s.day ? showDate(onDay(s.start, s.day)) : monthName(s.start))),
+          h('td', {}, s.day ? h('span', { class: 'renews' }, renews(s)) : h('button', { class: 'month-cell', 'aria-label': `Choose the start date of ${label(s)}`, onclick: (e) => pickStart(e, s) }, renews(s))),
           h('td', {}, h('button', {
             class: 'month-cell', 'aria-label': `Last month of ${label(s)}`,
-            onclick: (e) => pick(e, s, 'end', s.end && h('button', {
-              class: 'pop-item', onclick: () => { closePop(); attempt(() => change('PATCH', `/${s.id}`, { end: null })); },
-            }, 'Still paying')),
+            onclick: (e) => pickEnd(e, s),
           }, s.end ? monthName(s.end) : h('span', { class: 'muted' }, 'Still paying')))))),
         h('tfoot', {},
-          h('tr', {}, h('td', { colSpan: 4 }, h('button', { class: 'new-line', onclick: add }, icon('plus'), 'New subscription'))),
+          h('tr', {}, h('td', { colSpan: 5 }, h('button', { class: 'new-line', onclick: add }, icon('plus'), 'New subscription'))),
           h('tr', { class: 'sums' }, h('td', {}, h('small', {}, 'THIS MONTH')),
-            h('td', { class: 'num' }, money(list.filter(counts).reduce((sum, s) => sum + s.cents, 0))), h('td', { colSpan: 2 }))))));
+            h('td', { class: 'num' }, money(list.filter(counts).reduce((sum, s) => sum + s.cents, 0))), h('td', { colSpan: 3 }))))));
   }
 
   await load();

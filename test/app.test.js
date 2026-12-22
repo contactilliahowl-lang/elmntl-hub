@@ -207,7 +207,10 @@ test('subscriptions count in every month they are paid', async () => {
   assert.equal((await totals('all')).profit, wasAll.profit - sum);
   ok(await as.owner('PATCH', url, { end: ago(1) }));
   assert.deepEqual(await paid(), [0, 6000, 6000, 0, 0]);
-  assert.deepEqual(ok(await as.owner('GET', '/api/subscriptions')), [{ id, name: 'Adobe', start: ago(3), end: ago(1), cents: 6000 }]);
+  assert.deepEqual(ok(await as.owner('GET', '/api/subscriptions')), [{ id, name: 'Adobe', start: ago(3), end: ago(1), day: null, cents: 6000 }]);
+  ok(await as.owner('PATCH', url, { start: `${ago(3)}-22` }));
+  assert.deepEqual([ok(await as.owner('GET', '/api/subscriptions'))[0].day, await paid()], [22, [0, 6000, 6000, 0, 0]]);
+  assert.equal((await as.owner('PATCH', url, { start: '2026-02-31' })).status, 400);
   assert.equal((await as.owner('PATCH', url, { start: ago(0) })).status, 400);
   assert.equal((await as.owner('PATCH', url, { price: -1 })).status, 400);
   assert.equal((await as.manager('GET', '/api/subscriptions')).status, 403);
