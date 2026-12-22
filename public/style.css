@@ -417,6 +417,7 @@ tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opaci
 
 /* Earnings, on top of the look of Reports */
 .m-orange { --c: #6b3f22; --dot: #e0935a; }
+.m-purple { --c: #4b3566; --dot: #b18be0; }
 .pill.plain { max-width: 100%; }
 span.pill.plain::before { display: none; }
 .earn .months { white-space: nowrap; }
