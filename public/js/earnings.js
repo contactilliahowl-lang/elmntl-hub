@@ -87,12 +87,16 @@ export async function showEarnings(box, { me, args }) {
   }
 
   function projectCosts(p) {
+    const shown = month;
     const list = h('div');
     const fill = async () => {
       const costs = await attempt(() => api('GET', `/projects/${p.id}/costs`));
-      if (costs) list.replaceChildren(costList(costs, async () => { await fill(); await attempt(load); }, p.id));
+      if (!costs) return;
+      const [first, last] = [p.start.slice(0, 7), p.end.slice(0, 7)];
+      const at = (m) => (m < first ? first : m > last ? last : m); // counted like this in server/money.js
+      list.replaceChildren(costList(p.monthly ? costs.filter((c) => at(c.month) === shown) : costs, async () => { await fill(); await attempt(load); }, p.id, p.monthly ? shown : undefined));
     };
-    const win = h('dialog', { onclose: () => fadeOut(win) }, h('h2', {}, `Extra costs, ${p.name}`),
+    const win = h('dialog', { onclose: () => fadeOut(win) }, h('h2', {}, `Extra costs, ${p.name}${p.monthly ? `, ${monthName(shown)}` : ''}`),
       h('p', { class: 'muted' }, 'Costs added in people\'s reports are counted too, but only listed there.'), list,
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => win.close() }, 'Close')));
     document.body.append(win);
@@ -116,7 +120,7 @@ export async function showEarnings(box, { me, args }) {
     talk.draw(e.comments);
     const total = (label, cents, note) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, label),
       h('div', { class: 'value' }, signed(cents), note && h('span', { class: 'muted small' }, note)));
-    const name = (p) => h('button', { class: 'task-name', title: p.name, onclick: () => openCard(p.id, { me, onChange: load }) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name));
+    const name = (p, tag) => h('button', { class: 'task-name', title: p.name, onclick: () => openCard(p.id, { me, onChange: load }) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name), tag);
 
     swap(right,
       h('div', { class: 'peek-top' },
@@ -141,9 +145,10 @@ export async function showEarnings(box, { me, args }) {
             h('th', { class: 'num' }, 'Profit'), h('th', {}, 'Payment method'), h('th', {}, 'Status'))),
           h('tbody', {},
             e.projects.map((p) => h('tr', {},
-              h('td', {}, name(p)),
+              h('td', {}, name(p, p.monthly && h('span', { class: 'pay-tag', title: 'The client pays every month. A new budget counts from this month on.' }, 'Monthly'))),
               h('td', { class: 'num' }, moneyCell({
-                cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars`, save: (n) => change('PUT', `/projects/${p.id}/budget`, { budget: n }),
+                cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars${p.monthly ? ', from this month on' : ''}`,
+                save: (n) => change('PUT', `/projects/${p.id}/budget`, { budget: n, month }),
               })),
               h('td', { class: 'num' }, money(p.people)),
               h('td', { class: 'num' }, h('button', { class: 'link strong', title: 'See and add extra costs', 'aria-label': `Extra costs of ${p.name}`, onclick: () => projectCosts(p) }, money(p.extra))),
@@ -153,7 +158,7 @@ export async function showEarnings(box, { me, args }) {
               h('td', {}, h('button', {
                 class: 'pill-button', 'aria-label': `Status of ${p.name}`,
                 onclick: (ev) => choosePill(ev.currentTarget, {
-                  list: Object.keys(STATUSES), now: p.status, look: statusPill, label: 'Status', save: (s) => change('PUT', `/projects/${p.id}/money`, { status: s }),
+                  list: Object.keys(STATUSES), now: p.status, look: statusPill, label: 'Status', save: (s) => change('PUT', `/projects/${p.id}/money`, { status: s, month }),
                 }),
               }, statusPill(p.status))))),
             e.running.map((p) => h('tr', { class: 'later' }, h('td', {}, name(p)),

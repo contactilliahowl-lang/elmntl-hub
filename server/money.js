@@ -95,40 +95,87 @@ export function reportMonths(db, user, now) {
   });
 }
 
-// period is 'all', 'YYYY' or 'YYYY-MM'. A project counts, with its full cost, in the period it ends.
-export function buildEarnings(db, period) {
-  const inPeriod = (s) => period === 'all' || s.startsWith(period);
-  const people = new Map();
+function monthsBetween(start, end) {
+  const out = [];
+  let [y, m] = start.split('-').map(Number);
+  for (let k = start.slice(0, 7); k <= end.slice(0, 7); k = `${y}-${String(m).padStart(2, '0')}`) {
+    out.push(k);
+    if (++m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+
+// What every project brings in and costs, by month. Paid once: all of it in the month the project ends.
+// Paid monthly: its budget in every month it runs, with what was spent in that month.
+function projectMoney(db) {
+  const spent = { people: new Map(), extra: new Map() };
+  const add = (kind, id, month, cents) => {
+    if (!spent[kind].has(id)) spent[kind].set(id, []);
+    spent[kind].get(id).push({ month, cents });
+  };
   const rates = new Map();
-  const add = (id, cents) => people.set(id, (people.get(id) || 0) + cents);
   const typed = new Set();
   for (const l of db.all('SELECT * FROM report_lines WHERE cents IS NOT NULL')) {
     typed.add(`${l.user_id}|${l.month}|${l.project_id}`);
-    add(l.project_id, l.cents);
+    add('people', l.project_id, l.month, l.cents);
   }
   for (const h of db.all('SELECT * FROM hours')) {
     if (typed.has(`${h.user_id}|${h.month}|${h.project_id}`)) continue;
     const key = `${h.user_id}|${h.month}`;
     if (!rates.has(key)) rates.set(key, rateFor(db, h.user_id, h.month));
-    add(h.project_id, priceOf(h.hundredths, rates.get(key)));
+    add('people', h.project_id, h.month, priceOf(h.hundredths, rates.get(key)));
   }
-  const extra = new Map();
-  const studio = [];
-  const costs = db.all(
-    'SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id WHERE c.cents>0 ORDER BY c.month DESC, c.id DESC');
-  for (const c of costs) {
-    if (c.project_id) extra.set(c.project_id, (extra.get(c.project_id) || 0) + c.cents);
-    else if (inPeriod(c.month)) studio.push(c);
+  for (const c of db.all('SELECT project_id, month, cents FROM costs WHERE project_id IS NOT NULL')) add('extra', c.project_id, c.month, c.cents);
+  const byMonth = Map.groupBy(db.all('SELECT * FROM project_months ORDER BY month'), (r) => r.project_id);
+
+  const out = [];
+  const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, COALESCE(m.method,'') AS method,
+    COALESCE(m.status,'unfinished') AS status, COALESCE(m.monthly,0) AS monthly
+    FROM projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
+  for (const { monthly, ...p } of projects) {
+    const months = monthly ? monthsBetween(p.start, p.end) : [p.end.slice(0, 7)];
+    const own = (monthly && byMonth.get(p.id)) || [];
+    // Something spent before the project started or after it ended goes to its first or last month.
+    const sum = (kind, month) => (spent[kind].get(p.id) || []).reduce((s, x) => {
+      const at = x.month < months[0] ? months[0] : x.month > months.at(-1) ? months.at(-1) : x.month;
+      return at === month ? s + x.cents : s;
+    }, 0);
+    for (const month of months) {
+      const [people, extra] = [sum('people', month), sum('extra', month)];
+      const budget = own.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
+      const status = monthly ? own.find((r) => r.month === month)?.status ?? 'unfinished' : p.status;
+      out.push({ ...p, monthly: !!monthly, month, budget, status, people, extra, profit: budget - people - extra });
+    }
   }
-  const projects = db
-    .all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, COALESCE(m.method,'') AS method, COALESCE(m.status,'unfinished') AS status
-      FROM projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`)
-    .filter((p) => inPeriod(p.end))
-    .map((p) => {
-      const pe = people.get(p.id) || 0;
-      const ex = extra.get(p.id) || 0;
-      return { ...p, people: pe, extra: ex, profit: p.budget - pe - ex };
-    });
+  return out;
+}
+
+// What a client who pays monthly pays from this month on. The first amount covers the earlier months too.
+export function setMonthlyBudget(db, project, month, cents) {
+  const first = month <= project.start.slice(0, 7);
+  const none = !project.budget && !db.get('SELECT 1 FROM project_months WHERE project_id=? AND budget>0', project.id);
+  if (first || none) {
+    db.run('UPDATE project_months SET budget=NULL WHERE project_id=? AND month<=?', project.id, month);
+    db.run('UPDATE projects SET budget=? WHERE id=?', cents, project.id);
+    return;
+  }
+  db.run(`INSERT INTO project_months (project_id, month, budget) VALUES (?,?,?)
+          ON CONFLICT (project_id, month) DO UPDATE SET budget=excluded.budget`, project.id, month, cents);
+}
+
+const studioCosts = (db) => db.all(`SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id
+  WHERE c.cents>0 AND c.project_id IS NULL ORDER BY c.month DESC, c.id DESC`);
+
+// period is 'all', 'YYYY' or 'YYYY-MM'.
+export function buildEarnings(db, period) {
+  const inPeriod = (month) => period === 'all' || month.startsWith(period);
+  const studio = studioCosts(db).filter((c) => inPeriod(c.month));
+  const projects = [];
+  for (const { month, ...p } of projectMoney(db).filter((x) => inPeriod(x.month))) {
+    const same = projects.at(-1)?.id === p.id && projects.at(-1);
+    if (same) for (const key of ['budget', 'people', 'extra', 'profit']) same[key] += p[key];
+    else projects.push(p);
+  }
   const sum = (list, key) => list.reduce((s, x) => s + x[key], 0);
   const studioTotal = sum(studio, 'cents');
   return {
@@ -147,23 +194,18 @@ export function buildEarnings(db, period) {
 
 // Every month from the first to the last one in which a project runs or the studio spent something, and those added by hand.
 export function earningMonths(db, now) {
-  const { projects, studio } = buildEarnings(db, 'all');
   const months = new Map();
   const at = (month) => {
     if (!months.has(month)) months.set(month, { month, budget: 0, people: 0, extra: 0, profit: 0, can_remove: false });
     return months.get(month);
   };
   at(now);
-  for (const p of projects) {
-    let [y, m] = p.start.split('-').map(Number);
-    for (let k = p.start.slice(0, 7); k < p.end.slice(0, 7); k = `${y}-${String(m).padStart(2, '0')}`) {
-      at(k);
-      if (++m > 12) { m = 1; y++; }
-    }
-    const row = at(p.end.slice(0, 7));
+  for (const p of db.all('SELECT start, end FROM projects WHERE parent_id IS NULL')) for (const m of monthsBetween(p.start, p.end)) at(m);
+  for (const p of projectMoney(db)) {
+    const row = at(p.month);
     for (const key of ['budget', 'people', 'extra', 'profit']) row[key] += p[key];
   }
-  for (const c of studio) { const row = at(c.month); row.extra += c.cents; row.profit -= c.cents; }
+  for (const c of studioCosts(db)) { const row = at(c.month); row.extra += c.cents; row.profit -= c.cents; }
   for (const c of db.all('SELECT DISTINCT month FROM earning_comments')) at(c.month);
   for (const { month } of db.all('SELECT month FROM earning_months')) if (!months.has(month)) at(month).can_remove = true;
   return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));

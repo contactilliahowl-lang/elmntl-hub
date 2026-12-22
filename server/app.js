@@ -7,7 +7,7 @@ import {
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, safeLink } from './card.js';
-import { buildEarnings, buildReport, earningMonths, reportMonths, setRate } from './money.js';
+import { buildEarnings, buildReport, earningMonths, reportMonths, setMonthlyBudget, setRate } from './money.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -229,14 +229,16 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       favorite: favorites.has(p.id),
     }));
   };
+  const isMonthly = (id) => !!db.get('SELECT monthly FROM project_money WHERE project_id=?', id)?.monthly;
   const card = (me, id) => {
-    const { body, body_rev: rev } = findProject(id);
+    const { body, body_rev: rev, parent_id: parentId } = findProject(id);
     const canEdit = atLeast(me, 'manager');
     return {
       ...listProjects(me).find((x) => x.id === Number(id)),
       body: JSON.parse(body),
       rev,
       can_edit: canEdit,
+      ...(me.role === 'owner' && !parentId ? { monthly: isMonthly(id) } : {}),
       blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=?', id).map((x) => x.id),
       blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=?', id).map((x) => x.id),
       assets: db.all('SELECT id, name, url, bytes FROM assets WHERE project_id=? ORDER BY id', id),
@@ -336,7 +338,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const p = findProject(params.id);
     need(!p.parent_id, 400, 'Choose a project, not a sub-item.');
     const cents = money(body.budget, 'Budget');
-    db.run('UPDATE projects SET budget=? WHERE id=?', cents, p.id);
+    if (isMonthly(p.id)) db.tx(() => setMonthlyBudget(db, p, month(body.month), cents));
+    else db.run('UPDATE projects SET budget=? WHERE id=?', cents, p.id);
     return { budget: cents };
   });
 
@@ -614,16 +617,24 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     db.run('DELETE FROM earning_months WHERE month=?', month(params.month));
     return earningMonths(db, thisMonth());
   });
-  route('PUT', '/api/projects/:id/money', 'owner', ({ params, body }) => {
+  // A client who pays monthly has a status for every month.
+  route('PUT', '/api/projects/:id/money', 'owner', ({ params, body }) => db.tx(() => {
     const p = findProject(params.id);
     need(!p.parent_id, 400, 'Choose a project, not a sub-item.');
-    const old = db.get('SELECT method, status FROM project_money WHERE project_id=?', p.id) || { method: '', status: 'unfinished' };
+    const old = db.get('SELECT method, status, monthly FROM project_money WHERE project_id=?', p.id) || { method: '', status: 'unfinished', monthly: 0 };
+    need(!('monthly' in body) || typeof body.monthly === 'boolean', 400, 'Choose one time or monthly.');
+    const monthly = 'monthly' in body ? Number(body.monthly) : old.monthly;
     const method = 'method' in body ? freeText(body.method, 'Payment method', 60).trim() : old.method;
     const status = 'status' in body ? oneOf(body.status, ['unfinished', 'waiting', 'paid'], 'status') : old.status;
-    db.run(`INSERT INTO project_money (project_id, method, status) VALUES (?,?,?)
-            ON CONFLICT (project_id) DO UPDATE SET method=excluded.method, status=excluded.status`, p.id, method, status);
-    return { method, status };
-  });
+    if (monthly && 'status' in body) {
+      db.run(`INSERT INTO project_months (project_id, month, status) VALUES (?,?,?)
+              ON CONFLICT (project_id, month) DO UPDATE SET status=excluded.status`, p.id, month(body.month), status);
+    }
+    db.run(`INSERT INTO project_money (project_id, method, status, monthly) VALUES (?,?,?,?)
+            ON CONFLICT (project_id) DO UPDATE SET method=excluded.method, status=excluded.status, monthly=excluded.monthly`,
+    p.id, method, monthly ? old.status : status, monthly);
+    return { method, status, monthly: !!monthly };
+  }));
   route('POST', '/api/earnings/:month/comments', 'owner', ({ me, params, body }) => {
     db.run('INSERT INTO earning_comments (month, user_id, text, created_at) VALUES (?,?,?,?)',
       month(params.month), me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
@@ -640,8 +651,9 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     if (params.period.length !== 7) return e;
     return {
       ...e,
-      // Projects that run in this month but end, and so count, in a later one.
-      running: db.all(`SELECT id, name, icon, end FROM projects WHERE parent_id IS NULL AND start<=? AND end>? ORDER BY end, id`,
+      // Projects paid once that run in this month but end, and so count, in a later one.
+      running: db.all(`SELECT id, name, icon, end FROM projects WHERE parent_id IS NULL AND start<=? AND end>?
+        AND id NOT IN (SELECT project_id FROM project_money WHERE monthly=1) ORDER BY end, id`,
         `${params.period}-31`, `${params.period}-31`),
       methods: db.all("SELECT DISTINCT method FROM project_money WHERE method<>'' ORDER BY method COLLATE NOCASE").map((r) => r.method),
       comments: db.all(`SELECT c.id, c.user_id, c.text, c.created_at, u.name AS user_name FROM earning_comments c

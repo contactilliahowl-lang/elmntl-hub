@@ -49,6 +49,20 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     return took(await attempt(() => api('PATCH', `/projects/${p.id}`, change)));
   };
 
+  // Only owners get p.monthly, because only they see the money.
+  const payChoice = () => h('div', { class: 'switch', role: 'group', 'aria-label': 'Client pays' }, [[false, 'One time'], [true, 'Monthly']].map(([monthly, label]) => h('button', {
+    'aria-pressed': String(p.monthly === monthly), data: { pay: String(monthly) },
+    onclick: async (e) => {
+      if (p.monthly === monthly) return;
+      for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+      touched = true;
+      const done = await attempt(() => api('PUT', `/projects/${p.id}/money`, { monthly }));
+      if (!done) { draw(); return; }
+      p.monthly = done.monthly;
+      await attempt(async () => onChange?.());
+    },
+  }, label)));
+
   // ---------- pop-ups ----------
   const searchBox = (key, placeholder, get, set, onEnter) => h('input', {
     placeholder, 'aria-label': placeholder, data: { key }, value: get(), autocomplete: 'off',
@@ -256,7 +270,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         h('div', {}, h('div', { class: 'prop-top' }, icon('status'), 'Status'),
           h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickStage, 'aria-label': 'Status' }, stagePill(p.stage))),
         h('div', {}, h('div', { class: 'prop-top' }, icon('date'), 'Start date'),
-          h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickDates, 'aria-label': 'Dates' }, `${showDate(p.start)} → ${showDate(p.end)}`))),
+          h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickDates, 'aria-label': 'Dates' }, `${showDate(p.start)} → ${showDate(p.end)}`)),
+        p.monthly !== undefined && h('div', {}, h('div', { class: 'prop-top' }, 'Client pays'), payChoice())),
       h('div', { class: 'peek-part' }, h('div', { class: 'part-name' }, 'Properties'),
         rows.map(([label, content, edit]) => h('div', { class: 'peek-prop' },
           h('div', { class: 'prop-label' }, icon('people'), label), value(content, edit, label)))));

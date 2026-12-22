@@ -241,6 +241,10 @@ button.page-icon:hover { background: #ffffff0e; }
 .prop-top { padding: 0 6px; }
 .prop-top .ico, .part-name .ico { width: 14px; height: 14px; }
 .main-value { display: flex; align-items: center; min-height: 28px; margin-top: 2px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; text-align: left; }
+.switch { display: flex; gap: 2px; margin: 4px 6px 0; padding: 2px; border-radius: 7px; background: #ffffff0e; }
+.switch button { height: 22px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: #ada9a3; font-size: 13px; line-height: 20px; }
+.switch button:hover { color: #f0efed; }
+.switch button[aria-pressed=true] { background: #28527e; color: #fff; }
 button.main-value:hover, .value.can:hover, .prop-label:hover, .empty-button:hover { background: #ffffff0e; }
 .peek .pill, .pop .pill { gap: 6px; height: 20px; padding: 0 9px 0 7px; border-radius: 10px; line-height: 20px; }
 .peek .s-not_started, .pop .s-not_started { --c: #6b6964; --dot: #a8a6a1; }
@@ -468,6 +472,7 @@ tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opaci
 .pop-note { padding: 4px 8px; }
 
 /* Earnings, on top of the look of Reports */
+.pay-tag { flex: none; padding: 0 5px; border-radius: 4px; background: #28527e; color: #dbe9f8; font-size: 10.5px; font-weight: 500; line-height: 16px; }
 .m-orange { --c: #6b3f22; --dot: #e0935a; }
 .m-purple { --c: #4b3566; --dot: #b18be0; }
 .pill.plain { max-width: 100%; }

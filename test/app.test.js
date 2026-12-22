@@ -177,6 +177,45 @@ test('profit is budget minus people minus extra costs', async () => {
   ok(await as.owner('DELETE', `/api/earning-comments/${c.id}`));
 });
 
+test('a client who pays monthly counts in every month, each with its own costs and status', async () => {
+  const p = await project({ start: '2033-01-10', end: '2033-03-20', budget: 1000, members: [ids.other] });
+  const at = async (m) => ok(await as.owner('GET', `/api/earnings/${m}`)).projects.find((x) => x.id === p.id);
+  for (const [m, hours] of [['2033-01', 4], ['2033-02', 8]]) ok(await as.owner('PUT', `/api/reports/${ids.other}/${m}/hours`, { project_id: p.id, hours }));
+  ok(await as.manager('POST', '/api/costs', { label: 'Assets', amount: 50, project_id: p.id, month: '2033-03' }));
+  ok(await as.manager('POST', '/api/costs', { label: 'Late', amount: 5, project_id: p.id, month: '2033-05' })); // goes to the last month
+  assert.equal(await at('2033-01'), undefined);
+  const once = await at('2033-03');
+  assert.equal(ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: true })).monthly, true);
+  const all = async () => Promise.all(['2033-01', '2033-02', '2033-03'].map(at));
+  const [jan, feb, mar] = await all();
+  assert.deepEqual([jan, feb, mar].map((x) => [x.budget, x.people, x.extra]), [[100000, jan.people, 0], [100000, jan.people * 2, 0], [100000, 0, 5500]]);
+  assert.ok(jan.people > 0);
+  assert.equal(jan.people + feb.people, once.people);
+  assert.ok(!ok(await as.owner('GET', '/api/earnings/2033-01')).running.some((x) => x.id === p.id));
+  const list = ok(await as.owner('GET', '/api/earnings/months'));
+  assert.deepEqual(['2033-01', '2033-02', '2033-03'].map((m) => list.find((x) => x.month === m).budget), [100000, 100000, 100000]);
+  assert.equal(ok(await as.owner('GET', '/api/earnings/2033')).projects.find((x) => x.id === p.id).budget, 300000);
+
+  // A new budget and a status leave the other months alone.
+  ok(await as.owner('PUT', `/api/projects/${p.id}/budget`, { budget: 1500, month: '2033-02' }));
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { status: 'paid', month: '2033-01' }));
+  assert.deepEqual((await all()).map((x) => [x.budget, x.status]), [[100000, 'paid'], [150000, 'unfinished'], [150000, 'unfinished']]);
+  assert.equal((await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: 'yes' })).status, 400);
+  assert.equal((await as.owner('PUT', `/api/projects/${p.id}/budget`, { budget: 5 })).status, 400);
+
+  assert.equal(ok(await as.owner('GET', `/api/projects/${p.id}`)).monthly, true);
+  assert.ok(!('monthly' in ok(await as.manager('GET', `/api/projects/${p.id}`))));
+  assert.equal((await as.manager('PUT', `/api/projects/${p.id}/money`, { monthly: false })).status, 403);
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: false }));
+  assert.deepEqual(await at('2033-03'), once);
+
+  // The first amount covers the months before it too.
+  const q = await project({ start: '2034-01-01', end: '2034-03-31' });
+  ok(await as.owner('PUT', `/api/projects/${q.id}/money`, { monthly: true }));
+  ok(await as.owner('PUT', `/api/projects/${q.id}/budget`, { budget: 700, month: '2034-02' }));
+  assert.equal(ok(await as.owner('GET', '/api/earnings/2034')).projects.find((x) => x.id === q.id).budget, 210000);
+});
+
 test('bad input is refused', async () => {
   const bad = [{ name: 5 }, { start: '2026-02-31' }, { end: '2026-10-01' }, { stage: 'x' }, { icon: 'x' }, { type: 'x' }, { lead_id: 9999 }, { blocking: [9999] }, { members: [9999] }];
   for (const b of bad) {
