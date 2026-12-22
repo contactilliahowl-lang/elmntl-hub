@@ -23,7 +23,6 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   let users = new Map(userList.map((u) => [u.id, u]));
   const canEdit = p.can_edit;
   let touched = !fresh;
-  let showAll = false;
   const before = document.activeElement;
 
   // ---------- saving ----------
@@ -54,16 +53,6 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         class: 'pop-item', 'aria-pressed': String(isOn(u.id)),
         onclick: async () => { await toggle(u.id); if (single) closePop(); else redraw(); },
       }, avatar(u), h('span', { class: 'grow' }, u.name), isOn(u.id) && icon('todo'))))], { label });
-  };
-  const pickProjects = (anchor, label, list, isOn, toggle, { single, first } = {}) => {
-    let q = '';
-    pop(anchor, (redraw) => [
-      searchBox('q', 'Search projects', () => q, (v) => { q = v; redraw(); }),
-      first,
-      h('div', { class: 'pop-list' }, list().filter((x) => x.name.toLowerCase().includes(q.toLowerCase())).slice(0, 60).map((x) => h('button', {
-        class: 'pop-item', 'aria-pressed': String(isOn(x)),
-        onclick: async () => { await toggle(x); if (single) closePop(); else redraw(); },
-      }, pageIcon(x.icon), h('span', { class: 'grow cut' }, x.name), isOn(x) && icon('todo'))))], { label });
   };
   const flip = (list, x) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
 
@@ -115,22 +104,6 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     }, { label: 'Dates', onClose: send });
   };
 
-  const pickType = (e) => {
-    let q = '';
-    pop(e.currentTarget, (redraw) => {
-      const known = [...new Set([...p.type, ...projects.flatMap((x) => x.type)])].sort();
-      const name = q.trim();
-      const toggle = async (t) => { q = ''; await save({ type: flip(p.type, t) }); redraw(); };
-      const isNew = name && !known.some((t) => t.toLowerCase() === name.toLowerCase());
-      return [
-        searchBox('q', 'Find or create a type', () => q, (v) => { q = v; redraw(); }, () => { if (name) toggle(known.find((t) => t.toLowerCase() === name.toLowerCase()) || name); }),
-        h('div', { class: 'pop-list' },
-          known.filter((t) => t.toLowerCase().includes(name.toLowerCase())).map((t) => h('button', { class: 'pop-item', 'aria-pressed': String(p.type.includes(t)), onclick: () => toggle(t) },
-            h('span', { class: 'tag' }, t), h('span', { class: 'grow' }), p.type.includes(t) && icon('todo'))),
-          isNew && h('button', { class: 'pop-item', onclick: () => toggle(name) }, 'Create ', h('span', { class: 'tag' }, name)))];
-    }, { label: 'Type' });
-  };
-
   let iconColor = p.icon.startsWith('i:') ? p.icon.split(':')[2] : 'blue';
   const pickIcon = (e) => pop(e.currentTarget, (redraw) => {
     const set = (v) => { closePop(); save({ icon: v }); };
@@ -164,7 +137,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         const kids = projects.some((x) => x.parent_id === p.id);
         dialog({
           title: `Delete ${p.name}?`,
-          text: `This also deletes its text, comments and uploaded files${kids ? ', and its sub-items' : ''}. It cannot be undone.`,
+          text: `This also deletes its text, comments and uploaded files${kids ? ', and its subtasks' : ''}. It cannot be undone.`,
           action: 'Delete',
           danger: true,
           onsubmit: async () => { await api('DELETE', `/projects/${p.id}`); remove(); await attempt(async () => onChange?.()); },
@@ -173,18 +146,15 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     }, icon('trash'), 'Delete')), { label: 'More' });
 
   // ---------- parts of the page ----------
-  const go = (x) => h('button', { class: 'rel', onclick: () => openCard(x.id, { me, onChange }) }, pageIcon(x.icon), h('span', { class: 'cut' }, x.name));
   const person = (uid) => { const u = users.get(uid); return u && h('span', { class: 'who' }, avatar(u), u.name); };
-  const byId = (list) => list.map((i) => projects.find((x) => x.id === i)).filter(Boolean);
-  // A value can hold links to other cards. Clicking one opens it, clicking beside it changes the value.
   const value = (content, edit, label) => {
     const inside = content.filter(Boolean);
     const shown = inside.length ? inside : h('span', { class: 'empty-value' }, 'Empty');
     if (!canEdit || !edit) return h('div', { class: 'value' }, shown);
     return h('div', {
       class: 'value can', role: 'button', tabIndex: 0, 'aria-label': `${label}: change`,
-      onclick: (e) => { if (!e.target.closest('.rel')) edit(e); },
-      onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); edit(e); } },
+      onclick: edit,
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(e); } },
     }, shown);
   };
 
@@ -227,28 +197,10 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       : canEdit && h('button', { class: 'add-icon', onclick: pickIcon }, icon('smile'), 'Add icon')].filter(Boolean));
 
     const lead = p.lead_id && person(p.lead_id);
-    const parent = projects.find((x) => x.id === p.parent_id);
-    const kids = projects.filter((x) => x.parent_id === p.id);
-    const relation = (key, label) => (e) => pickProjects(e.currentTarget, label, () => projects.filter((x) => x.id !== p.id),
-      (x) => p[key].includes(x.id), (x) => save({ [key]: flip(p[key], x.id) }));
     const rows = [
-      ['people', 'Task Lead', [lead], (e) => pickPeople(e.currentTarget, 'Task Lead', (u) => u === p.lead_id, (u) => save({ lead_id: u === p.lead_id ? null : u }), true)],
-      ['people', 'Makers', p.members.map(person), (e) => pickPeople(e.currentTarget, 'Makers', (u) => p.members.includes(u), (u) => save({ members: flip(p.members, u) }))],
-      ['list', 'Type', p.type.map((t) => h('span', { class: 'tag' }, t)), pickType],
-      ['relation', 'Blocked by', byId(p.blocked_by).map(go), relation('blocked_by', 'Blocked by')],
-      ['relation', 'Blocking', byId(p.blocking).map(go), relation('blocking', 'Blocking')],
-      !kids.length && ['relation', 'Parent item', [parent && go(parent)], (e) => pickProjects(e.currentTarget, 'Parent item',
-        () => projects.filter((x) => !x.parent_id && x.id !== p.id), (x) => x.id === p.parent_id, (x) => save({ parent_id: x.id === p.parent_id ? null : x.id }), { single: true })],
-      !p.parent_id && ['relation', 'Sub-item', kids.map(go), (e) => pickProjects(e.currentTarget, 'Sub-item',
-        () => projects.filter((x) => x.id !== p.id && (x.parent_id === p.id || (!x.parent_id && !projects.some((k) => k.parent_id === x.id)))),
-        (x) => x.parent_id === p.id,
-        async (x) => {
-          if (await attempt(() => api('PATCH', `/projects/${x.id}`, { parent_id: x.parent_id === p.id ? null : p.id }))) await took(await attempt(() => api('GET', `/projects/${p.id}`)));
-        },
-        { first: h('button', { class: 'pop-item', onclick: () => { closePop(); newProject({ me, onChange, parent: p }); } }, icon('plus'), 'New sub-item') })],
-    ].filter(Boolean);
-    const filled = rows.filter(([, label, content]) => label === 'Makers' || content.some(Boolean));
-    const hidden = rows.length - filled.length;
+      ['Task Lead', [lead], (e) => pickPeople(e.currentTarget, 'Task Lead', (u) => u === p.lead_id, (u) => save({ lead_id: u === p.lead_id ? null : u }), true)],
+      ['Makers', p.members.map(person), (e) => pickPeople(e.currentTarget, 'Makers', (u) => p.members.includes(u), (u) => save({ members: flip(p.members, u) }))],
+    ];
     propsBox.replaceChildren(
       h('div', { class: 'peek-main' },
         h('div', {}, h('div', { class: 'prop-top' }, icon('status'), 'Status'),
@@ -256,10 +208,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         h('div', {}, h('div', { class: 'prop-top' }, icon('date'), 'Start date'),
           h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickDates, 'aria-label': 'Dates' }, `${showDate(p.start)} → ${showDate(p.end)}`))),
       h('div', { class: 'peek-part' }, h('div', { class: 'part-name' }, 'Properties'),
-        (showAll ? rows : filled).map(([ico, label, content, edit]) => h('div', { class: 'peek-prop' },
-          h('div', { class: 'prop-label' }, icon(ico), label), value(content, edit, label))),
-        hidden > 0 && h('button', { class: 'more-props', onclick: () => { showAll = !showAll; draw(); } }, icon(showAll ? 'up' : 'down'),
-          `${showAll ? 'Hide ' : ''}${hidden}${showAll ? '' : ' more'} ${hidden === 1 ? 'property' : 'properties'}`)));
+        rows.map(([label, content, edit]) => h('div', { class: 'peek-prop' },
+          h('div', { class: 'prop-label' }, icon('people'), label), value(content, edit, label)))));
 
     assetsBox.replaceChildren(...[
       h('div', { class: 'part-name' }, icon('assets'), 'Assets'),

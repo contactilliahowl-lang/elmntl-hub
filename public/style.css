@@ -188,7 +188,7 @@ button.page-icon:hover { background: #ffffff0e; }
 .prop-top { padding: 0 6px; }
 .prop-top .ico, .part-name .ico { width: 14px; height: 14px; }
 .main-value { display: flex; align-items: center; min-height: 28px; margin-top: 2px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; text-align: left; }
-button.main-value:hover, .value.can:hover, .prop-label:hover, .more-props:hover, .empty-button:hover { background: #ffffff0e; }
+button.main-value:hover, .value.can:hover, .prop-label:hover, .empty-button:hover { background: #ffffff0e; }
 .peek .pill, .pop .pill { gap: 6px; height: 20px; padding: 0 9px 0 7px; border-radius: 10px; line-height: 20px; }
 .peek .s-not_started, .pop .s-not_started { --c: #6b6964; --dot: #a8a6a1; }
 .peek .s-in_progress, .pop .s-in_progress { --c: #28527e; }
@@ -204,12 +204,8 @@ button.main-value:hover, .value.can:hover, .prop-label:hover, .more-props:hover,
 .empty-value { color: #7d7a75; }
 .who { display: inline-flex; align-items: center; gap: 6px; }
 .peek .avatar, .pop .avatar { width: 20px; height: 20px; font-size: 9px; }
-.tag { display: inline-block; padding: 0 7px; border-radius: 4px; background: #3a4a5e; line-height: 20px; }
-.rel { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0 3px; border: 0; border-radius: 4px; background: none; text-align: left; font-weight: 500; }
-.rel .cut { text-decoration: underline; text-decoration-color: #ffffff40; text-underline-offset: 3px; }
-.rel:hover { background: #ffffff14; }
-.rel svg, .pop-item > svg, .favorites svg { width: 16px; height: 16px; flex: none; }
-.more-props, .empty-button { display: flex; align-items: center; gap: 4px; height: 30px; margin-left: -6px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: #7d7a75; }
+.pop-item > svg, .favorites svg { width: 16px; height: 16px; flex: none; }
+.empty-button { display: flex; align-items: center; gap: 4px; height: 30px; margin-left: -6px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: #7d7a75; }
 .empty-button { min-width: 160px; margin-top: 2px; padding-left: 4px; }
 .pad { display: block; padding-top: 6px; }
 .asset { display: flex; align-items: center; gap: 8px; min-height: 30px; }
