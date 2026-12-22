@@ -217,8 +217,9 @@ export function setSubscriptionPrice(db, s, now, cents) {
 }
 
 // period is 'all', 'YYYY' or 'YYYY-MM'. Longer ones add up the months in the list.
-export function buildEarnings(db, period, now) {
-  const inPeriod = (month) => period === 'all' || month.startsWith(period);
+export function buildEarnings(db, period) {
+  const months = period.length === 7 ? [period] : earningMonths(db).map((m) => m.month).filter((m) => period === 'all' || m.startsWith(period));
+  const inPeriod = (month) => months.includes(month);
   const studio = studioCosts(db).filter((c) => inPeriod(c.month));
   const projects = [];
   for (const { month, ...p } of projectMoney(db).filter((x) => inPeriod(x.month))) {
@@ -229,7 +230,6 @@ export function buildEarnings(db, period, now) {
   const sum = (list, key) => list.reduce((s, x) => s + x[key], 0);
   const studioTotal = sum(studio, 'cents');
   const subs = subscriptionsWithPrices(db);
-  const months = period.length === 7 ? [period] : earningMonths(db, now).map((m) => m.month).filter(inPeriod);
   const subscriptions = months.reduce((s, m) => s + subscriptionsIn(subs, m), 0);
   return {
     period,
@@ -246,25 +246,24 @@ export function buildEarnings(db, period, now) {
   };
 }
 
-// Every month from the first to the last one in which a project runs or the studio spent something, and those added by hand.
-export function earningMonths(db, now) {
+// The months in which a project runs, and those added by hand. Costs and subscriptions count in them, but never add a month.
+export function earningMonths(db) {
   const months = new Map();
   const at = (month) => {
     if (!months.has(month)) months.set(month, { month, budget: 0, people: 0, extra: 0, profit: 0, can_remove: false });
     return months.get(month);
   };
-  at(now);
   for (const p of db.all('SELECT start, end FROM projects WHERE parent_id IS NULL')) for (const m of monthsBetween(p.start, p.end)) at(m);
   for (const p of projectMoney(db)) {
     const row = at(p.month);
     for (const key of ['budget', 'people', 'extra', 'profit']) row[key] += p[key];
   }
-  for (const c of studioCosts(db)) { const row = at(c.month); row.extra += c.cents; row.profit -= c.cents; }
-  for (const c of db.all('SELECT DISTINCT month FROM earning_comments')) at(c.month);
   for (const { month } of db.all('SELECT month FROM earning_months')) if (!months.has(month)) at(month).can_remove = true;
+  for (const c of studioCosts(db)) {
+    const row = months.get(c.month);
+    if (row) { row.extra += c.cents; row.profit -= c.cents; }
+  }
   const subs = subscriptionsWithPrices(db);
-  // Months to come are not listed only because something is still being paid for.
-  for (const s of subs) if (s.start <= now) for (const m of monthsBetween(s.start, s.end && s.end < now ? s.end : now)) if (paidIn(s, m) && s.priceIn(m)) at(m);
   for (const row of months.values()) {
     const cents = subscriptionsIn(subs, row.month);
     row.extra += cents;

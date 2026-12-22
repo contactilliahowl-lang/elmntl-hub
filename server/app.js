@@ -699,15 +699,15 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   });
 
   // ---------- earnings ----------
-  route('GET', '/api/earnings/months', 'owner', () => earningMonths(db, thisMonth()));
+  route('GET', '/api/earnings/months', 'owner', () => earningMonths(db));
   route('POST', '/api/earnings/months', 'owner', ({ body }) => {
     need(/^20/.test(month(body.month)), 400, 'That month is not valid.');
     db.run('INSERT OR IGNORE INTO earning_months VALUES (?)', body.month);
-    return earningMonths(db, thisMonth());
+    return earningMonths(db);
   });
   route('DELETE', '/api/earnings/months/:month', 'owner', ({ params }) => {
     db.run('DELETE FROM earning_months WHERE month=?', month(params.month));
-    return earningMonths(db, thisMonth());
+    return earningMonths(db);
   });
   // A client who pays monthly has a status for every month.
   route('PUT', '/api/projects/:id/money', 'owner', ({ params, body }) => db.tx(() => {
@@ -739,7 +739,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   route('GET', '/api/earnings/:period', 'owner', ({ params }) => {
     need(/^(all|\d{4}|\d{4}-(0[1-9]|1[0-2]))$/.test(params.period), 400, 'That period is not valid.');
-    const e = buildEarnings(db, params.period, thisMonth());
+    const e = buildEarnings(db, params.period);
     if (params.period.length !== 7) return e;
     return {
       ...e,

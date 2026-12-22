@@ -216,11 +216,31 @@ test('profit is budget minus people minus extra costs', async () => {
   ok(await as.owner('DELETE', `/api/earning-comments/${c.id}`));
 });
 
+test('a month is listed only when it has a project or was added by hand', async () => {
+  const list = async () => ok(await as.owner('GET', '/api/earnings/months')).filter((x) => x.month.startsWith('2024'));
+  const { id } = ok(await as.owner('POST', '/api/subscriptions', {}));
+  ok(await as.owner('PATCH', `/api/subscriptions/${id}`, { price: 10, start: '2024-01', end: '2024-06' }));
+  ok(await as.owner('POST', '/api/costs', { label: 'Rent', amount: 7, month: '2024-02' }));
+  ok(await as.owner('POST', '/api/earnings/2024-02/comments', { text: 'x' }));
+  assert.deepEqual(await list(), []);
+  const p = await project({ start: '2024-03-20', end: '2024-04-05', budget: 100 });
+  assert.deepEqual((await list()).map((x) => [x.month, x.extra, x.profit]), [['2024-04', 1000, 9000], ['2024-03', 1000, -1000]]);
+  const year = ok(await as.owner('GET', '/api/earnings/2024'));
+  assert.deepEqual([year.totals.subscriptions, year.totals.studio, year.totals.profit], [2000, 0, 8000]);
+  ok(await as.owner('POST', '/api/earnings/months', { month: '2024-02' }));
+  assert.deepEqual((await list()).map((x) => [x.month, x.extra, x.can_remove]), [['2024-04', 1000, false], ['2024-03', 1000, false], ['2024-02', 1700, true]]);
+  ok(await as.owner('DELETE', '/api/earnings/months/2024-02'));
+  ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+  assert.deepEqual(await list(), []);
+  ok(await as.owner('DELETE', `/api/subscriptions/${id}`));
+});
+
 test('subscriptions count in every month they are paid', async () => {
   const now = new Date();
   const ago = (n) => { const d = new Date(now.getFullYear(), now.getMonth() - n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
   const totals = async (m) => ok(await as.owner('GET', `/api/earnings/${m}`)).totals;
   const row = async (m) => ok(await as.owner('GET', '/api/earnings/months')).find((x) => x.month === m);
+  await project({ start: `${ago(0)}-01`, end: `${ago(0)}-02` });
   const [was, wasRow, wasAll] = [await totals(ago(1)), await row(ago(0)), await totals('all')];
   assert.equal(was.subscriptions, 0);
   const { id } = ok(await as.owner('POST', '/api/subscriptions', {}));
@@ -234,7 +254,6 @@ test('subscriptions count in every month they are paid', async () => {
   assert.deepEqual(await paid(), [0, 6000, 6000, 7500, 7500]);
   assert.deepEqual([(await totals(ago(1))).profit, (await row(ago(0))).profit, (await row(ago(0))).extra], [was.profit - 6000, wasRow.profit - 7500, wasRow.extra + 7500]);
   const months = ok(await as.owner('GET', '/api/earnings/months'));
-  assert.ok(months.some((m) => m.month === ago(3)));
   const sum = months.filter((m) => m.month >= ago(0)).length * 7500 + months.filter((m) => m.month >= ago(3) && m.month < ago(0)).length * 6000;
   assert.equal((await totals('all')).profit, wasAll.profit - sum);
   ok(await as.owner('PATCH', url, { end: ago(1) }));
