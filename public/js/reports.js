@@ -6,9 +6,10 @@ import { openCard } from './card.js';
 import { createTalk } from './talk.js';
 
 const isMonth = (m) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(m || '');
-const paidPill = (paid, total) =>
-  (paid ? h('span', { class: 'pill s-done' }, 'Paid')
-    : total > 0 ? h('span', { class: 'pill s-in_review' }, 'Not paid') : h('span', { class: 'muted' }, 'Nothing yet'));
+// status: name and colour. A whole month is only ever paid or not.
+const STATUSES = { not_paid: ['Not paid', 's-frozen'], waiting: ['Waiting for client', 's-in_review'], paid: ['Paid', 's-done'] };
+const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
+const paidPill = (paid) => statusPill(paid ? 'paid' : 'not_paid');
 const reportName = (m) => `${m.slice(5)}/${m.slice(2, 4)} | Report`;
 
 export async function showReports(box, { me, args }) {
@@ -26,7 +27,7 @@ async function showAll(box, month) {
   const load = async () => {
     const list = await api('GET', `/payroll/${month}`);
     const total = list.reduce((s, r) => s + r.total, 0);
-    const unpaid = list.filter((r) => !r.paid).reduce((s, r) => s + r.total, 0);
+    const unpaid = list.reduce((s, r) => s + r.due, 0);
     swap(box,
       h('header', { class: 'bar-top' }, h('h1', {}, `Reports, ${monthName(month)}`), h('div', { class: 'spacer' }),
         monthNav((m) => `#/reports/${m}`, month)),
@@ -40,7 +41,7 @@ async function showAll(box, month) {
           h('td', { class: 'num' }, String(r.projects)),
           h('td', { class: 'num' }, num(r.hours)),
           h('td', { class: 'num' }, money(r.total)),
-          h('td', {}, paidPill(r.paid, r.total))))),
+          h('td', {}, r.paid || r.total ? paidPill(r.paid) : h('span', { class: 'muted' }, 'Nothing yet'))))),
         h('tfoot', {}, h('tr', {}, h('td', { colSpan: 4 }, unpaid > 0 ? `${money(unpaid)} still to pay` : ''),
           h('td', { class: 'num' }, money(total)), h('td', {}))))));
   };
@@ -178,16 +179,15 @@ async function showOne(box, me, id, month) {
             onclick: (e) => { e.stopPropagation(); open(m.month); },
           }, icon('file'), h('span', { class: 'grow' }, reportName(m.month)),
           h('span', { class: 'open-tag', 'aria-hidden': 'true' }, m.month === month ? 'CLOSE' : 'OPEN'))),
-          h('td', {}, paidPill(m.paid, m.total)),
+          h('td', {}, paidPill(m.paid)),
           h('td', { class: 'num' }, m.total ? money(m.total) : h('span', { class: 'muted' }, '–')))))),
       canAdd && h('button', { class: 'new-line', onclick: pickMonth }, icon('plus'), 'New report'));
   }
 
-  function chooseStatus(e) {
-    const set = (paid) => { closePop(); if (paid !== r.paid) attempt(() => change('PUT', '/paid', { paid })); };
-    pop(e.currentTarget, () => [[false, 'Not paid', 's-in_review'], [true, 'Paid', 's-done']].map(([paid, name, look]) =>
-      h('button', { class: 'pop-item', onclick: () => set(paid) }, h('span', { class: `pill ${look}` }, name), h('span', { class: 'grow' }), r.paid === paid && icon('todo'))),
-    { label: 'Status' });
+  function chooseStatus(e, list, now, save) {
+    pop(e.currentTarget, () => list.map((s) => h('button', {
+      class: 'pop-item', onclick: () => { closePop(); if (s !== now) attempt(() => save(s)); },
+    }, statusPill(s), h('span', { class: 'grow' }), s === now && icon('todo'))), { label: 'Status' });
   }
 
   function chooseProject(e, x) {
@@ -215,7 +215,7 @@ async function showOne(box, me, id, month) {
     });
     talk.draw(r.comments);
     const prop = (ico, label, ...value) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, icon(ico), label), h('div', { class: 'value' }, value));
-    const pill = paidPill(r.paid, r.total);
+    const pill = paidPill(r.paid);
     const payment = edit
       ? h('textarea', {
         rows: Math.min(6, Math.max(1, r.payment.split('\n').length)), defaultValue: r.payment, placeholder: 'Card, IBAN, crypto wallet', 'aria-label': 'Payment method',
@@ -227,6 +227,13 @@ async function showOne(box, me, id, month) {
     const note = (x, key, save) => (edit
       ? textCell({ value: x.note, key, label: `Shortly about ${x.name || x.label || 'this task'}`, maxLength: 1000, save })
       : x.note);
+    // Managers cannot say what is paid, so a paid line is fixed for them.
+    const status = (x, save) => (edit && (r.can_pay || x.status !== 'paid')
+      ? h('button', {
+        class: 'pill-button', 'aria-label': `Change status of ${x.name || x.label || 'this task'}`,
+        onclick: (e) => chooseStatus(e, ['not_paid', 'waiting', ...(r.can_pay ? ['paid'] : [])], x.status, save),
+      }, statusPill(x.status))
+      : statusPill(x.status));
 
     swap(right,
       h('div', { class: 'peek-top' },
@@ -239,7 +246,10 @@ async function showOne(box, me, id, month) {
         }, icon('trash'))),
       h('div', { class: 'report-page' },
         h('h1', {}, reportName(month)),
-        prop('status', 'Status', r.can_pay && (r.paid || r.total > 0) ? h('button', { class: 'pill-button', 'aria-label': 'Change status', onclick: chooseStatus }, pill) : pill,
+        prop('status', 'Status', r.can_pay ? h('button', {
+          class: 'pill-button', 'aria-label': 'Change status of the month',
+          onclick: (e) => chooseStatus(e, ['not_paid', 'paid'], r.paid ? 'paid' : 'not_paid', (s) => change('PUT', '/paid', { paid: s === 'paid' })),
+        }, pill) : pill,
           r.paid_at && h('span', { class: 'muted small' }, `on ${new Date(r.paid_at).toLocaleDateString('en-GB')}`)),
         prop('date', 'Rate', edit
           ? [numberInput({
@@ -250,7 +260,7 @@ async function showOne(box, me, id, month) {
         talk.el,
         h('hr'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'tasks' },
-          h('thead', {}, h('tr', {}, h('th', {}, 'Task'), h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Shortly about'), edit && h('th', { class: 'end' }))),
+          h('thead', {}, h('tr', {}, h('th', {}, 'Task'), h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Shortly about'), h('th', {}, 'Status'))),
           h('tbody', {},
             r.rows.map((x) => h('tr', {},
               h('td', {}, h('button', { class: 'task-name', title: x.name, onclick: () => openCard(x.project_id, { me, onChange: load }) }, pageIcon(x.icon), h('span', { class: 'cut' }, x.name))),
@@ -261,25 +271,25 @@ async function showOne(box, me, id, month) {
                 cents: x.price, key: `p${x.project_id}`, label: `Price of ${x.name} in dollars`, save: (n) => change('PUT', '/line', { project_id: x.project_id, price: n }),
               }) : money(x.price)),
               h('td', {}, note(x, `n${x.project_id}`, (v) => change('PUT', '/line', { project_id: x.project_id, note: v }))),
-              edit && h('td', {}))),
+              h('td', {}, status(x, (s) => change('PUT', '/line', { project_id: x.project_id, status: s }))))),
             r.extras.map((x) => h('tr', {},
-              h('td', {}, h('div', { class: 'task-name', title: x.project_name ? `Paid by ${x.project_name}` : null }, icon('file'), edit
+              h('td', {}, h('div', { class: 'task-name', title: x.project_name ? `Charged to ${x.project_name}` : null }, icon('file'), edit
                 ? textCell({ value: x.label, key: `t${x.id}`, label: 'Task name', placeholder: 'Task name', maxLength: 200, save: (v) => change('PATCH', `/extras/${x.id}`, { label: v }) })
-                : h('span', { class: 'cut' }, x.label))),
+                : h('span', { class: 'cut' }, x.label), edit && [
+                  h('button', { class: `tool${x.project_id ? ' linked' : ''}`, title: x.project_name ? `Charged to ${x.project_name}` : 'Charged to the studio. Click to choose a project', 'aria-label': 'Choose the project that pays for this', onclick: (e) => chooseProject(e, x) }, icon('relation')),
+                  h('button', { class: 'tool', title: 'Remove', 'aria-label': `Remove ${x.label || 'this task'}`, onclick: () => attempt(() => change('DELETE', `/extras/${x.id}`)) }, icon('trash'))])),
               h('td', {}),
               h('td', { class: 'num' }, edit ? moneyCell({
                 cents: x.cents, key: `e${x.id}`, label: `Price of ${x.label || 'this task'} in dollars`, save: (n) => change('PATCH', `/extras/${x.id}`, { amount: n }),
               }) : money(x.cents)),
               h('td', {}, note(x, `m${x.id}`, (v) => change('PATCH', `/extras/${x.id}`, { note: v }))),
-              edit && h('td', { class: 'end' },
-                h('button', { class: `tool${x.project_id ? ' linked' : ''}`, title: x.project_name ? `Paid by ${x.project_name}` : 'Paid by the studio. Click to choose a project', 'aria-label': 'Choose the project that pays for this', onclick: (e) => chooseProject(e, x) }, icon('relation')),
-                h('button', { class: 'tool', title: 'Remove', 'aria-label': `Remove ${x.label || 'this task'}`, onclick: () => attempt(() => change('DELETE', `/extras/${x.id}`)) }, icon('trash')))))),
+              h('td', {}, status(x, (s) => change('PATCH', `/extras/${x.id}`, { status: s })))))),
           h('tfoot', {},
             edit && h('tr', {}, h('td', { colSpan: 5 }, h('button', { class: 'new-line', onclick: addTask }, icon('plus'), 'New task'))),
             h('tr', { class: 'sums' },
               h('td', {}, h('small', {}, 'TASKS'), ` ${count}`),
               h('td', { class: 'num' }, r.hours ? num(r.hours) : ''),
-              h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: edit ? 2 : 1 }))))),
+              h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: 2 }))))),
         !r.rows.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects this person is tagged on in the timeline appear here by themselves.')));
   }
 

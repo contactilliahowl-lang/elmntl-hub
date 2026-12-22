@@ -457,7 +457,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       .filter((u) => canViewReport(me, u))
       .map((u) => {
         const r = buildReport(db, u, month(params.month));
-        return { user: r.user, rate: r.rate, projects: r.rows.length, hours: r.hours, total: r.total, paid: r.paid };
+        return { user: r.user, rate: r.rate, projects: r.rows.length, hours: r.hours, total: r.total, due: r.due, paid: r.paid };
       })
       .filter((r) => r.user.active || r.total > 0));
 
@@ -489,8 +489,15 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('GET', '/api/reports/:user/:month', 'member', ({ me, params }) =>
     report(me, viewable(me, params.user), month(params.month)));
 
+  // Paid is the owner's word, for one line as for a whole month.
+  const lineStatus = (me, body, now) => {
+    if (!('status' in body) || body.status === now) return now;
+    const next = oneOf(body.status, ['not_paid', 'waiting', 'paid'], 'status');
+    need(me.role === 'owner' || (next !== 'paid' && now !== 'paid'), 403, 'Only an owner can change what is paid.');
+    return next;
+  };
   const tidyLines = (userId, m) =>
-    db.run("DELETE FROM report_lines WHERE user_id=? AND month=? AND cents IS NULL AND note=''", userId, m);
+    db.run("DELETE FROM report_lines WHERE user_id=? AND month=? AND cents IS NULL AND note='' AND status='not_paid'", userId, m);
 
   route('PUT', '/api/reports/:user/:month/hours', 'manager', ({ me, params, body }) => {
     const target = editable(me, params.user, params.month);
@@ -518,9 +525,9 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(row, 400, 'Tag this person on the project first.');
     const cents = 'price' in body ? money(body.price, 'Price') || null : row.typed ? row.price : null;
     const note = 'note' in body ? freeText(body.note, 'Note', 1000).trim() : row.note;
-    db.run(`INSERT INTO report_lines VALUES (?,?,?,?,?)
-            ON CONFLICT (user_id, month, project_id) DO UPDATE SET cents=excluded.cents, note=excluded.note`,
-    target.id, params.month, row.project_id, cents, note);
+    db.run(`INSERT INTO report_lines (user_id, month, project_id, cents, note, status) VALUES (?,?,?,?,?,?)
+            ON CONFLICT (user_id, month, project_id) DO UPDATE SET cents=excluded.cents, note=excluded.note, status=excluded.status`,
+    target.id, params.month, row.project_id, cents, note, lineStatus(me, body, row.status));
     tidyLines(target.id, params.month);
     return report(me, target, params.month);
   });
@@ -549,11 +556,12 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const target = editable(me, params.user, params.month);
     const c = db.get('SELECT * FROM costs WHERE id=? AND user_id=? AND month=?', Number(params.id) || 0, target.id, params.month);
     need(c, 404, 'That line was not found.');
-    db.run('UPDATE costs SET label=?, cents=?, note=?, project_id=? WHERE id=?',
+    db.run('UPDATE costs SET label=?, cents=?, note=?, project_id=?, status=? WHERE id=?',
       'label' in body ? freeText(body.label, 'Name', 200).trim() : c.label,
       'amount' in body ? money(body.amount, 'Price') : c.cents,
       'note' in body ? freeText(body.note, 'Note', 1000).trim() : c.note,
-      'project_id' in body ? topProjectId(body.project_id) : c.project_id, c.id);
+      'project_id' in body ? topProjectId(body.project_id) : c.project_id,
+      lineStatus(me, body, c.status), c.id);
     return report(me, target, params.month);
   });
 

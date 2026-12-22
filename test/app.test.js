@@ -253,6 +253,19 @@ test('a report lists its months, and tasks can have their own price and note', a
   assert.ok(ok(await as.owner('GET', '/api/earnings/all')).studio.every((c) => c.id !== r.added));
   r = ok(await as.manager('PATCH', line, { label: 'AA', amount: 190, note: 'n' }));
   assert.deepEqual([r.total, r.extras[0].label, r.extras[0].note], [23000, 'AA', 'n']);
+  // Each line has a status; only an owner says what is paid.
+  const key = { project_id: p.id };
+  r = ok(await as.manager('PUT', `${url}/line`, { ...key, status: 'waiting' }));
+  assert.deepEqual([r.rows[0].status, r.rows[0].note, r.extras[0].status, r.due], ['waiting', 'Avant', 'not_paid', 23000]);
+  assert.equal((await as.manager('PATCH', line, { status: 'paid' })).status, 403);
+  assert.equal((await as.owner('PATCH', line, { status: 'late' })).status, 400);
+  r = ok(await as.owner('PATCH', line, { status: 'paid' }));
+  assert.deepEqual([r.total, r.due, r.paid], [23000, 4000, false]);
+  assert.equal((await as.manager('PATCH', line, { status: 'waiting' })).status, 403);
+  ok(await as.manager('PATCH', line, { note: 'still fine' }));
+  r = ok(await as.owner('PUT', `${url}/paid`, { paid: true }));
+  assert.deepEqual([r.rows[0].status, r.due], ['paid', 0]);
+  assert.equal(ok(await as.owner('PUT', `${url}/paid`, { paid: false })).rows[0].status, 'waiting');
   ok(await as.owner('PUT', `${url}/paid`, { paid: true }));
   assert.equal((await as.owner('PATCH', line, { amount: 1 })).status, 409);
   assert.equal((await as.owner('PUT', `${url}/line`, { project_id: p.id, price: 1 })).status, 409);

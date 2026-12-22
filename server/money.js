@@ -27,7 +27,7 @@ export function buildReport(db, user, month) {
     db.all('SELECT project_id, hundredths FROM hours WHERE user_id=? AND month=?', user.id, month)
       .map((r) => [r.project_id, r.hundredths]));
   const lines = new Map(
-    db.all('SELECT project_id, cents, note FROM report_lines WHERE user_id=? AND month=?', user.id, month)
+    db.all('SELECT project_id, cents, note, status FROM report_lines WHERE user_id=? AND month=?', user.id, month)
       .map((r) => [r.project_id, r]));
   const ids = new Set([...logged.keys(), ...lines.keys()]);
   // Paid months only show what was paid, so later tagging or date changes cannot alter them.
@@ -43,15 +43,18 @@ export function buildReport(db, user, month) {
     .sort((a, b) => a.start.localeCompare(b.start) || a.id - b.id)
     .map((p) => {
       const h = logged.get(p.id) || 0;
-      const { cents = null, note = '' } = lines.get(p.id) || {};
+      const { cents = null, note = '', status = 'not_paid' } = lines.get(p.id) || {};
       return {
         project_id: p.id, name: p.name, icon: p.icon, stage: p.stage, hours: h / 100,
-        price: cents ?? priceOf(h, rate), typed: cents !== null, note,
+        price: cents ?? priceOf(h, rate), typed: cents !== null, note, status: paid ? 'paid' : status,
       };
     });
   const extras = db.all(
-    `SELECT c.id, c.label, c.cents, c.note, c.project_id, p.name AS project_name FROM costs c
+    `SELECT c.id, c.label, c.cents, c.note, c.status, c.project_id, p.name AS project_name FROM costs c
      LEFT JOIN projects p ON p.id = c.project_id WHERE c.user_id=? AND c.month=? ORDER BY c.id`, user.id, month);
+  if (paid) for (const x of extras) x.status = 'paid'; // a paid month is paid in full
+  const total = rows.reduce((s, r) => s + r.price, 0) + extras.reduce((s, e) => s + e.cents, 0);
+  const settled = [...rows, ...extras].filter((x) => x.status === 'paid').reduce((s, x) => s + (x.price ?? x.cents), 0);
   return {
     user: { id: user.id, name: user.name, role: user.role, active: !!user.active },
     month,
@@ -62,7 +65,8 @@ export function buildReport(db, user, month) {
     rows,
     extras,
     hours: rows.reduce((s, r) => s + Math.round(r.hours * 100), 0) / 100,
-    total: rows.reduce((s, r) => s + r.price, 0) + extras.reduce((s, e) => s + e.cents, 0),
+    total,
+    due: total - settled,
   };
 }
 

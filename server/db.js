@@ -139,13 +139,20 @@ DROP TABLE costs;
 ALTER TABLE costs_new RENAME TO costs;
 `;
 
+// Version 4: every line of a report has its own status.
+const STATUS = "TEXT NOT NULL DEFAULT 'not_paid' CHECK (status IN ('not_paid','waiting','paid'))";
+const LINE_STATUS = `
+ALTER TABLE report_lines ADD COLUMN status ${STATUS};
+ALTER TABLE costs ADD COLUMN status ${STATUS};
+`;
+
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 3) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 4) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -168,6 +175,16 @@ export function openDb(file, { beforeUpgrade } = {}) {
     try {
       db.exec(REPORTS);
       db.exec('PRAGMA user_version = 3; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  if (version < 4) {
+    db.exec('BEGIN');
+    try {
+      db.exec(LINE_STATUS);
+      db.exec('PRAGMA user_version = 4; COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
