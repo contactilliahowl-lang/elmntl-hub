@@ -223,6 +223,17 @@ test('a client who pays monthly counts in every month, each with its own costs a
   assert.equal(ok(await as.owner('GET', '/api/earnings/2034')).projects.find((x) => x.id === q.id).budget, 210000);
 });
 
+test('reports have a page for the coming months of a project', async () => {
+  const { id } = ok(await as.owner('POST', '/api/users', { name: 'Eve', login: 'eve', password: PW, role: 'member', rate: 10 }));
+  const p = await project({ start: '2040-01-10', end: '2040-03-05', members: [id] });
+  const coming = async () => ok(await as.manager('GET', `/api/reports/${id}/months`)).map((m) => m.month).filter((m) => m > '2039');
+  assert.deepEqual(await coming(), ['2040-03']);
+  ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: true }));
+  assert.deepEqual(await coming(), ['2040-03', '2040-02', '2040-01']);
+  ok(await as.owner('PATCH', `/api/projects/${p.id}`, { members: [] }));
+  assert.deepEqual(await coming(), []);
+});
+
 test('bad input is refused', async () => {
   const bad = [{ name: 5 }, { start: '2026-02-31' }, { end: '2026-10-01' }, { stage: 'x' }, { icon: 'x' }, { type: 'x' }, { lead_id: 9999 }, { blocking: [9999] }, { members: [9999] }];
   for (const b of bad) {

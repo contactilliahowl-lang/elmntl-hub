@@ -79,27 +79,20 @@ export function buildReport(db, user, month) {
   };
 }
 
-// The months in someone's list: every one with something in it, the ones added by hand, and this month.
+// The months in someone's list: every one with something in it, those of their projects, the ones added by hand, and this month.
 export function reportMonths(db, user, now) {
   const months = new Set([now]);
   for (const t of ['hours', 'costs', 'paid_months', 'report_lines']) {
     for (const r of db.all(`SELECT DISTINCT month FROM ${t} WHERE user_id=?`, user.id)) months.add(r.month);
   }
   for (const r of db.all('SELECT DISTINCT month FROM report_comments WHERE report_user=?', user.id)) months.add(r.month);
-  const tagged = db.all(
-    'SELECT p.start, p.end FROM projects p JOIN project_members m ON m.project_id=p.id WHERE m.user_id=?', user.id);
+  // Paid monthly has a page for every month it runs, also the coming ones. Paid once: the months so far, and the one where it counts.
+  const tagged = db.all(`SELECT p.start, p.end, t.end AS counts, COALESCE(y.monthly, 0) AS monthly FROM projects p
+    JOIN project_members m ON m.project_id=p.id JOIN projects t ON t.id=COALESCE(p.parent_id, p.id)
+    LEFT JOIN project_money y ON y.project_id=t.id WHERE m.user_id=?`, user.id);
   for (const p of tagged) {
-    const last = p.end.slice(0, 7) < now ? p.end.slice(0, 7) : now;
-    let [y, m] = p.start.split('-').map(Number);
-    for (let at = p.start.slice(0, 7); at <= last; at = `${y}-${String(m).padStart(2, '0')}`) {
-      months.add(at);
-      if (++m > 12) { m = 1; y++; }
-    }
-  }
-  // A project paid once ends in a month where someone tagged on a sub-item may have nothing else.
-  for (const { month } of db.all(`SELECT DISTINCT substr(t.end, 1, 7) AS month FROM projects p JOIN project_members m ON m.project_id=p.id
-    JOIN projects t ON t.id=p.parent_id LEFT JOIN project_money y ON y.project_id=t.id WHERE m.user_id=? AND COALESCE(y.monthly, 0)=0`, user.id)) {
-    if (month <= now) months.add(month);
+    for (const m of monthsBetween(p.start, p.end)) if (p.monthly || m <= now) months.add(m);
+    if (!p.monthly) months.add(p.counts.slice(0, 7));
   }
   const added = db.all('SELECT month FROM report_months WHERE user_id=?', user.id).map((r) => r.month);
   const empty = new Set(added.filter((m) => !months.has(m)));
