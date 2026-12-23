@@ -136,7 +136,8 @@ select.pill option { background: var(--raised); }
 /* Frame */
 .shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); height: 100dvh; }
 .side { display: flex; flex-direction: column; gap: 14px; padding: 14px 10px; background: var(--raised); border-right: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 9px; padding: 2px 0; font-weight: 650; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 5px 10px; }
+.brand img { flex: 0 1 auto; min-width: 0; width: 136px; height: auto; }
 .links { display: grid; gap: 2px; }
 .links a { padding: 6px 10px; border-radius: 6px; color: var(--muted); }
 .links a:hover { background: var(--hover); }

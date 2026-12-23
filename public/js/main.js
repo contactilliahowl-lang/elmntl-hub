@@ -169,7 +169,7 @@ async function start() {
   drawSide();
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
-      h('div', { class: 'brand' }, h('span', {}, 'ELMNTL Studio'), dev && h('span', { class: 'dev-tag' }, 'DEV')),
+      h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 }), dev && h('span', { class: 'dev-tag' }, 'DEV')),
       h('div', { class: 'links' }, links.flatMap((a, i) => {
         const group = PAGES[a.dataset.page].group;
         return [group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
