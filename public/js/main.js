@@ -7,7 +7,7 @@ import { showCalculator } from './calculator.js';
 import { openSettings } from './settings.js';
 import { showMentions } from './mentions.js';
 import { spotlight } from './tags.js';
-import { closeCard, openCard, refreshCard } from './card.js';
+import { closeCard, openCard, openCardId, refreshCard } from './card.js';
 import { icon, pageIcon } from './pop.js';
 import { onLive, startLive } from './live.js';
 
@@ -146,12 +146,42 @@ async function start() {
   };
   window.addEventListener('open-project', (e) => openCard(e.detail, { me, onChange: () => refresh?.() }));
 
+  // Projects you starred, with their sub-items. Which ones are folded is kept in this browser.
   const favorites = h('div', { class: 'favorites' });
+  const FOLDED = 'folded-favorites';
+  const folded = new Set(JSON.parse(localStorage.getItem(FOLDED) || '[]'));
+  let drawn = '';
+  const markOpen = () => {
+    for (const b of favorites.querySelectorAll('[data-id]')) if (Number(b.dataset.id) === openCardId()) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+  };
   const drawFavorites = async () => {
-    const list = (await api('GET', '/projects')).filter((p) => p.favorite);
-    favorites.replaceChildren(...(list.length ? [h('div', { class: 'muted small' }, 'Favorites'), ...list.map((p) => h('button', {
-      title: p.name, onclick: () => openCard(p.id, { me, onChange: () => refresh?.() }),
-    }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name)))] : []));
+    const all = await api('GET', '/projects');
+    const starred = all.filter((p) => p.favorite);
+    // A starred sub-item is already there when its project is starred too.
+    const list = starred.filter((p) => !starred.some((x) => x.id === p.parent_id)).map((p) => [p, all.filter((x) => x.parent_id === p.id)]);
+    const same = JSON.stringify(list.map(([p, kids]) => [p, ...kids].map((x) => [x.id, x.name, x.icon, x.comments])));
+    if (same === drawn) return;
+    drawn = same;
+    const line = (p, cls) => h('button', { class: cls, data: { id: p.id }, title: p.name, onclick: () => openCard(p.id, { me, onChange: () => refresh?.() }) },
+      pageIcon(p.icon), h('span', { class: 'cut' }, p.name), p.comments > 0 && h('span', { class: 'fav-count', title: 'Comments' }, String(p.comments)));
+    favorites.replaceChildren(...list.map(([p, kids]) => {
+      const group = h('div', { class: `fav ${folded.has(p.id) ? 'folded' : ''}` });
+      const kidsBox = kids.length > 0 && h('div', { class: 'fav-kids', inert: folded.has(p.id) }, h('div', {}, kids.map((k) => line(k, 'fav-kid'))));
+      const fold = kidsBox && h('button', {
+        class: 'fav-fold', 'aria-label': `Sub-items of ${p.name}`, 'aria-expanded': String(!folded.has(p.id)),
+        onclick: () => {
+          if (!folded.delete(p.id)) folded.add(p.id);
+          localStorage.setItem(FOLDED, JSON.stringify([...folded]));
+          const shut = folded.has(p.id);
+          group.classList.toggle('folded', shut);
+          kidsBox.inert = shut;
+          fold.setAttribute('aria-expanded', String(!shut));
+        },
+      }, icon('up'));
+      group.append(...[h('div', { class: 'fav-head' }, line(p, 'fav-name'), fold), kidsBox].filter(Boolean));
+      return group;
+    }));
+    markOpen();
   };
   // Under Reports, one page per person, for those who run them.
   const people = h('div', { class: 'people' });
@@ -170,15 +200,16 @@ async function start() {
   };
   const drawSide = () => { attempt(drawFavorites); attempt(drawPeople); };
   window.addEventListener('favorites', drawSide);
+  // A project was opened or closed. Its name or sub-items may have changed meanwhile.
+  window.addEventListener('card', () => { markOpen(); attempt(drawFavorites); });
   drawSide();
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
       h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 }), dev && h('span', { class: 'dev-tag' }, 'DEV')),
       h('div', { class: 'side-main' }, h('div', { class: 'links' }, links.flatMap((a, i) => {
         const group = PAGES[a.dataset.page].group;
-        return [group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
-      }).filter(Boolean)),
-      favorites),
+        return [group === 'Personal' && favorites, group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
+      }).filter(Boolean))),
       account),
     page));
 

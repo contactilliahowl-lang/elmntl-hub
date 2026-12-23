@@ -10,6 +10,7 @@ import { isPhoto, savePhoto } from './photos.js';
 let current = null;
 export const closeCard = () => current?.close();
 export const refreshCard = () => current?.refresh();
+export const openCardId = () => current?.id ?? null;
 onLive((e) => current?.hear(e));
 
 document.addEventListener('keydown', (e) => {
@@ -593,6 +594,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     fadeOut(wrap);
     current = null;
     leave();
+    window.dispatchEvent(new Event('card'));
     if (before?.isConnected) before.focus({ preventScroll: true });
   };
   current = {
@@ -650,6 +652,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const drawSoon = () => { if (current?.id !== p.id) return; if (popIsOpen()) setTimeout(drawSoon, 400); else draw(); };
   draw();
   document.body.append(wrap);
+  window.dispatchEvent(new Event('card'));
   if (canEdit) fit(title);
   if (fresh && canEdit) title.focus(); else card.focus({ preventScroll: true });
   tellHere();
