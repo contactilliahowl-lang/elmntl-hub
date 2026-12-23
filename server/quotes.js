@@ -8,12 +8,6 @@ export const MARKETS = ['UA', 'EU', 'USA'];
 export const LIMITS = { margin: 90, tax: 90, rush: 300 };
 export const MAX_COEF = 100;
 
-const preset = (extras) => ({ lines: [], extras: extras.map((name) => ({ name, cents: 0 })) });
-export const PRESETS = {
-  Cinematic: preset(['Music and sounds', 'Render farm', 'Bought models']),
-  Branding: preset(['Fonts', 'Stock and mockups']),
-};
-
 // Calculations of V1.20.0 were lists of tasks, each with its person. Now they are lists of people.
 export function splitLines(old) {
   if (!old.lines.some((l) => 'name' in l)) return old;

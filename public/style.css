@@ -664,6 +664,11 @@ table.tasks.sized { min-width: 0; }
 .subs-line .ico { color: var(--muted); }
 
 /* Price calculator */
+.months tbody .month-line { cursor: default; }
+.months tbody .month-line:hover { background: none; }
+.quotes .month-line th { height: 44px; padding: 14px 10px 4px; border: 0; vertical-align: bottom; }
+.month-line span { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.month-line span::after { content: ""; flex: 1; height: 1px; background: #ffffff24; }
 .quotes tbody td { white-space: nowrap; }
 .quotes th:first-child { width: 40%; }
 .quote-part { margin-top: 32px; }

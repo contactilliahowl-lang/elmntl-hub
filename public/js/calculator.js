@@ -14,9 +14,9 @@ const percent = (n) => `${num(n)}%`;
 async function showList(box, me) {
   let data;
   const load = async () => { data = await api('GET', '/quotes'); draw(); };
-  const chooseStart = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
+  const chooseStart = (e) => (!data.presets.length ? start() : pop(e.currentTarget, () => h('div', { class: 'pop-list' },
     h('button', { class: 'pop-item', onclick: () => { closePop(); start(); } }, icon('file'), 'Empty'),
-    data.presets.map((p) => h('button', { class: 'pop-item', onclick: () => { closePop(); start(p.id); } }, icon('list'), p.name))), { label: 'Start with' });
+    data.presets.map((p) => h('button', { class: 'pop-item', onclick: () => { closePop(); start(p.id); } }, icon('list'), p.name))), { label: 'Start with' }));
   const row = (q, ...cells) => h('tr', { onclick: (e) => { if (!e.target.closest('button, a')) open(q.id); } },
     h('td', {}, h('button', { class: 'month-name', onclick: () => open(q.id) }, icon(q.preset ? 'list' : 'file'), h('span', { class: 'cut' }, q.name))), cells);
 
@@ -27,13 +27,13 @@ async function showList(box, me) {
       h('p', { class: 'muted' }, 'Works out what to ask a client for: everyone\'s hours times the price you sell them for.'),
       h('div', { class: 'table-wrap' }, h('table', { class: 'months quotes' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Client price'), me.role === 'owner' && h('th', { class: 'num' }, 'Studio keeps'), h('th', {}, 'Made by'), h('th', {}, 'Date'), h('th', {}, 'Project'))),
-        h('tbody', {}, data.quotes.map((q) => row(q,
+        [...Map.groupBy(data.quotes, (q) => q.created_at.slice(0, 7))].map(([month, list]) => h('tbody', {}, h('tr', { class: 'month-line' }, h('th', { colSpan: me.role === 'owner' ? 6 : 5, scope: 'rowgroup' }, h('span', {}, monthName(month)))), list.map((q) => row(q,
           h('td', { class: 'num' }, money(q.price)), me.role === 'owner' && h('td', { class: 'num' }, money(q.keep)), h('td', {}, q.by_name), h('td', {}, showDate(q.created_at.slice(0, 10))),
-          h('td', {}, q.project ? h('button', { class: 'month-name', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)) : h('span', { class: 'muted' }, '–')))))),
+          h('td', {}, q.project ? h('button', { class: 'month-name', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)) : h('span', { class: 'muted' }, '–'))))))),
       ), h('button', { class: 'new-line', onclick: chooseStart }, icon('plus'), 'New calculation'),
       h('h2', { class: 'quote-part' }, 'Presets'),
-      h('p', { class: 'muted' }, 'People, hours and costs to start from. Open one to change it.'),
-      h('div', { class: 'table-wrap' }, h('table', { class: 'months quotes' },
+      h('p', { class: 'muted' }, data.presets.length ? 'People, hours and costs to start from. Open one to change it.' : 'None yet. Open a calculation and choose Save as a preset in its ... menu.'),
+      data.presets.length > 0 && h('div', { class: 'table-wrap' }, h('table', { class: 'months quotes' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Hours'))),
         h('tbody', {}, data.presets.map((q) => row(q, h('td', { class: 'num' }, num(q.hours / 100))))))));
   }
@@ -223,6 +223,14 @@ async function showOne(box, me, id) {
   };
   const remove = (list, i, label) => h('button', { class: 'tool', title: 'Remove', 'aria-label': `Remove ${label}`, onclick: () => act((d) => d[list].splice(i, 1)) }, icon('trash'));
 
+  // A line in the menu that takes this page away.
+  const gone = (label, ask, call, red = true) => h('button', {
+    class: `pop-item ${red ? 'danger-text' : 'muted'}`,
+    onclick: () => {
+      closePop();
+      dialog({ ...ask, danger: true, onsubmit: async () => { await queue; await call(); location.hash = '#/calculator'; } });
+    },
+  }, icon(red ? 'trash' : 'file'), label);
   const more = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
     !q.preset && h('button', {
       class: 'pop-item',
@@ -235,36 +243,14 @@ async function showOne(box, me, id) {
         });
       },
     }, icon('list'), 'Save as a preset'),
-    !q.preset && (owner || !q.project?.on) && h('button', {
-      class: 'pop-item danger-text',
-      onclick: () => {
-        closePop();
-        dialog({
-          title: 'Delete all numbers?',
-          text: q.project?.on
-            ? `Hours, costs and the budget go to 0 here, in reports and in Earnings. The project ${q.project.name} stays. What is paid or was changed by hand there stays too. It cannot be undone.`
-            : 'Hours, costs and the budget go to 0 here. It cannot be undone.',
-          action: 'Delete', danger: true,
-          onsubmit: async () => {
-            await queue;
-            q = await api('POST', `/quotes/${id}/clear`);
-            before.length = 0;
-            picked = null;
-            draw();
-          },
-        });
-      },
-    }, icon('trash'), 'Delete numbers'),
-    q.can_delete && h('button', {
-      class: `pop-item ${q.preset ? 'danger-text' : 'muted'}`,
-      onclick: () => {
-        closePop();
-        dialog({
-          title: q.preset ? `Delete ${q.name}?` : `Remove ${q.name} from the list?`, text: q.project ? 'Only this page goes. The project stays, with the numbers it has. It cannot be undone.' : 'It cannot be undone.', action: q.preset ? 'Delete' : 'Remove', danger: true,
-          onsubmit: async () => { await queue; await api('DELETE', `/quotes/${id}`); location.hash = '#/calculator'; },
-        });
-      },
-    }, icon(q.preset ? 'trash' : 'file'), q.preset ? 'Delete' : 'Remove from the list'),
+    // Without numbers in reports there is only one thing to delete.
+    owner && q.project?.on && gone('Delete numbers', {
+      title: `Delete the numbers of ${q.name}?`, action: 'Delete',
+      text: `They go to 0 in reports and in Earnings, and this calculation leaves the list. The project ${q.project.name} stays. What is paid or was changed by hand there stays too. It cannot be undone.`,
+    }, () => api('POST', `/quotes/${id}/clear`)),
+    q.can_delete && (q.project && (!owner || q.project.on)
+      ? gone('Remove from the list', { title: `Remove ${q.name} from the list?`, text: 'Only this page goes. The project stays, with the numbers it has. It cannot be undone.', action: 'Remove' }, () => api('DELETE', `/quotes/${id}`), false)
+      : gone('Delete', { title: `Delete ${q.name}?`, text: `${q.project ? 'Its project stays. ' : ''}It cannot be undone.`, action: 'Delete' }, () => api('DELETE', `/quotes/${id}`))),
     !(q.can_delete || !q.preset) && h('p', { class: 'muted pop-note' }, 'Only an owner can delete this.')), { label: 'More' });
 
   const createProject = () => dialog({

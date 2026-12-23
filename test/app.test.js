@@ -426,12 +426,17 @@ test('the calculator prices people, and shows what the studio pays only to owner
   for (const bad of [{ tax: 100 }, { eu: 0 }, { sells: null }]) assert.equal((await as.owner('PUT', '/api/quote-defaults', { ...first, ...bad })).status, 400);
   assert.equal(ok(await as.owner('PUT', '/api/quote-defaults', first)).hour, 3200); // empty means the usual one
   const { presets } = ok(await as.manager('GET', '/api/quotes'));
-  assert.deepEqual(presets.map((p) => p.name), ['Cinematic', 'Branding']);
+  assert.deepEqual(presets, []); // it comes without any
+  const base = ok(await as.owner('POST', '/api/quotes', {})).id;
+  const blank = ok(await as.owner('GET', `/api/quotes/${base}`));
+  ok(await as.owner('PUT', `/api/quotes/${base}`, { rev: blank.rev, name: 'Trailer', data: { ...blank.data, extras: ['Music', 'Render', 'Models'].map((name) => ({ name, cents: 0 })) } }));
+  presets.push(ok(await as.owner('POST', '/api/quotes', { from: base, preset: true, name: 'Trailer' })));
+  ok(await as.owner('DELETE', `/api/quotes/${base}`));
 
   const { id } = ok(await as.manager('POST', '/api/quotes', { from: presets[0].id }));
   const get = async (who) => ok(await who('GET', `/api/quotes/${id}`));
   const q = await get(as.manager);
-  assert.deepEqual([q.name, q.data.lines, q.data.extras.length], ['Cinematic', [], 3]);
+  assert.deepEqual([q.name, q.data.lines, q.data.extras.length], ['Trailer', [], 3]);
   const sell = (x, u) => x.people.find((p) => p.id === u).sell;
   assert.deepEqual([sell(q, ids.mia), sell(q, ids.owner)], [3000, null]);
 
@@ -499,10 +504,11 @@ test('the calculator prices people, and shows what the studio pays only to owner
 });
 
 test('a calculation puts its numbers into reports and earnings', async () => {
+  let id;
   const month = '2038-03';
   const make = async (name, end = '2038-03-20') => ok(await as.manager('POST', '/api/projects', { name, start: '2038-02-01', end, members: [] })).id;
   const [film, other] = [await make('Film'), await make('Other')];
-  const { id } = ok(await as.owner('POST', '/api/quotes', {}));
+  ({ id } = ok(await as.owner('POST', '/api/quotes', {})));
   let q = ok(await as.owner('GET', `/api/quotes/${id}`));
   const usual = q.people.find((u) => u.id === ids.mia).rate;
   const save = async (change, who = as.owner) => {
@@ -623,14 +629,16 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   assert.deepEqual(await earned(other, '2038-02'), [151000, usual * 30, 1000]);
   ok(await as.owner('DELETE', `/api/quotes/${second}`));
 
-  // Deleting the numbers sets them to 0 everywhere. The project stays, and new numbers go there again.
+  // Deleting the numbers sets them to 0 everywhere and removes the calculation. The project stays.
   const clear = (who = as.owner) => who('POST', `/api/quotes/${id}/clear`);
   assert.equal((await clear(as.manager)).status, 403);
-  q = ok(await clear());
-  assert.deepEqual([q.data.lines, q.data.extras, q.data.budget, q.project.on, q.project.changes], [[], [], null, true, false]);
+  ok(await clear());
+  assert.equal((await as.owner('GET', `/api/quotes/${id}`)).status, 404);
   assert.deepEqual(await earned(other, '2038-02'), [0, 0, 0]);
   ok(await as.owner('PUT', `/api/projects/${other}/money`, { monthly: false }));
+  ({ id } = ok(await as.owner('POST', '/api/quotes', {})));
   await save({ lines: [line(1000)] });
+  ok(await link(other));
   assert.deepEqual(await earned(other), [50000, usual * 10, 0]);
   // A budget someone typed there since stays, and so does what is paid.
   ok(await as.owner('PUT', `/api/projects/${other}/budget`, { budget: 777 }));
@@ -638,7 +646,6 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   ok(await clear());
   assert.deepEqual(await earned(other), [77700, usual * 10, 0]);
   ok(await as.owner('PUT', `/api/reports/${ids.mia}/${month}/paid`, { paid: false }));
-  ok(await as.owner('DELETE', `/api/quotes/${id}`));
   assert.deepEqual(await earned(other), [77700, usual * 10, 0]);
 });
 

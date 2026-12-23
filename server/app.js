@@ -931,19 +931,19 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     send(db, findQuote(q.id), p, thisMonth());
     return { ...quoteCard(me, q.id), updated: JSON.stringify(findQuote(q.id).sent) !== JSON.stringify(q.sent) };
   }));
-  // All its numbers go, here and in its project. The project stays and so does the connection to it.
+  // The calculation goes, and so do the numbers it put into its project. The project stays.
   route('POST', '/api/quotes/:id/clear', 'manager', ({ me, params }) => db.tx(() => {
     const q = findQuote(params.id);
     need(!q.preset, 400, 'Choose a calculation, not a preset.');
+    need(canDeleteQuote(me, q), 403, 'Only an owner or the person who made it can delete it.');
     need(!q.sent || me.role === 'owner', 403, 'Its numbers are in reports and Earnings, so only an owner can delete them.');
     if (q.sent) {
       const p = quoteProject(q);
       takeBack(db, q.sent);
       if (p) clearBudget(db, p, q.sent);
-      db.run('UPDATE quotes SET sent=? WHERE id=?', JSON.stringify({ ...q.sent, hours: {}, extras: [], price: null, tax: null }), q.id);
     }
-    db.run('UPDATE quotes SET data=?, rev=rev+1 WHERE id=?', JSON.stringify({ ...q.data, lines: [], extras: [], budget: null, lead: null }), q.id);
-    return quoteCard(me, q.id);
+    db.run('DELETE FROM quotes WHERE id=?', q.id);
+    return { ok: true };
   }));
   route('DELETE', '/api/quotes/:id', 'manager', ({ me, params }) => {
     const q = findQuote(params.id);
