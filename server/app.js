@@ -534,11 +534,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       p = findProject(db.run("INSERT INTO projects (name, stage, start, end, icon, client_id, for_month) VALUES (?,'in_progress',?,?,?,?,?)",
         monthTitle(c.name, m), `${m}-01`, `${m}-${last}`, c.icon, c.id, m).lastInsertRowid);
     }
-    let id = db.get('SELECT id FROM quotes WHERE project_id=?', p.id)?.id;
-    if (!id) id = Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at, project_id) VALUES (?,0,?,?,?,?)', p.name, JSON.stringify(emptyQuote()), me.id, new Date().toISOString(), p.id).lastInsertRowid);
-    const q = findQuote(id);
-    if (me.role === 'owner' && !q.sent && isEmptyQuote(q)) send(db, q, p, thisMonth());
-    return { id };
+    return { id: quoteOf(me, p) };
   }));
   route('GET', '/api/clients/:id/months/:month', 'member', ({ me, params }) => {
     const c = findClient(params.id);
@@ -1121,6 +1117,18 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { lines: [], extras: [], ...first, market: MARKETS[0], coef: 1, rush_on: false };
   };
   const isEmptyQuote = ({ data }) => !data.budget && !data.lines.some((l) => l.hours) && !data.extras.some((x) => x.cents);
+  // The calculation of a project, made when there is none. An empty one an owner opens is bound right away,
+  // unless the project has numbers someone wrote by hand: those only change once the owner says so.
+  const quoteOf = (me, p) => {
+    let id = db.get('SELECT id FROM quotes WHERE project_id=?', p.id)?.id;
+    if (!id) id = Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at, project_id) VALUES (?,0,?,?,?,?)', p.name, JSON.stringify(emptyQuote()), me.id, new Date().toISOString(), p.id).lastInsertRowid);
+    const q = findQuote(id);
+    const has = (sql) => !!db.get(sql, p.id);
+    const byHand = !p.for_month && (p.budget > 0 || has('SELECT 1 FROM hours WHERE project_id=?') || has('SELECT 1 FROM costs WHERE project_id=?')
+      || has('SELECT 1 FROM report_lines WHERE project_id=? AND cents>0') || has('SELECT 1 FROM project_months WHERE project_id=? AND budget>0'));
+    if (me.role === 'owner' && !q.sent && isEmptyQuote(q) && !byHand) send(db, q, p, thisMonth());
+    return id;
+  };
   const canDeleteQuote = (me, q) => me.role === 'owner' || q.by_id === me.id;
   const quoteCard = (me, id) => {
     const found = findQuote(id);
@@ -1147,10 +1155,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       const q = findQuote(id);
       const p = quoteProject(q);
       const { price, hours, keep } = settleQuote(q.data, owners);
-      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, month: listMonth(db, q, p), hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon }, unused: !!p?.for_month && isEmptyQuote(q) };
+      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, month: listMonth(db, q, p), hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon }, unused: !!p && (!!p.for_month || !q.rev) && isEmptyQuote(q) };
     });
     return {
-      // (a client's month that was only opened is left out)
+      // (one that was only opened, from Earnings or a client, is left out)
       quotes: all.filter((q) => !q.preset && !q.unused).map(({ unused: _, ...q }) => q).sort((a, b) => b.month.localeCompare(a.month)), // the newest stay first within a month
       presets: all.filter((q) => q.preset).map(({ price: _, keep: __, unused: ___, ...q }) => q).reverse(),
       ...(me.role === 'owner' ? {
@@ -1237,6 +1245,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     if (me.role === 'owner') send(db, findQuote(q.id), findProject(id), thisMonth());
     return { project: id };
   }));
+  route('POST', '/api/projects/:id/quote', 'manager', ({ me, params }) => db.tx(() => ({ id: quoteOf(me, findProject(topProjectId(params.id))) })));
   const projectFor = (q, id) => {
     need(!q.preset, 400, 'Start a calculation from this preset first.');
     const p = findProject(topProjectId(id));

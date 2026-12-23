@@ -5,7 +5,13 @@ import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
 import { fitBudget, followBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice, settleQuote } from './quote.js';
 
-export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0]) : showList(box, me));
+export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0], /^20\d{2}-\d{2}$/.test(args[1] || '') ? args[1] : null) : showList(box, me));
+
+// From a month in Earnings to the calculation of a project there. The address keeps the month, for the way back.
+export async function openFromEarnings(p, month) {
+  const made = await attempt(() => api('POST', `/projects/${p.id}/quote`));
+  if (made) location.hash = p.client ? `#/client/${p.client}/calculation/${made.id}/${month}` : `#/calculator/${made.id}/${month}`;
+}
 const open = (id) => { location.hash = `#/calculator/${id}`; };
 const start = (from) => attempt(async () => open((await api('POST', '/quotes', from ? { from } : {})).id));
 const percent = (n) => `${num(n)}%`;
@@ -69,7 +75,7 @@ function editDefaults({ defaults: now, people }, done) {
 }
 
 // ---------- one calculation ----------
-async function showOne(box, me, id) {
+async function showOne(box, me, id, earned) {
   let q;
   let saving = 0;
   let saves = 0; // how many there were, to notice one that happened during a load
@@ -82,7 +88,7 @@ async function showOne(box, me, id) {
   };
   // A client's month belongs to that client: it goes back there, and its project can't be changed.
   const client = () => (q.project?.for_month ? q.project.client_id : null);
-  const back = () => (client() ? `#/client/${client()}/reports` : '#/calculator');
+  const back = () => (earned && owner ? `#/earnings/${earned}` : client() ? `#/client/${client()}/reports` : '#/calculator');
   const openReport = async () => {
     const made = await attempt(() => api('POST', `/clients/${client()}/months`, { month: q.project.for_month }));
     if (made) location.hash = `#/client/${client()}/reports/${made.id}`;
@@ -502,7 +508,7 @@ async function showOne(box, me, id) {
     };
 
     swap(box,
-      h('a', { class: 'link quote-back', href: back() }, client() ? '‹ Monthly reports' : '‹ Calculator'),
+      h('a', { class: 'link quote-back', href: back() }, earned && owner ? `‹ Earnings, ${monthName(earned)}` : client() ? '‹ Monthly reports' : '‹ Calculator'),
       h('div', { class: 'report-head' },
         client() ? h('h1', { class: 'quote-month' }, pageIcon(q.project.icon), h('span', {}, q.name)) : h('h1', {}, nameCell()),
         client() ? h('button', { class: 'btn quote-link', onclick: openReport }, icon('note'), 'Report') : !q.preset && h('button', { class: 'btn quote-link', 'aria-label': 'Project of this calculation', onclick: chooseProject }, q.project ? [pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)] : 'Choose a project'),

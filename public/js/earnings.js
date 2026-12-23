@@ -1,6 +1,7 @@
 import { api, attempt, dayNumber, fadeOut, fromDayNumber, h, money, monthName, parseNumber, shiftMonth, swap, thisMonth, toast, today } from './util.js';
-import { closePop, icon, pageIcon, pop } from './pop.js';
+import { atMouse, closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
+import { openFromEarnings } from './calculator.js';
 import { createTalk } from './talk.js';
 import { chooseMonth, choosePill, moneyCell, showSide, sideLayout, sizable } from './months.js';
 
@@ -113,6 +114,20 @@ export async function showEarnings(box, { me, args }) {
     me, onChange: load, start: month === thisMonth() ? today() : `${month}-01`, end: fromDayNumber(dayNumber(`${shiftMonth(month, 1)}-01`) - 1),
   });
 
+  // A click opens the calculation, and the right button also offers the project.
+  const openReport = async (p) => {
+    const made = await attempt(() => api('POST', `/clients/${p.client}/months`, { month }));
+    if (made) location.hash = `#/client/${p.client}/reports/${made.id}`;
+  };
+  const menuOf = (p) => (ev) => {
+    if (ev.target.closest('input')) return; // a field keeps its own menu, to paste
+    ev.preventDefault();
+    const item = (picture, label, run) => h('button', { class: 'pop-item', onclick: () => { closePop(); run(); } }, icon(picture), label);
+    pop(atMouse(ev), () => h('div', { class: 'pop-list' },
+      item('list', 'Open calculation', () => openFromEarnings(p, month)),
+      p.client ? item('note', 'View report', () => openReport(p)) : item('file', 'View project', () => openCard(p.id, { me, onChange: load }))), { label: p.name });
+  };
+
   function drawMonth() {
     if (!month || !e) { showSide(box, right, null); return; }
     const t = e.totals;
@@ -125,7 +140,7 @@ export async function showEarnings(box, { me, args }) {
     talk.draw(e.comments, `earnings/${month}`);
     const total = (label, cents, note) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, label),
       h('div', { class: 'value' }, signed(cents), note && h('span', { class: 'muted small' }, note)));
-    const name = (p, tag) => h('button', { class: 'task-name', title: p.name, onclick: () => openCard(p.id, { me, onChange: load }) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name), tag);
+    const name = (p, tag) => h('button', { class: 'task-name', title: p.name, onclick: () => openFromEarnings(p, month) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name), tag);
 
     swap(right,
       h('div', { class: 'peek-top' },
@@ -149,7 +164,7 @@ export async function showEarnings(box, { me, args }) {
           h('thead', {}, h('tr', {}, h('th', {}, 'Project name'), h('th', { class: 'num' }, 'Budget'), h('th', { class: 'num' }, 'Cost'), h('th', { class: 'num' }, 'Extra costs'),
             h('th', { class: 'num' }, 'Profit'), h('th', {}, 'Payment method'), h('th', {}, 'Status'))),
           h('tbody', {},
-            e.projects.map((p) => h('tr', {},
+            e.projects.map((p) => h('tr', { oncontextmenu: menuOf(p) },
               h('td', {}, name(p, p.monthly && h('span', { class: 'pay-tag', title: 'The client pays every month. A new budget counts from this month on.' }, 'Monthly'))),
               h('td', { class: 'num' }, moneyCell({
                 cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars${p.monthly ? ', from this month on' : ''}`,
@@ -166,7 +181,7 @@ export async function showEarnings(box, { me, args }) {
                   list: Object.keys(STATUSES), now: p.status, look: statusPill, label: 'Status', save: (s) => change('PUT', `/projects/${p.id}/money`, { status: s, month }),
                 }),
               }, statusPill(p.status))))),
-            e.running.map((p) => h('tr', { class: 'later' }, h('td', {}, name(p)),
+            e.running.map((p) => h('tr', { class: 'later', oncontextmenu: menuOf(p) }, h('td', {}, name(p)),
               h('td', { colSpan: 6, class: 'muted' }, 'Still running, counts in ',
                 h('button', { class: 'link', onclick: () => open(p.end.slice(0, 7)) }, monthName(p.end.slice(0, 7))))))),
           h('tfoot', {}, h('tr', {}, h('td', { colSpan: 7 }, h('button', { class: 'new-line', onclick: addProject }, icon('plus'), 'New project'))))))),

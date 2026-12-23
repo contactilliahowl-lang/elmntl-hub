@@ -25,8 +25,8 @@ export async function openCalculation(client, month) {
 }
 
 export async function showClient(box, { me, args }) {
-  const [id, asked, opened] = args;
-  if (asked === 'calculation' && me.role !== 'member') return showCalculator(box, { me, args: [opened] });
+  const [id, asked, opened, earned] = args;
+  if (asked === 'calculation' && me.role !== 'member') return showCalculator(box, { me, args: [opened, earned] });
   if (asked === 'preview' && me.role !== 'member') return showPreview(box, id);
   const inPage = asked === 'page';
   const tab = asked === 'calculation' ? 'reports' : inPage || TABS.some(([k]) => k === asked) ? asked : 'overview';

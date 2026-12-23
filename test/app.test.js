@@ -272,6 +272,28 @@ test('a monthly report of a client is the same numbers as reports and Earnings',
   assert.equal(db.get("SELECT COUNT(*) n FROM projects WHERE kind='report'").n, 0);
 });
 
+test('a project in Earnings opens its calculation, and numbers written by hand stay until it is bound', async () => {
+  const open = async (p, who = as.owner) => ok(await who('GET', `/api/quotes/${ok(await who('POST', `/api/projects/${p.id}/quote`)).id}`));
+  const listed = async (q) => ok(await as.owner('GET', '/api/quotes')).quotes.some((x) => x.id === q.id);
+  const dates = { start: '2014-03-01', end: '2014-03-20' };
+  const p = await project({ name: 'Never calculated', ...dates });
+  assert.equal((await as.mia('POST', `/api/projects/${p.id}/quote`)).status, 403);
+  const q = await open(p);
+  assert.deepEqual([q.name, q.project.id, q.project.on, (await open(p)).id, await listed(q)], ['Never calculated', p.id, true, q.id, false]);
+  ok(await as.owner('PUT', `/api/quotes/${q.id}`, { rev: q.rev, name: q.name, data: { ...q.data, tax: 0, lines: [{ user_id: ids.mia, hours: 1000, sell: 5000, rate: 2000 }] } }));
+  const earned = async (x) => ok(await as.owner('GET', '/api/earnings/2014-03')).projects.find((y) => y.id === x.id);
+  assert.deepEqual([(await earned(p)).budget, (await earned(p)).people, await listed(q)], [50000, 20000, true]);
+
+  const byHand = await project({ name: 'By hand', ...dates });
+  ok(await as.owner('PUT', `/api/projects/${byHand.id}/budget`, { budget: 700, month: '2014-03' }));
+  const other = await open(byHand);
+  assert.equal(other.project.on, false);
+  ok(await as.owner('PUT', `/api/quotes/${other.id}`, { rev: other.rev, name: other.name, data: { ...other.data, lines: [{ user_id: ids.mia, hours: 100, sell: 5000, rate: 2000 }] } }));
+  assert.deepEqual([(await earned(byHand)).budget, (await earned(byHand)).people], [70000, 0]);
+
+  // A manager opens one without binding it.
+  assert.equal((await open(await project({ name: 'Opened by a manager', ...dates }), as.manager)).project.on, undefined);
+});
 test('a month of a client is calculated like a project, and is in no list of projects', async () => {
   const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Calculated' }));
   const [m, at] = ['2015-02', `/api/clients/${id}/months/2015-02`];

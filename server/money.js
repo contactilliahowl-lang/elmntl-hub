@@ -141,10 +141,10 @@ function projectMoney(db) {
   const byMonth = Map.groupBy(db.all('SELECT * FROM project_months ORDER BY month'), (r) => r.project_id);
 
   const out = [];
-  const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, p.for_month, COALESCE(m.method,'') AS method,
+  const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, p.for_month, p.client_id, COALESCE(m.method,'') AS method,
     COALESCE(m.status,'unfinished') AS status, COALESCE(m.monthly,0) AS monthly, COALESCE(m.tax,0) AS percent
     FROM live_projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
-  for (const { monthly, percent, for_month: forMonth, ...p } of projects) {
+  for (const { monthly, percent, for_month: forMonth, client_id: client, ...p } of projects) {
     const months = monthly ? monthsBetween(p.start, p.end) : [p.end.slice(0, 7)];
     const own = (monthly && byMonth.get(p.id)) || [];
     // Something spent before the project started or after it ended goes to its first or last month.
@@ -158,7 +158,7 @@ function projectMoney(db) {
       const status = monthly ? own.find((r) => r.month === month)?.status ?? 'unfinished' : p.status;
       if (forMonth && !budget && !people && !extra) continue; // nothing is calculated for this month yet
       const tax = Math.round((Math.max(0, budget - extra) * percent) / 100); // extra costs only pass through, as in the calculator
-      out.push({ ...p, monthly: !!monthly, month, budget, status, people, tax, extra, profit: budget - people - tax - extra });
+      out.push({ ...p, ...(forMonth ? { client } : {}), monthly: !!monthly, month, budget, status, people, tax, extra, profit: budget - people - tax - extra });
     }
   }
   return out;
