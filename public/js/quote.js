@@ -27,16 +27,24 @@ export const sellPrice = (l, d) => Math.round((l.sell ?? l.auto ?? marginPrice(l
 export const lineCost = (l) => Math.round((l.hours * (l.rate ?? 0)) / 100);
 export const lineSell = (l, d) => Math.round((l.hours * sellPrice(l, d)) / 100);
 
-// The same, for when the client's budget doesn't cover what everyone usually gets. Then the studio keeps nothing: the others are paid
-// as always, and the owner with the most hours gets what is left. rest is that, { user_id, cents }, or null when there is enough.
-// owners: ids of those who can get less. Nobody else's pay ever gets smaller by itself.
+// The same, with what an owner gets when that isn't their usual pay. There are two cases, both with a client's budget:
+// it doesn't cover what everyone usually gets, and then the studio keeps nothing, or someone typed which percentage the studio
+// keeps (d.keep). The others are paid as always and an owner gets what is left. rest is that, { user_id, cents }, otherwise null.
+// owners: ids of those whose pay can change. Nobody else's ever does by itself.
 export function settleQuote(d, owners) {
   const t = priceQuote(d);
-  const own = d.budget && t.keep < 0 && d.lines.filter((l) => l.hours && owners.includes(l.user_id)).sort((a, b) => b.hours - a.hours)[0];
-  if (!own) return { ...t, rest: null };
-  const usual = lineCost(own);
-  const cents = Math.max(0, usual + t.keep);
-  return { ...t, people: t.people - usual + cents, keep: t.keep + usual - cents, rest: { user_id: own.user_id, cents } };
+  const own = t.price - t.extra;
+  const chosen = d.budget && typeof d.keep === 'number';
+  const hoursOf = (uid) => d.lines.find((l) => l.user_id === uid)?.hours ?? 0;
+  const [most] = [...owners].sort((a, b) => hoursOf(b) - hoursOf(a) || a - b);
+  const who = chosen && owners.includes(d.lead) ? d.lead : most;
+  if (!who || !(chosen || (d.budget && t.keep < 0 && hoursOf(who)))) return { ...t, rest: null };
+  const line = d.lines.find((l) => l.user_id === who);
+  const usual = line ? lineCost(line) : 0;
+  const goal = chosen ? Math.round((Math.max(0, own) * d.keep) / 100) : 0;
+  const cents = Math.max(0, usual + t.keep - goal);
+  const keep = t.keep + usual - cents;
+  return { ...t, people: t.people - usual + cents, keep, share: own > 0 ? Math.round((keep / own) * 100) : 0, rest: { user_id: who, cents } };
 }
 
 // How many hours one helper usually gets. The cube stays within this when the budget allows it.

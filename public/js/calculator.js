@@ -109,6 +109,8 @@ async function showOne(box, me, id) {
   };
   const act = (change) => attempt(() => save(change));
   const owner = me.role === 'owner';
+  const settle = (d) => settleQuote(d, q.people.filter((u) => u.owner).map((u) => u.id));
+  const keeps = (d) => !!d.budget && typeof d.keep === 'number'; // someone typed what the studio keeps
   const person = (uid) => q.people.find((u) => u.id === uid);
   // Everyone is in the list. Someone joins the calculation with their first number.
   const newLine = ({ id: user_id, sell, rate, auto }) => ({ user_id, hours: 0, sell, ...(owner ? { rate } : { auto }) });
@@ -127,7 +129,7 @@ async function showOne(box, me, id) {
     return now.length || hoursOf(leadId()) || !picked ? now : picked.filter((uid) => uid !== leadId());
   };
   const before = []; // budget, lead and hours before each roll or reset, to go back
-  const remember = () => before.push({ budget: q.data.budget ?? null, lead: q.data.lead ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, { hours: l.hours, fixed: l.fixed }])) });
+  const remember = () => before.push({ budget: q.data.budget ?? null, lead: q.data.lead ?? null, keep: q.data.keep ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, { hours: l.hours, fixed: l.fixed }])) });
   // Hours someone typed while there is a client budget. The cube leaves them, until they are cleared.
   const isFixed = (uid) => !!q.data.budget && q.data.lines.some((l) => l.user_id === uid && l.fixed && l.hours);
   const between = (from, to, at = Math.random()) => from + at * (to - from);
@@ -171,10 +173,10 @@ async function showOne(box, me, id) {
   };
   const goal = () => q.data.budget || priceQuote(q.data).price; // without a budget, the price it has now
   const goBack = () => {
-    const { hours, budget, lead, picked: helpers } = before.pop();
+    const { hours, budget, lead, keep, picked: helpers } = before.pop();
     picked = helpers;
     return act((d) => {
-      Object.assign(d, { budget, lead });
+      Object.assign(d, { budget, lead, keep });
       for (const l of d.lines) Object.assign(l, { hours: 0, fixed: false }, hours.get(l.user_id));
     });
   };
@@ -184,7 +186,7 @@ async function showOne(box, me, id) {
     remember();
     picked = null;
     return act((d) => {
-      Object.assign(d, { budget: null, lead: null });
+      Object.assign(d, { budget: null, lead: null, keep: null });
       for (const l of d.lines) Object.assign(l, { hours: 0, fixed: false });
     });
   };
@@ -205,7 +207,7 @@ async function showOne(box, me, id) {
     return h('div', { class: 'quote-budget' },
       h('div', { class: 'quote-budget-row' },
         h('label', { class: 'quote-goal' }, h('span', { class: 'muted small' }, 'Client budget'),
-          moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100)) : save((d) => { d.budget = null; for (const l of d.lines) l.fixed = false; })) })),
+          moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100)) : save((d) => { d.budget = null; d.keep = null; for (const l of d.lines) l.fixed = false; })) })),
         h('div', {}, h('div', { class: 'muted small' }, 'Most of the work'),
           h('button', { class: 'btn', 'aria-label': 'Who does most of the work', onclick: (e) => choosePill(e.currentTarget, {
             list: q.people.filter((u) => u.active || u.id === lead).map((u) => u.id), now: lead, label: 'Most of the work', look: (uid) => person(uid).name, save: chooseLead,
@@ -221,7 +223,35 @@ async function showOne(box, me, id) {
           onclick: () => { if (goal()) fit(goal(), { roll: true }); else { toast('Type the client budget first.'); box.querySelector('[data-key="budget"]')?.focus(); } },
         }, icon('dice'))),
       h('div', { class: `small ${over > 0 ? 'danger-text' : 'muted'}` }, !budget ? 'Type what the client can pay and it fills in the hours. The cube gives another mix.'
-        : over > 0 ? `These hours cost ${money(over)} more than the client can pay.` : !t.hours ? 'No hours yet. The cube fills them in, or type them yourself.' : over ? `These hours come to ${money(t.full)}. The other ${money(-over)} stays with the studio.` : 'Exactly the budget.'));
+        : over > 0 ? `These hours cost ${money(over)} more than the client can pay.` : !t.hours ? 'No hours yet. The cube fills them in, or type them yourself.' : over ? `These hours come to ${money(t.full)}, ${money(-over)} less than the client pays.` : 'Exactly the budget.'));
+  }
+
+  // The percentage the studio keeps. With a client's budget the rest goes to an owner; without one it sets the price that gives it.
+  const saveKeep = async (v) => {
+    if (v === '') return save((d) => { d.keep = null; });
+    const n = parseNumber(v);
+    if (!(n >= 0 && n <= 100)) throw new Error('Type a percentage from 0 to 100.');
+    if (!q.data.budget) {
+      const { people, extra } = priceQuote(q.data);
+      const part = 1 - (q.data.tax + n) / 100;
+      if (!people) throw new Error('Type the client budget or someone\'s hours first.');
+      if (part <= 0.01) throw new Error('That leaves nothing to pay people with.');
+      remember();
+      return save((d) => { d.budget = Math.ceil(people / part / 100) * 100 + extra; });
+    }
+    const most = settle({ ...q.data, keep: 100 }).share;
+    if (n > most) throw new Error(`The studio can keep ${Math.max(0, most)}% at most here. Taxes, costs and the others take the rest.`);
+    return save((d) => { d.keep = Math.round(n * 100) / 100; });
+  };
+  function keepLine(t) {
+    const typed = keeps(q.data);
+    const now = typed && Math.round(q.data.keep) === t.share ? q.data.keep : t.share;
+    const input = textCell({ value: String(now), key: 'keep', label: 'Studio keeps, in percent', maxLength: 6, save: (v) => saveKeep(v).catch((e) => { draw(); throw e; }) }); // (a refused number goes back)
+    input.inputMode = 'decimal';
+    input.classList.toggle('typed', typed);
+    input.title = typed ? 'You typed this. Clear it to go back to the usual.' : 'Type how much the studio keeps';
+    input.addEventListener('focus', () => input.select());
+    return h('div', { class: `quote-sum quote-keep ${t.keep < 0 ? 'danger-text' : ''}` }, h('span', {}, 'Studio keeps'), h('span', { class: 'grow' }, input, '%'), h('span', {}, money(t.keep)));
   }
 
   const addExtra = async () => {
@@ -382,7 +412,7 @@ async function showOne(box, me, id) {
     late = !!at && box.contains(at) && at.dataset.key === 'name' && at.value !== at.defaultValue;
     if (late) return;
     const { data: d } = q;
-    const t = owner ? settleQuote(d, q.people.filter((u) => u.owner).map((u) => u.id)) : priceQuote(d);
+    const t = owner ? settle(d) : priceQuote(d);
     const set = (key) => (v) => save((now) => { now[key] = v; });
     const share = (key, label) => h('span', { class: 'percent' }, numberInput({ value: d[key], key, label, save: set(key) }), '%');
     const option = (label, hint, ...controls) => h('div', { class: 'quote-option' }, h('div', { class: 'grow' }, h('div', {}, label), h('div', { class: 'muted small' }, hint)), controls);
@@ -394,9 +424,10 @@ async function showOne(box, me, id) {
     const paid = priced && owner; // what the studio pays is only for owners
     const team = q.people.filter((u) => u.active || d.lines.some((l) => l.user_id === u.id && l.hours));
     // What is left of the price for the one who does most of the work, once everyone else, costs and taxes are paid.
-    // When the budget is small that is an owner's pay, and the studio keeps nothing.
+    // When an owner gets what is left of the budget, that is it.
     const lead = paid && d.lines.find((l) => l.user_id === (t.rest?.user_id ?? leadId()) && l.hours);
-    const left = lead && Math.round(((t.keep + (t.rest?.cents ?? lineCost(lead))) * 100) / lead.hours);
+    const left = lead && Math.round(((t.rest ? t.rest.cents + Math.min(0, t.keep) : t.keep + lineCost(lead)) * 100) / lead.hours);
+    const all = !t.rest || keeps(d); // a budget that is too small shows only what is left
     const pickMarket = (e) => choosePill(e.currentTarget, {
       list: Object.keys(q.markets), now: d.market, label: 'Client from', look: (m) => `${m} × ${num(q.markets[m])}`,
       save: (m) => save((now) => { now.market = m; now.coef = q.markets[m]; }),
@@ -463,12 +494,12 @@ async function showOne(box, me, id) {
           t.extra > 0 && sum('Extra costs', t.extra),
           h('div', { class: 'quote-total' }, sum('Client price', t.price, 'total'), t.full > t.price && h('div', { class: 'muted' }, `(should cost ${money(t.full)})`)),
           paid && [
-            !t.rest && sum('Studio pays people', t.people, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
+            all && sum('Studio pays people', t.people, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
             t.tax > 0 && sum(`Taxes ${percent(d.tax)}`, t.tax, 'muted'),
-            !t.rest && sum(`Studio keeps${t.work ? `, ${percent(t.share)}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
+            all && keepLine(t),
             !t.rest && sum('Lowest without losing money', t.least, 'muted'),
-            lead && h('div', { class: `quote-left ${t.rest && !t.extra && !t.tax ? 'first' : ''}` }, t.rest && sum(`Left for ${person(lead.user_id).name}`, t.rest.cents), sum(`Left per hour for ${person(lead.user_id).name}`, left, left < 0 ? 'danger-text' : ''),
-              h('div', { class: 'muted small' }, `After helpers, costs and taxes.${lead.rate ? ` Usual rate: ${money(lead.rate)}.` : ''}`)),
+            (lead || t.rest) && h('div', { class: `quote-left ${!all && !t.extra && !t.tax ? 'first' : ''}` }, t.rest && sum(`Left for ${person(t.rest.user_id).name}`, t.rest.cents), lead && sum(`Left per hour for ${person(lead.user_id).name}`, left, left < 0 ? 'danger-text' : ''),
+              h('div', { class: 'muted small' }, `After helpers, costs${keeps(d) ? ', taxes and what the studio keeps' : ' and taxes'}.${lead?.rate ? ` Usual rate: ${money(lead.rate)}.` : ''}`)),
           ],
           q.project ? [
             h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),

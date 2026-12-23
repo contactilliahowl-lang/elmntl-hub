@@ -640,6 +640,17 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   assert.equal((await save({ lines: [{ ...line(200), fixed: true }] })).project.changes, false);
   assert.equal(ok(await as.owner('GET', `/api/quotes/${id}`)).data.lines[0].fixed, true);
   assert.deepEqual(await earned(fresh), [120000, usual * 2, 0]); // these hours alone would be less
+  // What the studio keeps is chosen: an owner without hours gets the rest as an amount, and a manager never sees or changes it.
+  const boss = async () => ok(await as.owner('GET', `/api/reports/${ids.owner}/${month}`)).rows.find((r) => r.project_id === fresh)?.price ?? 0;
+  assert.equal((await save({ keep: 25, lead: ids.owner })).project.changes, false);
+  assert.deepEqual([await boss(), (await earned(fresh))[1]], [120000 - 12000 - 30000 - usual * 2, 120000 - 12000 - 30000]);
+  assert.equal('keep' in (await save({ keep: 90 }, as.manager)).data, false);
+  assert.equal(ok(await as.owner('GET', `/api/quotes/${id}`)).data.keep, 25);
+  await save({ lines: [] });
+  assert.equal(await boss(), 120000 - 12000 - 30000);
+  await save({ keep: null });
+  assert.equal(await boss(), 0);
+  assert.equal((await as.owner('PUT', `/api/quotes/${id}`, { rev: q.rev, name: q.name, data: { ...q.data, keep: 101 } })).status, 400);
   ok(await link(null));
   ok(await link(other));
 
@@ -692,6 +703,12 @@ test('a budget that is too small leaves the studio nothing and the owner the res
   assert.deepEqual([t.price, t.full, t.people, t.tax, t.keep, t.rest], [90000, 355400, 83700, 6300, 0, { user_id: 1, cents: 43200 }]);
   // Enough for everyone, no budget, or no owner in it: as always.
   for (const [x, owners] of [[{ ...d, budget: 300000 }, [1]], [{ ...d, budget: null }, [1]], [d, [9]]]) assert.deepEqual(settleQuote(x, owners), { ...priceQuote(x), rest: null });
+  // Someone chose what the studio keeps: the owner gets the rest, also without hours. The others' pay stays.
+  const calm = { ...d, budget: 80200, lead: 1, keep: 20, lines: [line(3, 1500, 1500, 2200)] };
+  const s = settleQuote(calm, [1]);
+  assert.deepEqual([s.tax, s.keep, s.share, s.rest, s.people], [5614, 16040, 20, { user_id: 1, cents: 80200 - 5614 - 22500 - 16040 }, 80200 - 5614 - 16040]);
+  assert.deepEqual([settleQuote({ ...calm, keep: 0 }, [1]).keep, settleQuote({ ...calm, keep: 100 }, [1]).rest.cents, settleQuote({ ...calm, keep: 100 }, [1]).share], [0, 0, 65]);
+  assert.equal(settleQuote({ ...calm, budget: null }, [1]).rest, null);
   // Not even enough for the others.
   const none = settleQuote({ ...d, budget: 30000 }, [1]);
   assert.deepEqual([none.rest.cents, none.keep], [0, 30000 - 2100 - 40500]);

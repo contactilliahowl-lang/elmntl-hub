@@ -718,6 +718,9 @@ table.tasks.sized { min-width: 0; }
 .quote-sum { display: flex; gap: 12px; }
 .quote-sum.total { margin: 6px 0; padding: 12px 0; border: solid var(--line); border-width: 1px 0; align-items: baseline; }
 .quote-sum.total span:last-child { font-size: 24px; font-weight: 500; }
+.quote-keep { align-items: center; }
+.quote-keep input { width: 50px; height: 26px; margin-right: 4px; padding: 0 6px; text-align: right; }
+.quote-keep input.typed { color: var(--accent); }
 .quote-total { padding: 12px 0; border: solid var(--line); border-width: 1px 0; margin: 6px 0; }
 .quote-total .quote-sum.total { margin: 0; padding: 0; border: 0; }
 .quote-total .muted { text-align: right; }

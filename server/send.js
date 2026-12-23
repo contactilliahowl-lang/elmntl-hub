@@ -24,7 +24,7 @@ const earlierPay = (db, uid, month, id) => db.all(`SELECT h.month, h.hundredths,
   .map((x) => ({ month: x.month, cents: x.cents ?? priceOf(x.hundredths, rateFor(db, uid, x.month)) }));
 
 // What would change. Someone's hours are { name, from, to }, the budget is { from, to }, costs are the new list.
-// Who gets what is left of a small budget has pay, an amount instead of hours.
+// Who gets what is left of a budget has pay, an amount instead of hours.
 export function planSend(db, q, p, now) {
   const { status, monthly } = moneyOf(db, p);
   const month = monthFor(p, monthly, now);
@@ -37,12 +37,13 @@ export function planSend(db, q, p, now) {
   if (!worked && !q.data.budget) return out;
 
   const { price, tax, rest } = settleQuote(q.data, ownerIds(db));
+  const counts = worked || rest || Object.values(sent.hours).some((x) => !x.hours);
   const lines = new Map(q.data.lines.map((l) => [l.user_id, l]));
-  for (const uid of worked ? new Set([...lines.keys(), ...Object.keys(sent.hours).map(Number)]) : []) {
+  for (const uid of counts ? new Set([...lines.keys(), ...Object.keys(sent.hours).map(Number), ...(rest ? [rest.user_id] : [])]) : []) {
     const was = sent.hours[uid];
-    const { hours, rate } = lines.get(uid) ?? { hours: 0, rate: was.rate };
-    const pay = hours && rest?.user_id === uid ? rest.cents : null;
-    if (was ? was.hours === hours && was.rate === rate && (was.pay ?? null) === pay : !hours) continue;
+    const { hours, rate } = lines.get(uid) ?? { hours: 0, rate: was?.rate ?? 0 };
+    const pay = rest?.user_id === uid ? rest.cents : null;
+    if (was ? was.hours === hours && was.rate === rate && (was.pay ?? null) === pay : !hours && !pay) continue;
     const user = db.get('SELECT name FROM users WHERE id=?', uid);
     if (!user) continue;
     if (isPaid(db, uid, month, p.id)) { out.paid.push(user.name); continue; }
@@ -58,7 +59,7 @@ export function planSend(db, q, p, now) {
     const to = pay !== null ? 0 : Math.min(MOST, Math.max(0, hours - other));
     const from = hoursIn(db, uid, month, p.id);
     const cents = pay !== null ? Math.max(0, pay - got) || null : to && rate && rate !== rateFor(db, uid, month) ? priceOf(to, rate) : null;
-    if (hours) next.hours[uid] = { hours, rate, pay, put: to, cents }; else delete next.hours[uid];
+    if (hours || pay) next.hours[uid] = { hours, rate, pay, put: to, cents }; else delete next.hours[uid];
     out.hours.push({ user_id: uid, name: user.name, from, to, cents, pay: pay === null ? null : cents ?? 0, same: from === to && (lineIn(db, uid, month, p.id)?.cents ?? null) === cents });
   }
 
@@ -111,7 +112,7 @@ const tidy = (db, uid, month) => db.run("DELETE FROM report_lines WHERE user_id=
 
 // Call it inside a transaction.
 export function send(db, q, p, now) {
-  if (q.sent && q.sent.project_id === p.id && !moneyOf(db, p).monthly && q.sent.month !== monthFor(p, 0, now) && q.data.lines.some((l) => l.hours)) {
+  if (q.sent && q.sent.project_id === p.id && !moneyOf(db, p).monthly && q.sent.month !== monthFor(p, 0, now) && (q.data.lines.some((l) => l.hours) || typeof q.data.keep === 'number')) {
     takeBack(db, q.sent);
     q = { ...q, sent: null };
   }

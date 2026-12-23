@@ -868,7 +868,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const p = quoteProject(found);
     const owner = me.role === 'owner';
     const { sells } = quoteDefaults();
-    const { margin: ___, ...open } = q.data;
+    const { margin: ___, keep: ____, ...open } = q.data;
     const plan = owner && p && planSend(db, found, p, thisMonth());
     const hidden = ({ rate, ...l }) => ({ ...l, auto: marginPrice(rate, q.data) });
     return {
@@ -916,7 +916,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('PUT', '/api/quotes/:id', 'manager', ({ me, params, body }) => db.tx(() => {
     const q = findQuote(params.id);
     need(body.rev === q.rev, 409, 'Someone else just changed this. It shows the newest numbers now, so please make your change again.');
-    const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && { ...body.data, margin: q.data.margin });
+    const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && { ...body.data, margin: q.data.margin, keep: q.data.keep });
     need(clean, 400, 'One of the numbers is not valid.');
     const old = new Map(q.data.lines.map((l) => [l.user_id, l.rate]));
     if (clean.lead) findUser(clean.lead);
