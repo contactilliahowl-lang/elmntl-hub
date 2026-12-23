@@ -164,7 +164,7 @@ async function start() {
     drawn = same;
     const line = (p, cls) => h('button', { class: cls, data: { id: p.id }, title: p.name, onclick: () => openCard(p.id, { me, onChange: () => refresh?.() }) },
       pageIcon(p.icon), h('span', { class: 'cut' }, p.name), p.comments > 0 && h('span', { class: 'fav-count', title: 'Comments' }, String(p.comments)));
-    favorites.replaceChildren(...list.map(([p, kids]) => {
+    favorites.replaceChildren(...(list.length ? [h('div', { class: 'links-group' }, 'Focus')] : []), ...list.map(([p, kids]) => {
       const group = h('div', { class: `fav ${folded.has(p.id) ? 'folded' : ''}` });
       const kidsBox = kids.length > 0 && h('div', { class: 'fav-kids', inert: folded.has(p.id) }, h('div', {}, kids.map((k) => line(k, 'fav-kid'))));
       const fold = kidsBox && h('button', {

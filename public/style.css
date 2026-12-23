@@ -230,6 +230,13 @@ select.pill option { background: var(--raised); }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dot) 38%, transparent); pointer-events: none;
 }
 .going .fill { border-right: 3px solid var(--dot); background-image: linear-gradient(90deg, transparent calc(100% - 70px), #ffffff26); }
+/* A light that sweeps to today. On a long bar it only crosses the last part, so it is never too fast to see. */
+.going .fill { overflow: hidden; }
+.going .fill::after {
+  --run: min(var(--fill, 0px), 800px);
+  content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--fill, 0px) - var(--run) - 120px); width: 120px; opacity: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--dot) 30%, #ffffff30), transparent); animation: sweep 3s var(--beat, 0ms) infinite ease-in-out;
+}
 /* The name is bright on the filled part and quiet after it. */
 .what {
   --at: calc(var(--fill, 0px) - var(--what, 0px) - var(--shift, 0px));
@@ -544,8 +551,9 @@ mark[class*=g-] { padding: 2px 0; border-radius: 3px; }
 .icon-grid svg { width: 24px; height: 24px; }
 .talk-count { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 12px; color: #d3d1cd; }
 .talk-count .ico { width: 13px; height: 13px; }
-.favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 16px; }
+.favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .favorites:empty { display: none; }
+.favorites .links-group { margin-bottom: -8px; }
 .fav-head { display: flex; border-radius: 6px; background: #242529; }
 .fav-head:hover { background: #2a2b31; }
 .fav button { border: 0; border-radius: 6px; background: none; text-align: left; }
@@ -957,6 +965,7 @@ dialog:not([open]) { translate: 0 16px; }
 .unfold { animation: unfold var(--t) var(--ease); }
 .fold { animation: fold var(--t) var(--ease) forwards; pointer-events: none; }
 .turn { animation: turn var(--t) var(--ease); }
+@keyframes sweep { 15% { opacity: 1; } 75%, 100% { opacity: 1; translate: calc(var(--run) + 120px) 0; } }
 @keyframes appear { from { opacity: 0; } }
 @keyframes unfold { from { height: 0; opacity: 0; } }
 @keyframes fold { to { height: 0; opacity: 0; } }

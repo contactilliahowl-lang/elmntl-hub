@@ -304,6 +304,8 @@ export async function showTimeline(box, { me, args }) {
     const ends = inUse.map((p) => p.end).concat(now).sort();
     first = dayNumber(starts[0]) - 60;
     last = dayNumber(ends.at(-1)) + 180;
+    // The light on the bars goes on where it was, also when everything is drawn again.
+    inner.style.setProperty('--beat', `${-Math.round(performance.now() % 3000)}ms`);
     inner.style.setProperty('--days', `${(last - first + 1) * dw()}px`);
     rows = [];
     const kids = Map.groupBy(projects.filter((p) => p.parent_id), (p) => p.parent_id);
