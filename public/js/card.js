@@ -286,8 +286,8 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
     const client = clients.find((c) => c.id === (isHome ? p.id : p.client_id));
     const crumb = (href, picture, name) => h('a', { class: 'crumb', href }, picture, h('span', { class: 'cut' }, name));
     top.replaceChildren(
-      into ? h('nav', { class: 'crumbs', 'aria-label': 'Where this page is' }, client && crumb(`#/client/${client.id}/overview`, clientMark(client), client.name),
-        !isHome && pathTo(p.id).map((x) => [h('span', { class: 'muted' }, '/'), crumb(pageHash(p.client_id, x.id), pageIcon(x.icon), x.name)]))
+      isHome ? home?.view?.() || '' : into ? h('nav', { class: 'crumbs', 'aria-label': 'Where this page is' }, client && crumb(`#/client/${client.id}/overview`, clientMark(client), client.name),
+        pathTo(p.id).map((x) => [h('span', { class: 'muted' }, '/'), crumb(pageHash(p.client_id, x.id), pageIcon(x.icon), x.name)]))
         : h('button', { class: 'tool', title: 'Full page', 'aria-label': 'Full page', onclick: () => { wrap.classList.toggle('full'); fit(title); } }, icon('expand')),
       h('span', { class: 'grow' }),
       isPage && p.team_only ? teamOnly() : '',
@@ -601,7 +601,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
     if (before?.isConnected) before.focus({ preventScroll: true });
   };
   const self = {
-    pages: () => { if (alive && isPage) { editor?.pages(); if (!editor) redrawText(textEl, base); draw(); } },
+    pages: () => { if (alive && isPage) { if (editor) editor.pages(); else redrawText(textEl, base); draw(); } },
     here: () => tellHere(),
     unsaved: () => editor?.uploading?.() || dirty || !!busy || nameDirty,
     save: () => { sendName(); saveText(); },

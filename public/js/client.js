@@ -6,6 +6,7 @@ import { newProject, openCard } from './card.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
 import { askDelete } from './project.js';
 import { showCalculator } from './calculator.js';
+import { showPreview, viewToggle } from './preview.js';
 
 export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link'], ['files', 'Files', 'file']];
 export const clientColor = (c) => COLORS[c.icon?.split(':')[2]] || PEOPLE_COLORS[c.id % PEOPLE_COLORS.length];
@@ -26,6 +27,7 @@ export async function openCalculation(client, month) {
 export async function showClient(box, { me, args }) {
   const [id, asked, opened] = args;
   if (asked === 'calculation' && me.role !== 'member') return showCalculator(box, { me, args: [opened] });
+  if (asked === 'preview' && me.role !== 'member') return showPreview(box, id);
   const inPage = asked === 'page';
   const tab = asked === 'calculation' ? 'reports' : inPage || TABS.some(([k]) => k === asked) ? asked : 'overview';
   const p = await api('GET', `/clients/${id}`);
@@ -126,7 +128,7 @@ export async function showClient(box, { me, args }) {
 
   // The main page, and the pages inside it, are written in like any other page.
   if (tab === 'overview' || inPage) {
-    const home = !inPage && { buttons: () => shareButton || '', rows: () => TABS.slice(1).map(([key, name, look]) => [`#/client/${p.id}/${key}`, icon(look), name]) };
+    const home = !inPage && { view: () => canEdit && viewToggle(false, () => { location.hash = `#/client/${p.id}/preview`; }), buttons: () => shareButton || '', rows: () => TABS.slice(1).map(([key, name, look]) => [`#/client/${p.id}/${key}`, icon(look), name]) };
     const refresh = await openCard(inPage ? Number(opened) || 0 : p.id, { me, into: box, home, onChange: tell });
     if (!refresh) throw new Error('This page is not here anymore. It may be in the Trash.');
     return refresh;

@@ -262,6 +262,13 @@ test('a monthly report of a client is the same numbers as reports and Earnings',
   assert.ok(!/SECRET/.test(text), text);
   assert.deepEqual(JSON.parse(text).pages.map((x) => x.name).sort(), ['Inside open', 'Open page']);
 
+  // Client view gives the team exactly what the link gives, also while it is off.
+  const preview = async () => ok(await as.manager('GET', `/api/clients/${id}/preview`));
+  assert.deepEqual(await preview(), { ...JSON.parse(text), link_on: true });
+  ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: false }));
+  assert.deepEqual(await preview(), { ...JSON.parse(text), link_on: false });
+  assert.equal((await as.mia('GET', `/api/clients/${id}/preview`)).status, 403);
+
   ok(await as.manager('DELETE', `/api/projects/${id}`));
   ok(await as.owner('DELETE', `/api/trash/${id}`));
   assert.equal(db.get("SELECT COUNT(*) n FROM projects WHERE kind='report'").n, 0);

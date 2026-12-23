@@ -585,8 +585,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const now = clientMonth(db, c.id, m, db.all('SELECT * FROM users'));
     return { projects: now.projects.filter((p) => !p.team_only && p.hours).map(({ name, icon: picture, hours, calculated }) => ({ name: calculated ? 'Work' : name, icon: calculated ? '' : picture, hours })), meetings: now.meetings };
   };
-  route('GET', '/api/share/:key', 'public', ({ params }) => {
-    const c = shared(params.key);
+  const clientSees = (c) => {
     const assets = db.all('SELECT id, name, url FROM assets WHERE project_id=? AND photo=0 AND team_only=0 ORDER BY id', c.id);
     const { pages, meetings, reports } = sharedAll(c);
     const known = new Set(pages.map((p) => p.id));
@@ -604,6 +603,12 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
         id, name, icon: picture, start, first: firstLine(body), body: plain(body), ...(on ? { work: sharedHours(c, start.slice(0, 7)) } : {}),
       })),
     };
+  };
+  route('GET', '/api/share/:key', 'public', ({ params }) => clientSees(shared(params.key)));
+  // The same for the team, also while the link is off.
+  route('GET', '/api/clients/:id/preview', 'manager', ({ params }) => {
+    const { id, name, icon: picture, cover: photo, body, share } = findClient(params.id);
+    return { ...clientSees({ id, name, icon: picture, cover: photo, body: JSON.parse(body) }), link_on: !!share };
   });
   route('GET', '/api/share/:key/files/:id', 'public', async ({ params, res }) => {
     const c = shared(params.key);
