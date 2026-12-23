@@ -277,6 +277,11 @@ a.hub-title:hover { color: var(--accent); }
 .page-icon .mark { width: 72px; height: 72px; border-radius: 16px; font-size: 36px; }
 .page-icon .own { width: 72px; height: 72px; }
 .own { object-fit: cover; border-radius: 22%; }
+/* Over the client's picture, to show that it can be changed */
+.page-icon:has(.icon-tool):hover { background: none; }
+.icon-tool { position: absolute; inset: 4px 2px 2px 4px; display: grid; place-items: center; border-radius: 16px; background: #0c0c0ed9; color: #fff; opacity: 0; transition: opacity var(--t) var(--ease); }
+.page-icon .icon-tool svg { width: 24px; height: 24px; }
+.page-icon:is(:hover, :focus-visible, .on) .icon-tool { opacity: 1; }
 .add-cover { margin-left: 6px; }
 .inline .add-icon { margin-top: 0; opacity: 0; }
 .inline .peek-page:hover .add-icon, .inline .add-icon:focus-visible { opacity: 1; }
@@ -742,6 +747,7 @@ mark[class*=g-] { padding: 2px 0; border-radius: 3px; }
 .day.edge-day { background: var(--accent); color: var(--on-accent); }
 .day.now:not(.edge-day) { color: #e56458; font-weight: 500; }
 .icons { width: 252px; }
+.icons > .pop-item + .swatches { margin-top: 6px; }
 .swatches { display: flex; justify-content: space-between; padding: 4px 6px 8px; }
 .swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; }
 .swatch[aria-pressed=true] { outline: 2px solid #fff; outline-offset: 2px; }

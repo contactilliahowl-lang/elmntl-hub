@@ -107,13 +107,14 @@ let iconColor = 'blue';
 export function pickIcon(anchor, now, set, upload) {
   if (now.startsWith('i:')) iconColor = now.split(':')[2];
   const choose = (v) => { closePop(); set(v); };
+  const own = now.startsWith('f:');
   pop(anchor, (redraw) => h('div', { class: 'icons' },
+    upload && h('button', { class: 'pop-item', onclick: () => { closePop(); upload(); } }, icon('photos'), own ? 'Another picture' : 'Upload a picture'),
     h('div', { class: 'swatches' }, Object.entries(COLORS).map(([name, c]) => h('button', {
       class: 'swatch', style: { background: c }, title: name, 'aria-label': name, 'aria-pressed': String(name === iconColor), onclick: () => { iconColor = name; redraw(); },
     }))),
     h('div', { class: 'icon-grid' }, ICON_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => choose(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`)))),
-    upload && h('button', { class: 'pop-item', onclick: () => { closePop(); upload(); } }, icon('photos'), 'Use a picture'),
-    now && h('button', { class: 'pop-item', onclick: () => choose('') }, icon('trash'), 'Remove icon')), { label: 'Icon' });
+    now && h('button', { class: 'pop-item', onclick: () => choose('') }, icon('trash'), own ? 'Remove picture' : 'Remove icon')), { label: 'Icon' });
 }
 document.addEventListener('pointerdown', (e) => {
   if (open && !open.box.contains(e.target) && !open.anchor.contains(e.target)) closePop();

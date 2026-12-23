@@ -318,7 +318,8 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
 
     head.replaceChildren(...[p.archived && h('div', { class: 'archived-note' }, icon('archive'), h('span', { class: 'grow' }, 'This project is in the archive.'),
       canEdit && h('button', { class: 'btn', onclick: () => save({ archived: false }) }, 'Restore')), p.icon || isHome
-      ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': 'Icon', onclick: canEdit && chooseIcon }, isHome ? clientMark(p) : pageIcon(p.icon))
+      ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': isHome ? 'Picture of the client' : 'Icon', title: isHome && canEdit ? 'Change picture' : undefined, onclick: canEdit && chooseIcon },
+        isHome ? clientMark(p) : pageIcon(p.icon), isHome && canEdit && h('span', { class: 'icon-tool', 'aria-hidden': 'true' }, icon('photos')))
       : canEdit && h('button', { class: 'add-icon', onclick: chooseIcon }, icon('smile'), 'Add icon'),
       canEdit && isPage && !isHome && !p.cover && h('button', { class: 'add-icon add-cover', onclick: chooseCover }, icon('photos'), 'Add cover')].filter(Boolean));
     page.classList.toggle('with-cover', isPage && !!(p.cover || isHome));
