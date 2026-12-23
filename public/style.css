@@ -160,7 +160,7 @@ select.pill option { background: var(--raised); }
   background-blend-mode: hue, normal;
 }
 .account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-#page { overflow: auto; min-width: 0; }
+#page { overflow: auto; min-width: 0; border-radius: 7px; }
 .page-box { padding: 20px 28px 60px; max-width: 1180px; display: grid; gap: 18px; }
 .page-box > * { min-width: 0; }
 .page-box.full { max-width: none; height: 100%; padding: 0; gap: 0; display: flex; flex-direction: column; position: relative; }
@@ -847,6 +847,7 @@ dialog > * + * { margin-top: 12px; }
   .shell { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0; }
   .side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-radius: 0; border-bottom: 1px solid var(--line); }
   .side-main { display: contents; }
+  #page { border-radius: 0; }
   .brand { display: none; }
   .links { display: flex; order: 2; width: 100%; overflow-x: auto; scrollbar-width: none; }
   .links a { white-space: nowrap; }
