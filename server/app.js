@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
@@ -97,6 +98,17 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const findProject = (id) => {
     const p = db.get('SELECT * FROM live_projects WHERE id=?', Number(id) || 0);
     need(p, 404, 'That project was not found.');
+    return p;
+  };
+  // A project, a client or a meeting with one: they all open as a page, with text, files and comments.
+  const findPage = (id) => {
+    const p = db.get('SELECT * FROM live_pages WHERE id=?', Number(id) || 0);
+    need(p, 404, 'That page was not found.');
+    return p;
+  };
+  const findClient = (id) => {
+    const p = findPage(id);
+    need(p.kind === 'client', 404, 'That client was not found.');
     return p;
   };
   const topProjectId = (id) => {
@@ -275,14 +287,17 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   // ---------- projects ----------
   // Budgets are left out for everyone here. Only the earnings page has them.
-  const listProjects = (me) => {
+  // A page that is not a project is only here when it is asked for by its number.
+  const listProjects = (me, page = null) => {
     const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
     const comments = new Map(db.all('SELECT project_id, COUNT(*) AS n FROM comments GROUP BY project_id').map((c) => [c.project_id, c.n]));
     const favorites = new Set(db.all('SELECT project_id FROM favorites WHERE user_id=?', me.id).map((f) => f.project_id));
-    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived FROM live_projects ORDER BY place IS NULL, place, start, id').map((p) => ({
+    return db.all(`SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived, team_only, kind, (SELECT c.id FROM live_pages c WHERE c.id=p.client_id) AS client_id
+      FROM ${page ? 'live_pages' : 'live_projects'} p ${page ? 'WHERE id=?' : 'ORDER BY place IS NULL, place, start, id'}`, ...(page ? [page] : [])).map((p) => ({
       ...p,
       type: JSON.parse(p.type),
       archived: !!p.archived,
+      team_only: !!p.team_only,
       members: (members.get(p.id) || []).map((m) => m.user_id),
       comments: comments.get(p.id) || 0,
       favorite: favorites.has(p.id),
@@ -290,19 +305,19 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   };
   const isMonthly = (id) => !!db.get('SELECT monthly FROM project_money WHERE project_id=?', id)?.monthly;
   const card = (me, id) => {
-    const { body, body_rev: rev, parent_id: parentId, master } = findProject(id);
+    const { body, body_rev: rev, parent_id: parentId, master, kind } = findPage(id);
     const canEdit = atLeast(me, 'manager');
     return {
-      ...listProjects(me).find((x) => x.id === Number(id)),
+      ...listProjects(me, id)[0],
       body: JSON.parse(body),
       rev,
       master,
       can_edit: canEdit,
-      ...(me.role === 'owner' && !parentId ? { monthly: isMonthly(id) } : {}),
+      ...(me.role === 'owner' && !parentId && kind === 'project' ? { monthly: isMonthly(id) } : {}),
       blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=? AND blocker_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
       blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=? AND blocked_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
-      assets: db.all('SELECT id, name, url, bytes, file FROM assets WHERE project_id=? AND photo=0 ORDER BY id', id)
-        .map(({ file, ...a }) => ({ ...a, picture: file && isImage(a.name) ? file : null })),
+      assets: db.all('SELECT id, name, url, bytes, file, team_only FROM assets WHERE project_id=? AND photo=0 ORDER BY id', id)
+        .map(({ file, ...a }) => ({ ...a, team_only: !!a.team_only, picture: file && isImage(a.name) ? file : null })),
       comments: db.all(`SELECT c.id, c.text, c.created_at, c.user_id, u.name AS user_name FROM comments c
         JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.id`, id)
         .map((c) => ({ ...c, can_delete: c.user_id === me.id || me.role === 'owner' })),
@@ -349,7 +364,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(link !== null, 400, 'That is not a web link.');
     return link;
   };
+  // What can be changed on a page that is not a project.
+  const FIELDS = { client: ['name', 'icon'], meeting: ['name', 'icon', 'start', 'end', 'members', 'team_only'] };
   const saveProject = (old, body) => {
+    need(!FIELDS[old.kind] || Object.keys(body).every((k) => FIELDS[old.kind].includes(k)), 400, 'That cannot be changed here.');
     const p = {
       name: 'name' in body ? projectName(body.name) : old.name,
       stage: 'stage' in body ? oneOf(body.stage, STAGES, 'stage') : old.stage,
@@ -360,20 +378,22 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       lead: 'lead_id' in body ? (body.lead_id === null ? null : findUser(body.lead_id).id) : old.lead_id,
       master: 'master' in body ? masterLink(body.master) : old.master,
       parent: 'parent_id' in body ? newParent(body.parent_id, old) : old.parent_id,
+      client: 'client_id' in body ? (body.client_id === null ? null : findClient(body.client_id).id) : old.client_id,
     };
     need(p.end >= p.start, 400, 'The end date is before the start date.');
+    need(!('client_id' in body) || !p.parent, 400, 'Choose the client on the whole project. Its sub-items go with it.');
     need(!('archived' in body) || typeof body.archived === 'boolean', 400, 'Choose archived or not.');
     need(!body.archived || !p.parent, 400, 'Archive the whole project. Its sub-items go with it.');
     const archived = p.parent ? 0 : Number(body.archived ?? old.archived);
-    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=?,archived=?,master=? WHERE id=?',
-      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, p.master, old.id);
+    db.run('UPDATE projects SET name=?,stage=?,start=?,end=?,icon=?,type=?,lead_id=?,parent_id=?,archived=?,master=?,client_id=?,team_only=? WHERE id=?',
+      p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, p.master, p.client, 'team_only' in body ? (body.team_only ? 1 : 0) : old.team_only, old.id);
     if ('members' in body) saveMembers(old.id, body.members);
     if ('blocked_by' in body) saveBlocks(old.id, body.blocked_by, 'blocked_id', 'blocker_id');
     if ('blocking' in body) saveBlocks(old.id, body.blocking, 'blocker_id', 'blocked_id');
   };
 
   route('GET', '/api/projects', 'member', ({ me }) => listProjects(me));
-  route('GET', '/api/projects/:id', 'member', ({ me, params }) => card(me, findProject(params.id).id));
+  route('GET', '/api/projects/:id', 'member', ({ me, params }) => card(me, findPage(params.id).id));
 
   route('POST', '/api/projects', 'manager', ({ me, body }) => db.tx(() => {
     const start = day(body.start, 'Start date');
@@ -387,10 +407,84 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   }));
 
   route('PATCH', '/api/projects/:id', 'manager', ({ me, params, body }) => db.tx(() => {
-    const old = findProject(params.id);
+    const old = findPage(params.id);
     saveProject(old, body);
     return card(me, old.id);
   }));
+
+  // ---------- clients ----------
+  // A client's own page keeps its links and files as assets. Meetings are pages of their own. None of it is on the timeline or in any money.
+  const byDay = () => new Date().toISOString().slice(0, 10);
+  const newPage = (kind, name, date, client = null) => Number(db.run("INSERT INTO projects (name, stage, start, end, kind, client_id) VALUES (?,'not_started',?,?,?,?)", name, date, date, kind, client).lastInsertRowid);
+  const lineOf = (b) => b.s.map((s) => s.x).join('').trim();
+  const firstLine = (blocks) => (blocks.map(lineOf).find(Boolean) ?? '').slice(0, 160);
+  route('GET', '/api/clients', 'member', () => db.all("SELECT id, name, icon FROM live_pages WHERE kind='client' ORDER BY name COLLATE NOCASE, id"));
+  route('POST', '/api/clients', 'manager', ({ body }) => ({ id: newPage('client', text(body.name, 'Name'), byDay()) }));
+  route('GET', '/api/clients/:id', 'member', ({ me, params }) => {
+    const c = findClient(params.id);
+    const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
+    return {
+      ...card(me, c.id),
+      ...(atLeast(me, 'manager') ? { share: c.share } : {}),
+      projects: listProjects(me).filter((p) => p.client_id === c.id),
+      meetings: db.all(`SELECT id, name, icon, start, body, team_only, (SELECT COUNT(*) FROM comments WHERE project_id=p.id) AS comments
+        FROM live_pages p WHERE kind='meeting' AND client_id=? ORDER BY start DESC, id DESC`, c.id).map(({ body, ...m }) => {
+        const blocks = JSON.parse(body);
+        return {
+          ...m,
+          team_only: !!m.team_only,
+          members: (members.get(m.id) || []).map((x) => x.user_id),
+          first: firstLine(blocks),
+          todos: blocks.filter((b) => b.t === 'todo' && !b.d && lineOf(b)).length,
+        };
+      }),
+    };
+  });
+  route('POST', '/api/clients/:id/meetings', 'manager', ({ me, params, body }) =>
+    card(me, newPage('meeting', 'Untitled', day(body.day, 'Date'), findClient(params.id).id)));
+
+  // ---------- the link for a client ----------
+  // Whoever has it can look without signing in. Turned off and on again it is another link.
+  route('PUT', '/api/clients/:id/share', 'manager', ({ params, body }) => {
+    const c = findClient(params.id);
+    const share = body.on ? c.share ?? randomBytes(32).toString('hex') : null;
+    db.run('UPDATE projects SET share=? WHERE id=?', share, c.id);
+    return { share };
+  });
+  // Everything a client gets comes from these four. People, comments, hours, money and what projects have inside are left out on purpose.
+  const shared = (key) => {
+    const c = /^[0-9a-f]{64}$/.test(key) && db.get("SELECT id, name, icon FROM live_pages WHERE kind='client' AND share=?", key);
+    need(c, 404, 'This link does not work anymore.');
+    return c;
+  };
+  const sharedMeetings = (c) => db.all("SELECT id, name, icon, start, body FROM live_pages WHERE kind='meeting' AND client_id=? AND team_only=0 ORDER BY start DESC, id DESC", c.id)
+    .map((m) => ({ ...m, body: JSON.parse(m.body) }));
+  route('GET', '/api/share/:key', 'public', ({ params }) => {
+    const c = shared(params.key);
+    const assets = db.all('SELECT id, name, url FROM assets WHERE project_id=? AND photo=0 AND team_only=0 ORDER BY id', c.id);
+    return {
+      ...c,
+      links: assets.filter((a) => a.url).map(({ name, url }) => ({ name, url })),
+      files: assets.filter((a) => !a.url).map(({ id, name }) => ({ id, name, picture: isImage(name) })),
+      projects: db.all('SELECT name, icon, stage, start, end FROM live_projects WHERE client_id=? AND parent_id IS NULL AND archived=0 AND team_only=0 ORDER BY place IS NULL, place, start, id', c.id),
+      // Tags stay as plain words.
+      meetings: sharedMeetings(c).map((m) => ({ ...m, first: firstLine(m.body), body: m.body.map((b) => ({ ...b, s: b.s.map(({ m: _, ...s }) => s) })) })),
+    };
+  });
+  route('GET', '/api/share/:key/files/:id', 'public', async ({ params, res }) => {
+    const c = shared(params.key);
+    const a = db.get('SELECT * FROM assets WHERE id=? AND project_id=? AND photo=0 AND team_only=0 AND file IS NOT NULL', Number(params.id) || 0, c.id);
+    need(a, 404, 'That file was not found.');
+    await files.send(res, a).catch(() => { throw new Fail(404, 'That file was not found.'); });
+    return SENT;
+  });
+  route('GET', '/api/share/:key/photos/:file', 'public', async ({ params, res }) => {
+    const c = shared(params.key);
+    const a = sharedMeetings(c).some((m) => m.body.some((b) => b.p?.some((x) => x.f === params.file))) && db.get('SELECT * FROM assets WHERE file=? AND photo=1', params.file);
+    need(a && isImage(a.name), 404, 'That photo was not found.');
+    await files.send(res, a).catch(() => { throw new Fail(404, 'That photo was not found.'); });
+    return SENT;
+  });
 
   // Puts a project right before or after another one on the timeline, or a sub-item among those of its project. For everyone.
   route('PUT', '/api/projects/:id/place', 'manager', ({ params, body }) => db.tx(() => {
@@ -405,7 +499,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   // rev says which version was edited, so two people writing at once can't wipe each other's text.
   route('PUT', '/api/projects/:id/body', 'manager', ({ me, req, params, body }) => {
-    const p = findProject(params.id);
+    const p = findPage(params.id);
     const clean = cleanBody(body.body);
     need(clean, 400, 'That text could not be read.');
     // The page joins the newer text with its own and tries again.
@@ -419,7 +513,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   // Everyone can tick a to-do, also those who can't write. The line is found by its place and its words.
   route('POST', '/api/projects/:id/tick', 'member', ({ req, params, body }) => {
-    const p = findProject(params.id);
+    const p = findPage(params.id);
     const blocks = JSON.parse(p.body);
     const is = (b) => b?.t === 'todo' && b.s.map((s) => s.x).join('') === body.text;
     const same = blocks.filter(is);
@@ -443,12 +537,12 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   // Tags in a project leave Mentions with it and come back with it, so the red number is counted again.
   const tellTagged = (id) => {
-    const users = db.all('SELECT DISTINCT user_id FROM mentions WHERE project_id IN (SELECT id FROM projects WHERE id=? OR parent_id=?)', id, id);
+    const users = db.all("SELECT DISTINCT user_id FROM mentions WHERE project_id IN (SELECT id FROM projects WHERE id=? OR parent_id=? OR (kind='meeting' AND client_id=?))", id, id, id);
     if (users.length) live.mentions(users.map((x) => x.user_id));
   };
   // Deleting puts a project in the Trash, with everything it has. What people were paid for stays out of it, so nobody's pay changes.
   route('DELETE', '/api/projects/:id', 'manager', ({ me, params }) => db.tx(() => {
-    const p = findProject(params.id);
+    const p = findPage(params.id);
     need(!db.get('SELECT 1 FROM hours WHERE project_id=?', p.id), 409,
       'People have hours on this project, so deleting it would change their pay. Clear the hours first, or archive it.');
     need(!db.get('SELECT 1 FROM report_lines WHERE project_id=? AND cents IS NOT NULL', p.id), 409,
@@ -470,28 +564,35 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const deleteForever = async (id) => {
     const stored = db.tx(() => {
       const p = inTrash(id);
-      // A photo that was copied into another project's text moves there.
-      for (const a of db.all('SELECT a.id, a.file FROM assets a JOIN projects p ON p.id=a.project_id WHERE a.photo=1 AND (p.id=? OR p.parent_id=?)', p.id, p.id)) {
-        const other = db.get('SELECT id FROM projects WHERE id<>? AND parent_id IS NOT ? AND instr(body, ?)', p.id, p.id, a.file);
-        if (other) db.run('UPDATE assets SET project_id=? WHERE id=?', other.id, a.id);
-      }
-      const list = db.all(`SELECT a.file FROM assets a JOIN projects p ON p.id=a.project_id
-        WHERE a.file IS NOT NULL AND (p.id=? OR p.parent_id=?)`, p.id, p.id);
-      db.run('DELETE FROM projects WHERE id=?', p.id);
-      return list.map((a) => a.file);
+      // The meetings with a client go with the client. Its projects stay.
+      const meetings = db.all("SELECT id FROM projects WHERE kind='meeting' AND client_id=?", p.id).map((x) => x.id);
+      return [p.id, ...meetings].flatMap(dropPage);
     });
     await files.remove(stored);
   };
+  // Answers which files nobody needs any more.
+  const dropPage = (id) => {
+    // A photo that was copied into another project's text moves there.
+    for (const a of db.all('SELECT a.id, a.file FROM assets a JOIN projects p ON p.id=a.project_id WHERE a.photo=1 AND (p.id=? OR p.parent_id=?)', id, id)) {
+      const other = db.get('SELECT id FROM projects WHERE id<>? AND parent_id IS NOT ? AND instr(body, ?)', id, id, a.file);
+      if (other) db.run('UPDATE assets SET project_id=? WHERE id=?', other.id, a.id);
+    }
+    const list = db.all(`SELECT a.file FROM assets a JOIN projects p ON p.id=a.project_id
+      WHERE a.file IS NOT NULL AND (p.id=? OR p.parent_id=?)`, id, id);
+    db.run('DELETE FROM projects WHERE id=?', id);
+    return list.map((a) => a.file);
+  };
   // A sub-item that was deleted before its project shows up again when the project is back.
   route('GET', '/api/trash', 'manager', () =>
-    db.all(`SELECT p.id, p.name, p.icon, p.trashed, u.name AS by_name, t.name AS parent,
+    db.all(`SELECT p.id, p.name, p.icon, p.kind, p.trashed, u.name AS by_name, t.name AS parent, c.name AS client,
       (SELECT COUNT(*) FROM projects k WHERE k.parent_id=p.id AND k.trashed IS NULL) AS subs
-      FROM projects p LEFT JOIN projects t ON t.id=p.parent_id LEFT JOIN users u ON u.id=p.trashed_by
-      WHERE p.trashed IS NOT NULL AND t.trashed IS NULL ORDER BY p.trashed DESC, p.id DESC`)
+      FROM projects p LEFT JOIN projects t ON t.id=p.parent_id LEFT JOIN projects c ON c.id=p.client_id AND p.kind='meeting' LEFT JOIN users u ON u.id=p.trashed_by
+      WHERE p.trashed IS NOT NULL AND t.trashed IS NULL AND c.trashed IS NULL ORDER BY p.trashed DESC, p.id DESC`)
       .map(({ trashed, ...p }) => ({ ...p, days_left: Math.max(1, Math.ceil(TRASH_DAYS - (Date.now() - Date.parse(trashed)) / 86_400_000)) })));
   route('POST', '/api/projects/:id/restore', 'manager', ({ params }) => db.tx(() => {
     const p = inTrash(params.id);
     need(!p.parent_id || !db.get('SELECT 1 FROM projects WHERE id=? AND trashed IS NOT NULL', p.parent_id), 409, 'Restore its project first.');
+    need(p.kind !== 'meeting' || !db.get('SELECT 1 FROM projects WHERE id=? AND trashed IS NOT NULL', p.client_id), 409, 'Restore its client first.');
     db.run('UPDATE projects SET trashed=NULL, trashed_by=NULL WHERE id=?', p.id);
     tellTagged(p.id);
     return { id: p.id };
@@ -522,7 +623,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return SENT;
   });
   route('POST', '/api/live/here', 'member', ({ me, req, body }) => {
-    const p = body.project === null ? null : findProject(body.project);
+    const p = body.project === null ? null : findPage(body.project);
     const on = live.here(pageOf(req), me, p?.id ?? null, atLeast(me, 'manager') ? cleanCaret(body.caret) : null);
     return { on, rev: p?.body_rev }; // the page may have missed something before this
   }, 'quiet');
@@ -530,7 +631,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   // ---------- where you were tagged ----------
   route('GET', '/api/mentions', 'member', ({ me }) =>
     db.all(`SELECT m.id, m.place, m.source, m.text, m.created_at, m.seen, b.id AS by_id, b.name AS by_name, p.name AS project, p.icon, p.body
-      FROM mentions m JOIN users b ON b.id=m.by_id LEFT JOIN live_projects p ON p.id=m.project_id
+      FROM mentions m JOIN users b ON b.id=m.by_id LEFT JOIN live_pages p ON p.id=m.project_id
       WHERE m.user_id=? AND (m.project_id IS NULL OR p.id IS NOT NULL) ORDER BY m.id DESC LIMIT 200`, me.id)
       .filter((m) => mayOpen(me, m.place))
       .map(({ project, seen, body, ...m }) => {
@@ -548,7 +649,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   // ---------- comments and assets ----------
   route('POST', '/api/projects/:id/comments', 'member', ({ me, params, body }) => {
-    const { id } = findProject(params.id);
+    const { id } = findPage(params.id);
     const said = text(body.text, 'Comment', 5000);
     const made = db.run('INSERT INTO comments (project_id, user_id, text, created_at) VALUES (?,?,?,?)', id, me.id, said, new Date().toISOString()).lastInsertRowid;
     mentionInComment(me, `project/${id}`, `comments ${made}`, said, id);
@@ -557,7 +658,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('DELETE', '/api/comments/:id', 'member', ({ me, params }) => {
     const c = db.get('SELECT * FROM comments WHERE id=?', Number(params.id) || 0);
     need(c, 404, 'That comment was not found.');
-    findProject(c.project_id);
+    findPage(c.project_id);
     need(c.user_id === me.id || me.role === 'owner', 403, 'You can only delete your own comments.');
     db.run('DELETE FROM comments WHERE id=?', c.id);
     forgetComment(`comments ${c.id}`);
@@ -565,14 +666,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   });
 
   route('POST', '/api/projects/:id/links', 'manager', ({ me, params, body }) => {
-    const { id } = findProject(params.id);
+    const { id } = findPage(params.id);
     const url = safeLink(body.url);
     need(url, 400, 'That is not a web link.');
     db.run('INSERT INTO assets (project_id, name, url) VALUES (?,?,?)', id, freeText(body.name || url, 'Name', 4000), url);
     return card(me, id);
   });
   route('POST', '/api/projects/:id/files', 'manager', async ({ me, params, req }) => {
-    const { id } = findProject(params.id);
+    const { id } = findPage(params.id);
     const name = text(decodeURIComponent(req.headers['x-file-name'] || ''), 'File name', 255);
     const saved = await files.save(req, MAX_FILE).catch((e) => {
       throw e.tooBig ? new Fail(413, 'That file is over 1 GB. Add a link to it instead.') : e;
@@ -584,7 +685,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   }, 'upload');
   // Pictures, in the text and under Assets. Their address never shows anything else, so browsers may keep them.
   route('POST', '/api/projects/:id/photos', 'manager', async ({ params, req }) => {
-    const { id } = findProject(params.id);
+    const { id } = findPage(params.id);
     const name = req.headers['x-file-name'] || '';
     need(isImage(name) && name.length < 100, 400, 'Only photos can be added here.');
     const saved = await files.save(req, MAX_PHOTO).catch((e) => {
@@ -608,7 +709,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const findAsset = (id) => {
     const a = db.get('SELECT * FROM assets WHERE id=?', Number(id) || 0);
     need(a, 404, 'That file was not found.');
-    findProject(a.project_id);
+    findPage(a.project_id);
     return a;
   };
   route('GET', '/api/files/:id', 'member', async ({ params, res }) => {
@@ -621,6 +722,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('PATCH', '/api/assets/:id', 'manager', ({ me, params, body }) => {
     const a = findAsset(params.id);
     need(!a.photo, 404, 'That file was not found.');
+    if ('team_only' in body) db.run('UPDATE assets SET team_only=? WHERE id=?', body.team_only ? 1 : 0, a.id);
+    if (!('name' in body)) return card(me, a.project_id);
     let name = a.url && body.name === '' ? a.url : text(body.name, 'Name', a.url ? 4000 : 255);
     const ending = a.file ? extname(a.name) : '';
     if (!name.toLowerCase().endsWith(ending.toLowerCase())) name = text(name + ending, 'Name', 255);
@@ -1117,7 +1220,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   }
 
   async function handleStatic(res, path) {
-    const file = normalize(join(PUBLIC, path === '/' ? 'index.html' : path));
+    const file = normalize(join(PUBLIC, path === '/' ? 'index.html' : path === '/client' ? 'client.html' : path));
     need(file.startsWith(PUBLIC + sep) && TYPES[extname(file)], 404, 'Not found.');
     const data = await readFile(file).catch(() => { throw new Fail(404, 'Not found.'); });
     res.setHeader('Content-Type', TYPES[extname(file)]);

@@ -1,6 +1,8 @@
 // The project card: opens over the page, like a page in Notion.
 import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fadeOut, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
-import { COLORS, ICON_NAMES, atMouse, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
+import { closePop, icon, pageIcon, pickIcon, pop, popIsOpen } from './pop.js';
+import { asLink, createAssets, shortLink } from './assets.js';
+import { clientMark } from './client.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
@@ -23,15 +25,17 @@ window.addEventListener('beforeunload', (e) => { if (current?.unsaved()) { curre
 // fresh: just made with "New". It goes away again if it's closed without being touched.
 export async function openCard(id, { me, onChange, fresh = false }) {
   if (current && !(await current.close())) return;
-  const loaded = await attempt(() => Promise.all([api('GET', `/projects/${id}`), api('GET', '/projects'), api('GET', '/users')]));
+  const loaded = await attempt(() => Promise.all([api('GET', `/projects/${id}`), api('GET', '/projects'), api('GET', '/users'), api('GET', '/clients')]));
   // The address names the open card, so refreshing the page opens it again. Closing puts back what was there.
-  const here = `#/project/${id}`;
-  const back = /^#\/project\//.test(location.hash) ? '#/timeline' : location.hash || '#/timeline';
+  const hub = /^#\/client\/\d+\/\w+/.exec(location.hash)?.[0]; // in a client's place it stays there
+  const here = hub ? `${hub}/${id}` : `#/project/${id}`;
+  const back = hub || (/^#\/project\//.test(location.hash) ? '#/timeline' : location.hash || '#/timeline');
   const leave = () => { if (location.hash === here) history.replaceState(null, '', back); };
   if (!loaded) leave();
   if (!loaded || current) return;
   history.replaceState(null, '', here);
-  let [p, projects, userList] = loaded;
+  let [p, projects, userList, clients] = loaded;
+  const isMeeting = p.kind === 'meeting';
   let users = new Map(userList.map((u) => [u.id, u]));
   const canEdit = p.can_edit;
   let touched = !fresh;
@@ -103,7 +107,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         const [, d, mo, yr] = /^(\d{1,2})[./-](\d{1,2})[./-](20\d{2})$/.exec(ev.target.value.trim()) || [];
         const v = d && `${yr}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
         if (!v || Number.isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) { toast('Type a date like 22/11/2026.', 'error'); repaint(); return; }
-        if (key === 'start') { start = v; if (end < v) end = v; } else { end = v; if (start > v) start = v; }
+        if (key === 'start') { start = v; if (end < v || isMeeting) end = v; } else { end = v; if (start > v) start = v; }
         half = false;
         [y, m] = v.split('-').map(Number);
         repaint();
@@ -116,7 +120,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       const from = first - ((new Date(first * 86400000).getUTCDay() + 6) % 7);
       const go = (n) => () => { m += n; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } redraw(); };
       return h('div', { class: 'cal' },
-        h('div', { class: 'cal-in' }, typed('start'), typed('end')),
+        h('div', { class: 'cal-in' }, typed('start'), !isMeeting && typed('end')),
         h('div', { class: 'cal-top' }, h('b', { class: 'grow' }, `${MONTHS[m - 1]} ${y}`),
           h('button', { class: 'tool', 'aria-label': 'Earlier month', onclick: go(-1) }, icon('left')), h('button', { class: 'tool', 'aria-label': 'Later month', onclick: go(1) }, icon('right'))),
         h('div', { class: 'cal-grid' }, ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => h('span', { class: 'muted small' }, d)),
@@ -126,36 +130,37 @@ export async function openCard(id, { me, onChange, fresh = false }) {
             return h('button', {
               class: `day ${cls}`, 'aria-label': showDate(d),
               onclick: () => {
+                if (isMeeting) { start = end = d; closePop(); return; }
                 if (!half) { start = d; end = d; half = true; } else { [start, end] = [start, d].sort(); half = false; }
                 redraw();
               },
             }, String(Number(d.slice(8))));
           })),
-        h('p', { class: 'muted small' }, half ? 'Now choose the last day.' : `${dayNumber(end) - dayNumber(start) + 1} days`));
+        !isMeeting && h('p', { class: 'muted small' }, half ? 'Now choose the last day.' : `${dayNumber(end) - dayNumber(start) + 1} days`));
     }, { label: 'Dates', onClose: send });
   };
 
-  let iconColor = p.icon.startsWith('i:') ? p.icon.split(':')[2] : 'blue';
-  const pickIcon = (e) => pop(e.currentTarget, (redraw) => {
-    const set = (v) => { closePop(); save({ icon: v }); };
-    return h('div', { class: 'icons' },
-      h('div', { class: 'swatches' }, Object.entries(COLORS).map(([name, c]) => h('button', {
-        class: 'swatch', style: { background: c }, title: name, 'aria-label': name, 'aria-pressed': String(name === iconColor), onclick: () => { iconColor = name; redraw(); },
-      }))),
-      h('div', { class: 'icon-grid' }, ICON_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => set(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`)))),
-      p.icon && h('button', { class: 'pop-item', onclick: () => set('') }, icon('trash'), 'Remove icon'));
-  }, { label: 'Icon' });
+  const chooseIcon = (e) => pickIcon(e.currentTarget, p.icon, (icon) => save({ icon }));
 
+  const pickClient = (e) => {
+    const set = (client_id) => { closePop(); if (client_id !== p.client_id) save({ client_id }); };
+    pop(e.currentTarget, () => h('div', { class: 'pop-list' },
+      p.client_id && h('a', { class: 'pop-item', href: `#/client/${p.client_id}/overview`, onclick: () => closePop() }, icon('relation'), 'Go to this client'),
+      p.client_id && h('button', { class: 'pop-item', onclick: () => set(null) }, icon('close'), 'No client'),
+      p.client_id && h('div', { class: 'pop-line' }),
+      clients.length ? clients.map((c) => h('button', { class: 'pop-item', 'aria-current': String(c.id === p.client_id), onclick: () => set(c.id) }, clientMark(c), h('span', { class: 'cut' }, c.name)))
+        : h('div', { class: 'muted small pop-note' }, 'No clients yet. Add one in the menu under the logo.')), { label: 'Client' });
+  };
   const more = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
-    h('button', { class: 'pop-item', onclick: () => { closePop(); copyLink(me, p.id); } }, icon('link'), 'Copy link'),
-    canEdit && !p.parent_id && h('button', {
+    h('button', { class: 'pop-item', onclick: () => { closePop(); copyLink(me, p); } }, icon('link'), 'Copy link'),
+    canEdit && !p.parent_id && !isMeeting && h('button', {
       class: 'pop-item', onclick: () => { closePop(); save({ archived: !p.archived }); },
     }, icon(p.archived ? 'restore' : 'archive'), p.archived ? 'Restore from archive' : 'Archive'),
     canEdit && h('button', {
       class: 'pop-item danger-text',
       onclick: () => {
         closePop();
-        askDelete(p, projects.some((x) => x.parent_id === p.id), async () => { remove(); await attempt(async () => onChange?.()); }, showAgain);
+        askDelete(p, projects.some((x) => x.parent_id === p.id) && 'Its sub-items go along.', async () => { remove(); await attempt(async () => onChange?.()); }, showAgain);
       },
     }, icon('trash'), 'Delete')), { label: 'More' });
 
@@ -216,7 +221,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   };
   const title = canEdit
     ? h('textarea', {
-      class: 'peek-title', rows: 1, maxLength: 200, 'aria-label': 'Project name', placeholder: 'New page', value: shownName(p.name),
+      class: 'peek-title', rows: 1, maxLength: 200, 'aria-label': 'Project name', placeholder: isMeeting ? 'What was it about?' : 'New page', value: shownName(p.name),
       oninput: () => { touched = true; nameDirty = true; fit(title); nameLater(); tellCaret(); drawCursors(); },
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); if (editor) editor.focus(); } },
       onblur: () => { sendName(); tellCaret(); },
@@ -235,8 +240,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       h('span', { class: 'grow' }),
       h('span', { class: 'muted small saved' }, savedText),
       hereBox,
-      h('button', { class: 'tool', title: 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p.id) }, icon('link')),
-      h('button', {
+      h('button', { class: 'tool', title: 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p) }, icon('link')),
+      !isMeeting && h('button', {
         class: `tool ${p.favorite ? 'starred' : ''}`, title: p.favorite ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite', 'aria-pressed': String(p.favorite),
         onclick: async () => {
           if (!(await attempt(() => api('PUT', `/projects/${p.id}/favorite`, { on: !p.favorite })))) return;
@@ -244,101 +249,49 @@ export async function openCard(id, { me, onChange, fresh = false }) {
           draw();
           window.dispatchEvent(new Event('favorites'));
         },
-      }, icon('star')),
+      }, icon('star')) || '',
       h('button', { class: 'tool', title: 'More', 'aria-label': 'More', onclick: more }, icon('more')),
       h('button', { class: 'tool close-card', title: 'Close', 'aria-label': 'Close', onclick: () => closeCard() }, icon('close')));
 
     head.replaceChildren(...[p.archived && h('div', { class: 'archived-note' }, icon('archive'), h('span', { class: 'grow' }, 'This project is in the archive.'),
       canEdit && h('button', { class: 'btn', onclick: () => save({ archived: false }) }, 'Restore')), p.icon
-      ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': 'Icon', onclick: canEdit && pickIcon }, pageIcon(p.icon))
-      : canEdit && h('button', { class: 'add-icon', onclick: pickIcon }, icon('smile'), 'Add icon')].filter(Boolean));
+      ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': 'Icon', onclick: canEdit && chooseIcon }, pageIcon(p.icon))
+      : canEdit && h('button', { class: 'add-icon', onclick: chooseIcon }, icon('smile'), 'Add icon')].filter(Boolean));
 
     const lead = p.lead_id && person(p.lead_id);
-    const rows = [
+    const client = clients.find((c) => c.id === p.client_id);
+    const rows = isMeeting ? [
+      ['People', p.members.map(person), (e) => pickPeople(e.currentTarget, 'People', (u) => p.members.includes(u), (u) => save({ members: flip(p.members, u) }))],
+      ['Client link', [p.team_only ? 'Hidden, only for the team' : 'Visible to the client'], () => save({ team_only: !p.team_only }), 'link'],
+    ] : [
       ['Task Lead', [lead], (e) => pickPeople(e.currentTarget, 'Task Lead', (u) => u === p.lead_id, (u) => save({ lead_id: u === p.lead_id ? null : u }), true)],
       ['Makers', p.members.map(person), (e) => pickPeople(e.currentTarget, 'Makers', (u) => p.members.includes(u), (u) => save({ members: flip(p.members, u) }))],
+      ...(!p.parent_id && (canEdit || client) ? [['Client', [client && h('span', { class: 'who' }, clientMark(client), client.name)], pickClient, 'star']] : []),
     ];
     propsBox.replaceChildren(
       h('div', { class: 'peek-main' },
-        h('div', {}, h('div', { class: 'prop-top' }, icon('status'), 'Status'),
+        !isMeeting && h('div', {}, h('div', { class: 'prop-top' }, icon('status'), 'Status'),
           h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickStage, 'aria-label': 'Status' }, stagePill(p.stage))),
-        h('div', {}, h('div', { class: 'prop-top' }, icon('date'), 'Start date'),
-          h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickDates, 'aria-label': 'Dates' }, `${showDate(p.start)} → ${showDate(p.end)}`)),
+        h('div', {}, h('div', { class: 'prop-top' }, icon('date'), isMeeting ? 'Date' : 'Start date'),
+          h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickDates, 'aria-label': 'Dates' }, isMeeting ? showDate(p.start) : `${showDate(p.start)} → ${showDate(p.end)}`)),
         p.monthly !== undefined && h('div', {}, h('div', { class: 'prop-top' }, 'Client pays'), payChoice())),
       h('div', { class: 'peek-part' }, h('div', { class: 'part-name' }, 'Properties'),
-        rows.map(([label, content, edit]) => h('div', { class: 'peek-prop' },
-          h('div', { class: 'prop-label' }, icon('people'), label), value(content, edit, label)))));
+        rows.map(([label, content, edit, picture = 'people']) => h('div', { class: 'peek-prop' },
+          h('div', { class: 'prop-label' }, icon(picture), label), value(content, edit, label)))));
 
     assetsBox.replaceChildren(...[
       h('div', { class: 'part-name' }, icon('assets'), 'Assets'),
-      p.assets.length || uploads.length
-        ? h('div', { class: 'assets' }, p.assets.map(assetCard),
-          uploads.map((u) => h('div', { class: 'asset muted' }, h('div', { class: 'asset-in' }, icon('file'), h('span', { class: 'cut' }, u.name), h('span', { class: 'small' }, `${u.done}%`)))),
-          canEdit && h('button', { class: 'asset asset-add', onclick: addAsset, 'aria-label': 'Add a file or link', title: 'Add a file or link' }, icon('plus')))
-        : canEdit ? h('button', { class: 'empty-button', onclick: addAsset }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
-    drawMaster();
+      p.assets.length || assets.uploads.length
+        ? h('div', { class: 'assets' }, p.assets.map(assets.card), assets.waiting(),
+          canEdit && h('button', { class: 'asset asset-add', onclick: assets.add, 'aria-label': 'Add a file or link', title: 'Add a file or link' }, icon('plus')))
+        : canEdit ? h('button', { class: 'empty-button', onclick: assets.add }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
+    if (!isMeeting) drawMaster();
 
     talk.draw(p.comments, `project/${p.id}`);
   }
 
   // ---------- assets ----------
-  const shortLink = (v) => v.replace(/^https?:\/\/(www\.)?/, '');
-  const asLink = (v) => (!v || /^[a-z]+:/i.test(v) ? v : `https://${v}`);
-  const pictures = new Map(); // kept, so they don't blink when the card is drawn again
-  const picture = (a) => {
-    if (!a.picture) return null;
-    if (!pictures.has(a.picture)) {
-      pictures.set(a.picture, h('img', { alt: '', draggable: false, src: `/api/photos/${a.picture}`, onerror: () => { pictures.set(a.picture, null); draw(); } }));
-    }
-    return pictures.get(a.picture);
-  };
-  const address = (a) => a.url || `/api/files/${a.id}`;
-  function assetCard(a) {
-    const shown = picture(a);
-    const box = h('div', { class: `asset ${shown ? 'with-picture' : ''}`, oncontextmenu: (e) => { e.preventDefault(); assetMenu(atMouse(e), box, a); } },
-      h('a', {
-        class: 'asset-in', href: address(a), target: '_blank', rel: 'noopener noreferrer', draggable: false,
-        title: a.bytes === null ? a.name : `${a.name}, ${fileSize(a.bytes)}`,
-      }, shown || icon(a.url ? 'link' : 'file'), h('span', { class: 'cut' }, shortLink(a.name))),
-      h('button', { class: 'tool', 'aria-label': `More: ${a.name}`, title: 'More', onclick: (e) => assetMenu(e.currentTarget, box, a) }, icon('more')));
-    return box;
-  }
-  function assetMenu(anchor, box, a) {
-    const link = (name, label, more) => h('a', { class: 'pop-item', href: address(a), onclick: () => closePop(), ...more }, icon(name), label);
-    const drop = async () => took(await api('DELETE', `/assets/${a.id}`));
-    pop(anchor, () => h('div', { class: 'pop-list' },
-      (a.url || a.picture) && link('relation', 'View original', { target: '_blank', rel: 'noopener noreferrer' }),
-      !a.url && link('download', 'Download', { download: a.name }),
-      canEdit && h('button', { class: 'pop-item', onclick: () => renameAsset(box, a) }, icon('rename'), 'Rename'),
-      canEdit && h('button', {
-        class: 'pop-item',
-        onclick: () => {
-          closePop();
-          if (a.url) attempt(drop);
-          else dialog({ title: `Delete ${a.name}?`, text: 'The uploaded file is deleted too. It cannot be undone.', action: 'Delete', danger: true, onsubmit: drop });
-        },
-      }, icon('trash'), 'Delete')), { label: a.name });
-  }
-  // The ending of a file (.pdf) is shown next to the field and always stays.
-  function renameAsset(box, a) {
-    const ending = a.url ? '' : /[^.](\.[^.]+)$/.exec(a.name)?.[1] || '';
-    const old = a.name === a.url ? '' : a.name.slice(0, a.name.length - ending.length);
-    let keep = true;
-    const input = h('input', {
-      value: old, maxLength: 200, placeholder: a.url ? shortLink(a.url) : 'Name', 'aria-label': 'Name', autocomplete: 'off',
-      onkeydown: (e) => { if (e.key === 'Enter') closePop(); if (e.key === 'Escape') keep = false; },
-    });
-    pop(box, () => h('div', { class: 'rename' }, input, ending && h('span', { class: 'muted' }, ending)), {
-      label: 'Rename',
-      onClose: async () => {
-        const name = input.value.trim();
-        if (!keep || name === old || (!name && !a.url)) return;
-        await took(await attempt(() => api('PATCH', `/assets/${a.id}`, { name: name && name + ending })));
-      },
-    });
-    input.select();
-  }
-
+  const assets = createAssets({ p, took, draw: () => draw(), canEdit });
   // The link to the final exports. While it is being typed, nothing else draws over it.
   let masterOpen = false;
   function drawMaster(edit = false) {
@@ -364,42 +317,6 @@ export async function openCard(id, { me, onChange, fresh = false }) {
           canEdit && h('button', { class: 'tool', title: 'Change the link', 'aria-label': 'Change the master export link', onclick: () => drawMaster(true) }, icon('rename')))
           : h('span', { class: 'empty-value pad' }, 'Empty'));
     if (edit) { input.focus(); input.select(); }
-  }
-
-  const uploads = [];
-  const upload = (file) => new Promise((done) => {
-    const u = { name: file.name, done: 0 };
-    uploads.push(u);
-    const x = new XMLHttpRequest();
-    x.open('POST', `/api/projects/${p.id}/files`);
-    x.setRequestHeader('Content-Type', 'application/octet-stream');
-    x.setRequestHeader('X-Page', PAGE);
-    x.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-    x.upload.onprogress = (e) => { u.done = Math.floor((e.loaded / e.total) * 100); draw(); };
-    x.onloadend = async () => {
-      uploads.splice(uploads.indexOf(u), 1);
-      let answer = {};
-      try { answer = JSON.parse(x.responseText); } catch { /* the connection broke */ }
-      if (x.status === 200) await took(answer);
-      else { toast(answer.error || `Could not upload ${file.name}.`, 'error'); draw(); }
-      done();
-    };
-    x.send(file);
-    draw();
-  });
-  const uploadAll = async (list) => { for (const f of list) await upload(f); };
-  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { uploadAll([...fileInput.files]); fileInput.value = ''; } });
-  function addAsset(e) {
-    const add = async () => {
-      const v = link.value.trim();
-      if (!v) return;
-      const url = asLink(v);
-      if (await took(await attempt(() => api('POST', `/projects/${p.id}/links`, { url })))) closePop();
-    };
-    const link = h('input', { placeholder: 'Paste a link', 'aria-label': 'Link', onkeydown: (ev) => { if (ev.key === 'Enter') add(); } });
-    pop(e.currentTarget, () => [
-      h('div', { class: 'row' }, link, h('button', { class: 'btn', onclick: add }, 'Add')),
-      h('button', { class: 'pop-item', onclick: () => { closePop(); fileInput.click(); } }, icon('file'), 'Upload files')], { label: 'Assets' });
   }
 
   // ---------- comments ----------
@@ -556,18 +473,18 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   }
 
   // ---------- putting it together ----------
-  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, masterBox, talk.el, h('hr'), textBox);
+  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, !isMeeting && masterBox, talk.el, h('hr'), textBox);
   const card = h('article', {
     class: 'peek', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
-    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
+    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); assets.uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
     onpaste: (e) => { // with nothing being written, a pasted photo goes to the end of the text
       const photos = [...e.clipboardData.files].filter(isPhoto);
       if (!editor || !photos.length || e.target.closest('input, textarea, .text')) return;
       e.preventDefault();
       editor.addPhotos(photos);
     },
-  }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, page), fileInput);
+  }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, page), assets.input);
   const wrap = h('div', { class: 'peek-wrap', onpointerdown: (e) => { if (e.target === wrap && !popIsOpen()) closeCard(); } }, card, editor && editor.popups);
 
   const remove = () => {
@@ -594,7 +511,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       if (canEdit) { await sendName(); await editor.settled(); await saveText(); }
       if (dirty) { toast('The text is not saved yet, so the card stays open.', 'error'); return false; }
       if (current?.id !== p.id) return true;
-      const unused = !touched && !uploads.length;
+      const unused = !touched && !assets.uploads.length;
       remove();
       if (unused) { await attempt(() => api('DELETE', `/projects/${p.id}`)); await attempt(async () => onChange?.()); }
       return true;
@@ -605,7 +522,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         if (e.status !== 404 || current?.id !== p.id) throw e;
         dirty = false;
         remove();
-        toast('This project was deleted.');
+        toast(`This ${isMeeting ? 'meeting' : 'project'} was deleted.`);
         return;
       }
       const [now, list, people] = news;
@@ -645,13 +562,11 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   tellHere();
 }
 
-export async function newProject({ me, onChange, parent = null, start = parent?.start ?? today(), end }) {
+export async function newProject({ me, onChange, parent = null, start = parent?.start ?? today(), end, client = null }) {
   const made = await attempt(() => api('POST', '/projects', {
-    start, end: end || fromDayNumber(dayNumber(start) + 6), parent_id: parent?.id ?? null,
+    start, end: end || fromDayNumber(dayNumber(start) + 6), parent_id: parent?.id ?? null, ...(client ? { client_id: client } : {}),
   }));
   if (!made) return;
   await openCard(made.id, { me, onChange, fresh: true });
   await attempt(async () => onChange?.());
 }
-
-const fileSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);

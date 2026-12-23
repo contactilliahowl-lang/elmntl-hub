@@ -8,20 +8,21 @@ export async function openTrash({ me, onChange }) {
     if (await attempt(async () => { await work(); return true; })) toast(said);
     await attempt(load);
     onChange();
+    window.dispatchEvent(new Event('favorites')); // the menu, with its clients
   };
   const row = (p) => h('div', { class: 'trash-row' }, pageIcon(p.icon),
     h('div', { class: 'grow' },
       h('div', { class: 'cut', title: p.name }, p.name),
       h('div', { class: 'muted small' }, [
-        p.parent && `Sub-item of ${p.parent}`, p.subs && `${p.subs} sub-item${p.subs > 1 ? 's' : ''}`, p.by_name && `Deleted by ${p.by_name}`,
+        p.kind === 'client' && 'Client', p.client && `Meeting with ${p.client}`, p.parent && `Sub-item of ${p.parent}`, p.subs && `${p.subs} sub-item${p.subs > 1 ? 's' : ''}`, p.by_name && `Deleted by ${p.by_name}`,
         `${p.days_left} day${p.days_left > 1 ? 's' : ''} left`,
       ].filter(Boolean).join(' · '))),
-    h('button', { class: 'btn', onclick: () => act(() => api('POST', `/projects/${p.id}/restore`), `${p.name} is back on the timeline.`) }, 'Restore'),
+    h('button', { class: 'btn', onclick: () => act(() => api('POST', `/projects/${p.id}/restore`), p.kind === 'project' ? `${p.name} is back on the timeline.` : `${p.name} is back.`) }, 'Restore'),
     me.role === 'owner' && h('button', {
       class: 'tool', title: 'Delete forever', 'aria-label': `Delete ${p.name} forever`,
       onclick: () => dialog({
         title: `Delete ${p.name} forever?`,
-        text: 'Its text, comments, uploaded files and sub-items go too. It cannot be undone.',
+        text: 'Its text, comments, uploaded files, sub-items and meetings go too. It cannot be undone.',
         action: 'Delete forever', danger: true,
         onsubmit: async () => { await api('DELETE', `/trash/${p.id}`); await attempt(load); onChange(); },
       }),

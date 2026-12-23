@@ -4,7 +4,9 @@ import { icon } from './pop.js';
 
 export const IN_ROW = 3;
 const GAP = 8;
-const address = (photo) => `/api/photos/${photo.f}`;
+let source = '/api/photos/';
+export const photosFrom = (path) => { source = path; }; // a client's link has its own
+const address = (photo) => source + photo.f;
 
 export const isPhoto = (file) => file.type.startsWith('image/') && !file.type.includes('svg');
 export const readRow = (json) => {

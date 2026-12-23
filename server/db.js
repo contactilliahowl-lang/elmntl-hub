@@ -193,13 +193,15 @@ CREATE TABLE subscription_prices (
 );
 `;
 
+const VERSION = 25; // the newest one below
+
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 23) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < VERSION) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -407,9 +409,23 @@ export function openDb(file, { beforeUpgrade } = {}) {
   if (version < 23) db.exec('BEGIN; DELETE FROM quotes WHERE preset=1 AND by_id IS NULL; PRAGMA user_version = 23; COMMIT;');
   // Version 24: the place someone dragged a project to on the timeline. Without one it goes by its start date, after those that have one.
   if (version < 24) db.exec('BEGIN; ALTER TABLE projects ADD COLUMN place INTEGER; PRAGMA user_version = 24; COMMIT;');
-  // Everything except what is in the Trash. A sub-item is there too when its project is. Read projects from here.
-  db.exec(`CREATE TEMP VIEW live_projects AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL
-    AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.id = p.parent_id AND t.trashed IS NOT NULL)`);
+  // Version 25: clients, and meetings with them. They are pages like a project is, so they are kept in the same table.
+  // client_id is whose a project or a meeting is. share is the key of the link a client can look at, NULL when there is none,
+  // and what is team_only is not shown there.
+  if (version < 25) {
+    db.exec(`BEGIN;
+      ALTER TABLE projects ADD COLUMN kind TEXT NOT NULL DEFAULT 'project' CHECK (kind IN ('project','client','meeting'));
+      ALTER TABLE projects ADD COLUMN client_id INTEGER REFERENCES projects(id) ON DELETE SET NULL;
+      ALTER TABLE projects ADD COLUMN share TEXT;
+      ALTER TABLE projects ADD COLUMN team_only INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE assets ADD COLUMN team_only INTEGER NOT NULL DEFAULT 0;
+      PRAGMA user_version = 25; COMMIT;`);
+  }
+  // Everything except what is in the Trash. A sub-item is there too when its project is, and a meeting when its client is.
+  // Read projects from live_projects: the other pages have nothing to do with time and money.
+  db.exec(`CREATE TEMP VIEW live_pages AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL
+    AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.trashed IS NOT NULL AND (t.id = p.parent_id OR (p.kind = 'meeting' AND t.id = p.client_id)));
+    CREATE TEMP VIEW live_projects AS SELECT * FROM live_pages WHERE kind = 'project'`);
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, db.prepare(sql));

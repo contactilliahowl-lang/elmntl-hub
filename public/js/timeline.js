@@ -346,9 +346,9 @@ export async function showTimeline(box, { me, args }) {
         class: 'pop-item', 'aria-current': String(s === p.stage), onclick: () => { closePop(); if (s !== p.stage) change(p, { stage: s }); },
       }, stagePill(s))), h('div', { class: 'pop-line' })],
       item(icon('star'), p.favorite ? 'Remove star' : 'Star', () => star(p), p.favorite ? 'starred' : ''),
-      item(icon('link'), 'Copy link', () => copyLink(me, p.id)),
+      item(icon('link'), 'Copy link', () => copyLink(me, p)),
       canEdit && !p.parent_id && item(icon(p.archived ? 'restore' : 'archive'), p.archived ? 'Restore from archive' : 'Archive', () => change(p, { archived: !p.archived })),
-      canEdit && item(icon('trash'), 'Delete', () => askDelete(p, projects.some((x) => x.parent_id === p.id), showAgain, showAgain), 'danger-text')), { label: p.name });
+      canEdit && item(icon('trash'), 'Delete', () => askDelete(p, projects.some((x) => x.parent_id === p.id) && 'Its sub-items go along.', showAgain, showAgain), 'danger-text')), { label: p.name });
   }
 
   let unrolling = false;

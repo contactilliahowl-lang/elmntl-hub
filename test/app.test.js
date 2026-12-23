@@ -53,6 +53,117 @@ before(async () => {
 });
 after(() => { server.close(); server.closeAllConnections(); db.close(); rmSync(filesDir, { recursive: true }); });
 
+test('a client has links, files, meetings and projects of its own', async () => {
+  assert.equal((await as.mia('POST', '/api/clients', { name: 'X' })).status, 403);
+  const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Client one' }));
+  const p = await project({ name: 'For client', start: '2017-01-01', end: '2017-01-20', client_id: id });
+  assert.equal(p.client_id, id);
+  const m = ok(await as.manager('POST', `/api/clients/${id}/meetings`, { day: '2017-01-05' }));
+  ok(await as.manager('PATCH', `/api/projects/${m.id}`, { name: 'Kickoff', members: [ids.mia] }));
+  const words = [{ t: 'p', s: [{ x: 'We agreed' }] }, { t: 'todo', s: [{ x: 'Send it' }] }, { t: 'p', s: [{ x: '@mia', m: `u${ids.mia} @mia` }] }];
+  ok(await as.manager('PUT', `/api/projects/${m.id}/body`, { rev: 0, body: words }));
+  ok(await as.manager('POST', `/api/projects/${id}/links`, { url: 'https://example.com/a', name: 'Drive' }));
+  const hub = ok(await as.mia('GET', `/api/clients/${id}`));
+  assert.equal(hub.can_edit, false);
+  assert.deepEqual(hub.projects.map((x) => x.name), ['For client']);
+  assert.deepEqual(hub.meetings.map((x) => [x.name, x.first, x.todos, x.members]), [['Kickoff', 'We agreed', 1, [ids.mia]]]);
+  assert.deepEqual(hub.assets.map((x) => x.name), ['Drive']);
+  assert.ok(ok(await as.mia('GET', '/api/mentions')).some((x) => x.title === 'Kickoff'));
+
+  // Only the project is on the timeline and in reports, and a client or a meeting can't be used like one.
+  const names = ok(await as.owner('GET', '/api/projects')).map((x) => x.name);
+  assert.ok(names.includes('For client') && !names.includes('Kickoff') && !names.includes('Client one'));
+  assert.deepEqual(ok(await as.owner('GET', `/api/reports/${ids.mia}/2017-01`)).rows, []);
+  for (const x of [id, m.id]) {
+    assert.equal((await as.owner('PUT', `/api/projects/${x}/budget`, { budget: 5 })).status, 404);
+    assert.equal((await as.owner('PATCH', `/api/projects/${x}`, { stage: 'done' })).status, 400);
+  }
+  assert.equal((await as.owner('PATCH', `/api/projects/${p.id}`, { client_id: m.id })).status, 404);
+
+  // In the Trash its meetings are gone with it, and the project stays without a client.
+  ok(await as.manager('DELETE', `/api/projects/${id}`));
+  assert.equal((await as.owner('GET', `/api/clients/${id}`)).status, 404);
+  assert.equal((await as.owner('GET', `/api/projects/${m.id}`)).status, 404);
+  assert.equal(ok(await as.owner('GET', `/api/projects/${p.id}`)).client_id, null);
+  ok(await as.manager('POST', `/api/projects/${id}/restore`));
+  assert.equal(ok(await as.owner('GET', `/api/clients/${id}`)).meetings.length, 1);
+  assert.equal(ok(await as.owner('GET', `/api/projects/${p.id}`)).client_id, id);
+  ok(await as.manager('DELETE', `/api/projects/${id}`));
+  ok(await as.owner('DELETE', `/api/trash/${id}`));
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM projects WHERE id IN (?,?)', id, m.id).n, 0);
+  assert.equal(ok(await as.owner('GET', `/api/projects/${p.id}`)).name, 'For client');
+});
+
+test('the link of a client shows only what is meant for the client', async () => {
+  const look = async (key, path = '') => { const r = await fetch(`${base}/api/share/${key}${path}`); return { status: r.status, text: await r.text() }; };
+  const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Shared one' }));
+  const other = ok(await as.manager('POST', '/api/clients', { name: 'Other client' }));
+  const send = async (page, kind, name) => {
+    const cookie = (await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login: 'manager', password: PW }) })).headers.get('set-cookie').split(';')[0];
+    const r = await fetch(`${base}/api/projects/${page}/${kind}`, { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': name }, body: `inside ${name}` });
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+  const meeting = async (name, words, photo) => {
+    const m = ok(await as.manager('POST', `/api/clients/${id}/meetings`, { day: '2017-02-05' }));
+    ok(await as.manager('PATCH', `/api/projects/${m.id}`, { name, members: [ids.mia] }));
+    const { file } = await send(m.id, 'photos', photo);
+    ok(await as.manager('PUT', `/api/projects/${m.id}/body`, { rev: 0, body: [{ t: 'p', s: [{ x: words }, { x: '@mia', m: `u${ids.mia} @mia` }] }, { t: 'photos', s: [], p: [{ f: file, w: 5, h: 5 }] }] }));
+    ok(await as.mia('POST', `/api/projects/${m.id}/comments`, { text: 'SECRET comment' }));
+    return { id: m.id, file };
+  };
+  const open = await meeting('Open call', 'Public words', 'a.png');
+  const closed = await meeting('SECRET call', 'SECRET words', 'b.png');
+  ok(await as.manager('PATCH', `/api/projects/${closed.id}`, { team_only: true }));
+  const p = await project({ name: 'Open film', start: '2017-02-01', end: '2017-02-20', client_id: id, budget: 987654, members: [ids.mia], master: 'https://example.com/SECRET' });
+  ok(await as.manager('PUT', `/api/projects/${p.id}/body`, { rev: 0, body: [{ t: 'p', s: [{ x: 'SECRET brief' }] }] }));
+  await project({ name: 'SECRET sub', start: '2017-02-01', end: '2017-02-02', parent_id: p.id });
+  await project({ name: 'SECRET film', start: '2017-02-01', end: '2017-02-02', client_id: id, team_only: true });
+  ok(await as.manager('PATCH', `/api/projects/${(await project({ name: 'SECRET old', start: '2017-02-01', end: '2017-02-02', client_id: id })).id}`, { archived: true }));
+  ok(await as.manager('POST', `/api/projects/${id}/links`, { url: 'https://example.com/open', name: 'Open link' }));
+  const withLink = ok(await as.manager('POST', `/api/projects/${id}/links`, { url: 'https://example.com/x', name: 'SECRET link' }));
+  await send(id, 'files', 'open.pdf');
+  const withFile = await send(id, 'files', 'SECRET.pdf');
+  for (const a of [withLink.assets.at(-1), withFile.assets.at(-1)]) ok(await as.manager('PATCH', `/api/assets/${a.id}`, { team_only: true }));
+  const foreign = (await send(other.id, 'files', 'SECRET other.pdf')).assets[0];
+
+  // Only leads and up can turn it on, and members don't see it.
+  assert.equal((await as.mia('PUT', `/api/clients/${id}/share`, { on: true })).status, 403);
+  const { share } = ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: true }));
+  assert.match(share, /^[0-9a-f]{64}$/);
+  assert.equal(ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: true })).share, share);
+  assert.ok(!JSON.stringify(ok(await as.mia('GET', `/api/clients/${id}`))).includes(share));
+  assert.ok(!JSON.stringify(ok(await as.manager('GET', `/api/projects/${id}`))).includes(share));
+
+  const seen = await look(share);
+  assert.equal(seen.status, 200);
+  assert.ok(!/SECRET|987654|members|comment|lead_id|"m":/.test(seen.text), seen.text);
+  const hub = JSON.parse(seen.text);
+  assert.deepEqual([hub.links.map((x) => x.name), hub.files.map((x) => x.name), hub.projects.map((x) => x.name), hub.meetings.map((x) => x.name)],
+    [['Open link'], ['open.pdf'], ['Open film'], ['Open call']]);
+  assert.deepEqual(Object.keys(hub.projects[0]).sort(), ['end', 'icon', 'name', 'stage', 'start']);
+  assert.equal((await look(share, `/files/${hub.files[0].id}`)).text, 'inside open.pdf');
+  assert.equal((await look(share, `/photos/${open.file}`)).text, 'inside a.png');
+  for (const path of [`/files/${withFile.assets.at(-1).id}`, `/files/${foreign.id}`, `/photos/${closed.file}`, `/photos/${foreign.id}`]) assert.equal((await look(share, path)).status, 404, path);
+
+  // The link opens nothing else, and nothing can be sent with it.
+  for (const path of ['/api/projects', `/api/clients/${id}`, `/api/files/${hub.files[0].id}`, `/api/photos/${open.file}`]) assert.equal((await fetch(base + path)).status, 401, path);
+  assert.equal((await fetch(`${base}/api/share/${share}`, { method: 'PUT' })).status, 405);
+  assert.equal((await fetch(`${base}/client`)).status, 200);
+  for (const key of ['x', 'null', '0'.repeat(64)]) assert.equal((await look(key)).status, 404);
+
+  // Off means off, for files too, and the next link is another one. In the Trash it is off as well.
+  ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: false }));
+  assert.equal((await look(share)).status, 404);
+  assert.equal((await look(share, `/files/${hub.files[0].id}`)).status, 404);
+  const again = ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: true })).share;
+  assert.notEqual(again, share);
+  ok(await as.manager('DELETE', `/api/projects/${id}`));
+  assert.equal((await look(again)).status, 404);
+  ok(await as.manager('DELETE', `/api/projects/${other.id}`));
+  for (const x of [id, other.id]) ok(await as.owner('DELETE', `/api/trash/${x}`)); // with every file they had
+});
+
 test('a report shows the icon chosen for a project', async () => {
   const p = await project({ name: 'Iconic', start: '2018-05-01', end: '2018-05-20', icon: 'i:target:red', members: [ids.mia] });
   const path = `/api/reports/${ids.mia}/2018-05`;

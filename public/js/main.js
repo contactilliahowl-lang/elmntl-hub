@@ -1,4 +1,4 @@
-import { PAGE, api, attempt, colorOf, field, h, setPeople, thisMonth, toast } from './util.js';
+import { PAGE, api, attempt, colorOf, dialog, field, h, setPeople, thisMonth, toast } from './util.js';
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
@@ -6,9 +6,10 @@ import { showMySubs, showSubs } from './subs.js';
 import { showCalculator } from './calculator.js';
 import { openSettings } from './settings.js';
 import { showMentions } from './mentions.js';
+import { TABS, clientColor, clientMark, showClient } from './client.js';
 import { spotlight } from './tags.js';
 import { closeCard, openCard, openCardId, refreshCard } from './card.js';
-import { icon, pageIcon } from './pop.js';
+import { closePop, icon, pageIcon, pop } from './pop.js';
 import { onLive, startLive } from './live.js';
 
 const app = document.getElementById('app');
@@ -202,27 +203,74 @@ async function start() {
       pageIcon('i:cash:green'), h('span', { class: 'cut' }, `${r.user.name} | report`))));
     markPerson();
   };
-  const drawSide = () => { attempt(drawFavorites); attempt(drawPeople); };
+  // ---------- the studio or one of its clients ----------
+  // The menu under the logo changes the whole sidebar. The address says where you are: #/client/3/meetings.
+  let clients = [];
+  const inClient = () => Number(/^#\/client\/(\d+)/.exec(location.hash)?.[1]) || null;
+  const studioLinks = h('div', { class: 'links' });
+  const clientLinks = h('div', { class: 'links', hidden: true });
+  const space = h('button', { class: 'space', 'aria-haspopup': 'dialog', title: 'Studio and clients' });
+  const side = h('nav', { class: 'side', 'aria-label': 'Main' });
+  const newClient = () => dialog({
+    title: 'New client', text: 'A place for its links, meetings, projects and files.',
+    fields: [field('Name', h('input', { name: 'name', required: true, maxLength: 200, autocomplete: 'off' }))], action: 'Add client',
+    onsubmit: async ({ name }) => { const { id } = await api('POST', '/clients', { name }); await loadClients(); location.hash = `#/client/${id}/overview`; },
+  });
+  const check = () => h('span', { class: 'space-on' }, icon('check'));
+  space.addEventListener('click', () => pop(space, () => {
+    const now = inClient();
+    const go = (hash) => () => { closePop(); if (location.hash !== hash) location.hash = hash; };
+    return h('div', { class: 'pop-list space-list' },
+      h('button', { class: 'pop-item', 'aria-current': String(!now), onclick: go('#/timeline') }, h('img', { src: '/icon-32.png', alt: '', width: 18, height: 18 }), h('span', { class: 'grow' }, 'Studio'), !now && check()),
+      h('div', { class: 'links-group' }, 'Clients'),
+      clients.map((c) => h('button', { class: 'pop-item', 'aria-current': String(c.id === now), onclick: go(`#/client/${c.id}/overview`) }, clientMark(c), h('span', { class: 'grow cut' }, c.name), c.id === now && check())),
+      me.role !== 'member' ? h('button', { class: 'pop-item muted', onclick: () => { closePop(); newClient(); } }, icon('plus'), 'New client')
+        : !clients.length && h('div', { class: 'muted small pop-note' }, 'No clients yet.'));
+  }, { label: 'Studio and clients' }));
+  let shownSpace = '';
+  const drawSpace = () => {
+    const [, , , tab] = location.hash.split('/');
+    const c = clients.find((x) => x.id === inClient());
+    const same = JSON.stringify(c ?? null);
+    if (same !== shownSpace) {
+      shownSpace = same;
+      space.replaceChildren(...(c ? [clientMark(c), h('span', { class: 'cut' }, c.name)] : [h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 })]), icon('down'));
+      if (c) side.style.setProperty('--tint', clientColor(c)); else side.style.removeProperty('--tint');
+      clientLinks.replaceChildren(...(c ? TABS.map(([key, label]) => h('a', { href: `#/client/${c.id}/${key}`, data: { tab: key } }, label)) : []));
+      clientLinks.hidden = !c;
+      studioLinks.hidden = !!c;
+    }
+    for (const a of clientLinks.children) if (a.dataset.tab === (tab ?? 'overview')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  };
+  const loadClients = async () => { clients = await api('GET', '/clients'); drawSpace(); };
+  const drawSide = () => { attempt(drawFavorites); attempt(drawPeople); attempt(loadClients); };
   window.addEventListener('favorites', drawSide);
   // A project was opened or closed. Its name or sub-items may have changed meanwhile.
   window.addEventListener('card', () => { markOpen(); attempt(drawFavorites); });
+  drawSpace();
+  await attempt(loadClients);
   drawSide();
-  app.replaceChildren(h('div', { class: 'shell' },
-    h('nav', { class: 'side', 'aria-label': 'Main' },
-      h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 }), dev && h('span', { class: 'dev-tag' }, 'DEV'), bell),
-      h('div', { class: 'side-main' }, h('div', { class: 'links' }, links.flatMap((a, i) => {
+  side.append(
+      h('div', { class: 'brand' }, space, dev && h('span', { class: 'dev-tag' }, 'DEV'), bell),
+      h('div', { class: 'side-main' }, studioLinks, clientLinks),
+      account);
+  studioLinks.append(...links.flatMap((a, i) => {
         const group = PAGES[a.dataset.page].group;
         return [group === 'Personal' && favorites, group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
-      }).filter(Boolean))),
-      account),
-    page));
+      }).filter(Boolean));
+  app.replaceChildren(h('div', { class: 'shell' }, side, page));
 
   let run = 0;
   const go = async () => {
     let [, key = 'timeline', ...rest] = location.hash.split('/');
     if (key === 'team') { history.replaceState(null, '', '#/timeline'); setTimeout(() => settings('team')); } // where it used to be
     if (key === 'project') key = 'timeline'; else if (key === 'timeline') rest = []; // #/project/12 opens that card
-    const def = PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
+    const clientId = inClient();
+    if (clientId && !clients.some((c) => c.id === clientId)) await attempt(loadClients); // just made by someone
+    const client = clients.find((c) => c.id === clientId);
+    if (clientId && !client) { toast('That client is not here anymore.', 'error'); location.hash = '#/timeline'; return; }
+    drawSpace();
+    const def = client ? { label: client.name, show: showClient } : PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
     for (const a of [bell, ...links]) {
       if (PAGES[a.dataset.page] === def) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
@@ -268,7 +316,7 @@ const catchUp = async () => {
   window.dispatchEvent(new Event('favorites'));
 };
 onLive((e) => {
-  const behindCard = document.querySelector('.tl, .report-split'); // (the card saves small changes without asking these to refresh)
+  const behindCard = document.querySelector('.tl, .report-split, .hub'); // (the card saves small changes without asking these to refresh)
   if (e.type === 'open' || (e.type === 'change' && (e.by !== PAGE || behindCard))) soon ||= setTimeout(catchUp, 300);
 });
 

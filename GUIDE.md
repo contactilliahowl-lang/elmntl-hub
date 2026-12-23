@@ -51,6 +51,8 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 - The star at the top of a project puts it in your sidebar, with its sub-items under it. Everyone has their own stars.
 - A deleted project goes to the **Trash**, at the bottom of the timeline, and can be restored for 30 days. Until then it counts nowhere. Only owners can delete it for good sooner.
 - On the timeline, drag a project by its name to move it up or down. A project goes with its sub-items, and sub-items move within their project. The order is the same for everyone, and only leads, managers and owners can change it. Projects nobody moved go by start date, and new ones come last once someone has moved one.
+- The logo opens a menu with the studio and its **clients**. Choosing a client changes the whole menu to that client's own place: links, meetings, projects and files. Leads, managers and owners can add and change things there, members can look. A client's projects stay on the timeline too. A project's client is chosen in the project, or with the plus at **Projects** there. A meeting is a page with text, to-dos, photos, comments and tags, like a project, but it counts nowhere in reports or Earnings. A deleted client goes to the Trash with its links, files and meetings. Its projects stay.
+- **Share** on a client's Overview makes a view-only link for that client. Whoever has it can look without an account and can't change anything. They see the links, files, meeting pages, and the name, dates and status of the projects. They never see comments, people, hours, money, or what is inside a project. The archive is left out too. Right-click a link, file, meeting or project and choose **Hide from the client** to keep it for the team. What is written in a meeting shows there right away, so hide it first when it is not meant for the client. **Turn the link off** stops it at once, and turning it on again makes another link.
 - Right-click a project on the timeline, on its name or its bar, for its status, star, link, archive and Trash.
 - After a change of status or dates, a move, an archive or a delete, **Undo** shows for a few seconds. Only the last change can be undone.
 - The timeline keeps your zoom, hidden stages and **Only mine** in this browser.
@@ -62,6 +64,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 | See the timeline and own report | yes | yes | yes |
 | Edit, delete and restore projects | | yes | yes |
 | Keep a private list of own subscriptions | yes | yes | yes |
+| Add and change clients, share them with a link | | yes | yes |
 | Comment on projects, tag people, tick to-dos | yes | yes | yes |
 | Calculate prices, change presets | | yes | yes |
 | See and set budgets, set the calculator's defaults | | | yes |

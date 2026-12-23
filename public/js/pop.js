@@ -30,6 +30,7 @@ const LINES = {
   hr: '<path d="M2 8h12"/><path d="M4 4.500h8M4 11.500h8" opacity=".4"/>', note: '<rect x="2" y="3" width="12" height="10" rx="1.600"/><path d="M4.800 6v4M7.500 6.500h4M7.500 9.500h2.500"/>',
   fold: '<path d="M3 5.500l2.500 2.500L3 10.500M8 4.500h6M8 8h6M8 11.500h4"/>', color: '<path d="M4.500 10.500L8 2.500l3.500 8M5.700 7.800h4.600"/><path d="M3 13.500h10" stroke-width="2"/>',
   grip: '<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.200"/>',
+  check: '<path d="M3.500 8.500l3 3 6-7"/>',
   bell: '<path d="M8 2a4 4 0 0 0-4 4c0 3.300-1.500 4.300-1.500 5.300h11c0-1-1.500-2-1.500-5.300a4 4 0 0 0-4-4zM6.500 13.500a1.600 1.600 0 0 0 3 0"/>',
   settings: '<path d="M2 4.500h6.500M12.500 4.500H14M2 11.500h1.500M7.500 11.500H14"/><circle cx="10.500" cy="4.500" r="2"/><circle cx="5.500" cy="11.500" r="2"/>',
   reset: '<path d="M12.800 6.200A5.200 5.200 0 1 0 13.200 8.600M13.200 3v3.300H9.900"/>',
@@ -98,6 +99,18 @@ export function pop(anchor, fill, { onClose, label, still } = {}) {
   document.body.append(box);
   draw();
   if (!still) box.querySelector('input, button')?.focus();
+}
+// Choosing a page's icon and its color. set gets the new one, or '' for none.
+let iconColor = 'blue';
+export function pickIcon(anchor, now, set) {
+  if (now.startsWith('i:')) iconColor = now.split(':')[2];
+  const choose = (v) => { closePop(); set(v); };
+  pop(anchor, (redraw) => h('div', { class: 'icons' },
+    h('div', { class: 'swatches' }, Object.entries(COLORS).map(([name, c]) => h('button', {
+      class: 'swatch', style: { background: c }, title: name, 'aria-label': name, 'aria-pressed': String(name === iconColor), onclick: () => { iconColor = name; redraw(); },
+    }))),
+    h('div', { class: 'icon-grid' }, ICON_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => choose(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`)))),
+    now && h('button', { class: 'pop-item', onclick: () => choose('') }, icon('trash'), 'Remove icon')), { label: 'Icon' });
 }
 document.addEventListener('pointerdown', (e) => {
   if (open && !open.box.contains(e.target) && !open.anchor.contains(e.target)) closePop();
