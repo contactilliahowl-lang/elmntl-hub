@@ -79,6 +79,7 @@ export async function showTimeline(box, { me, args }) {
       }
     }
     months.replaceChildren(...labels);
+    if (now >= from && now <= to) cells.push(h('i', { class: 'today-dot', style: { left: `${nw + (now - first) * w + w / 2}px` } }));
     days.replaceChildren(...cells);
     shade.replaceChildren(...bands);
     for (const r of rows) {
@@ -87,7 +88,7 @@ export async function showTimeline(box, { me, args }) {
       r.back.hidden = !(a < left);
       r.next.hidden = !(b > left + width);
       // Keep the name readable beside the arrow while any part of the bar is showing.
-      r.label.style.translate = `${a < left ? left - a + 24 : 0}px 0`;
+      r.bar.style.setProperty('--shift', `${a < left ? left - a + 24 : 0}px`);
       r.label.hidden = b <= left;
       r.back.style.left = `${nw + left + 8}px`;
       r.next.style.left = `${nw + left + width - 30}px`;
@@ -97,6 +98,14 @@ export async function showTimeline(box, { me, args }) {
   function place(bar, start, end) {
     bar.style.left = `${nameWidth() + xOf(start)}px`;
     bar.style.width = `${(dayNumber(end) - dayNumber(start) + 1) * dw()}px`;
+  }
+
+  // A bar is filled up to the line of today. Done is full, and what has not started stays empty, also when it should have.
+  function fill(bar, stage, start, end) {
+    const days = dayNumber(end) - dayNumber(start) + 1;
+    const gone = stage === 'done' ? days : stage === 'not_started' ? 0 : Math.max(0, Math.min(days, dayNumber(today()) - dayNumber(start) + 0.5));
+    bar.style.setProperty('--fill', `${gone * dw()}px`);
+    bar.classList.toggle('going', gone > 0 && gone < days && stage !== 'frozen');
   }
 
   // The lines from an open project down to each of its sub-items.
@@ -129,6 +138,7 @@ export async function showTimeline(box, { me, args }) {
       end = mode === 'start' ? p.end : addDays(p.end, shift);
       if (end < start) { if (mode === 'start') start = end; else end = start; }
       place(bar, start, end);
+      fill(bar, p.stage, start, end);
       placeWires();
       dates.textContent = `${showDate(start)} → ${showDate(end)}`;
       bar.classList.toggle('dragging', moved);
@@ -200,7 +210,8 @@ export async function showTimeline(box, { me, args }) {
     }
   };
 
-  function row(p, children, up = null, isLast = false) {
+  // lit: [the line to this sub-item, the line past it to the next ones] is reached.
+  function row(p, children, up = null, isLast = false, lit = []) {
     const archived = (up?.p ?? p).archived;
     const canMove = canEdit && !archived;
     const isOpen = view.open.has(p.id);
@@ -218,6 +229,7 @@ export async function showTimeline(box, { me, args }) {
       onpointerdown: canMove && ((e) => startDrag(e, p, bar, dates)),
       onclick: () => { if (!canMove) open(p); },
     },
+    h('i', { class: 'fill' }),
     canMove && h('i', { class: 'edge left', data: { edge: 'start' } }),
     h('span', { class: 'label' }, !up && h('button', {
       class: `twist ${isOpen ? 'open' : ''} ${children.length ? '' : 'none'}`,
@@ -225,7 +237,7 @@ export async function showTimeline(box, { me, args }) {
       'aria-hidden': 'true',
       onpointerdown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); flip(p); },
-    }, '▶'), h('b', {}, p.name), dates, people.slice(0, 4).map(avatar),
+    }, '▶'), h('span', { class: 'what' }, h('b', {}, p.name), dates), people.slice(0, 4).map(avatar),
       people.length > 4 && h('span', { class: 'dates' }, `+${people.length - 4}`)),
     canMove && h('i', { class: 'edge right', data: { edge: 'end' } }));
     const back = h('button', { class: 'jump', 'aria-label': `Go to the start of ${p.name}`, onclick: () => goTo(dayNumber(p.start) - 1, true) }, '←');
@@ -234,8 +246,8 @@ export async function showTimeline(box, { me, args }) {
       'aria-label': `Go to the end of ${p.name}`,
       onclick: () => goTo(dayNumber(p.end) + 2 - (scroller.clientWidth - nameWidth()) / dw(), true),
     }, '→');
-    const wire = up && h('i', { class: 'wire' });
-    const trunk = up && h('i', { class: 'trunk', hidden: isLast });
+    const wire = up && h('i', { class: `wire s-${up.p.stage} ${lit[0] ? 'lit' : ''}` });
+    const trunk = up && h('i', { class: `trunk s-${up.p.stage} ${lit[1] ? 'lit' : ''}`, hidden: isLast });
     const r = { p, bar, back, next, up, wire, trunk, label: bar.querySelector('.label') };
     rows.push(r);
     r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${archived ? 'archived' : ''}` },
@@ -308,7 +320,8 @@ export async function showTimeline(box, { me, args }) {
       out.push(up.el);
       const at = out.length;
       if (view.open.has(p.id)) {
-        out.push(...children.map((c, i) => row(c, [], up, i === children.length - 1).el));
+        const reached = children.map((c) => !p.archived && (c.stage === 'done' || (c.stage !== 'not_started' && c.start <= now)));
+        out.push(...children.map((c, i) => row(c, [], up, i === children.length - 1, [reached[i], reached.includes(true, i + 1)]).el));
         if (canEdit && !p.archived) {
           out.push(newSubRow(p, up, !children.length));
         } else if (!children.length) {
@@ -351,7 +364,10 @@ export async function showTimeline(box, { me, args }) {
       : away.size ? 'All projects are in the archive.'
       : canEdit ? 'No projects yet. Click New to add the first one.' : 'No projects yet.';
     if (!scroller.clientWidth) return;
-    for (const r of rows) place(r.bar, r.p.start, r.p.end);
+    for (const r of rows) { place(r.bar, r.p.start, r.p.end); fill(r.bar, r.p.stage, r.p.start, r.p.end); }
+    // Where the name starts in its bar, to change its color right where the fill ends.
+    const names = rows.map((r) => r.label.querySelector('.what').offsetLeft);
+    rows.forEach((r, i) => r.bar.style.setProperty('--what', `${names[i]}px`));
     placeWires();
     goTo(view.leftDay ?? dayNumber(now) - 7);
     scroller.scrollTop = view.top;
