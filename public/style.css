@@ -90,15 +90,15 @@ input, select, textarea {
   background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; min-width: 0;
 }
 input:not([type=checkbox]), select { height: 32px; }
-/* On or off. --w is its width; the knob moves by 14.833 of 46. */
+/* On or off. --w is its width; the knob moves by 14.833 of 46. Off, it has the background and the thin line of a text field. */
 input[type=checkbox] { appearance: none; position: relative; flex: none; width: 32px; height: 17.4px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 input[type=checkbox]::before {
   --w: 32px;
   content: ""; position: absolute; left: 0; top: 0; width: var(--w); height: calc(var(--w) * 25 / 46);
-  background: #3c3c3c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='%230a0a0a' d='M8.718 3.434C9.263 2.543 10.232 2 11.276 2h8.782c1.044 0 2.013.543 2.558 1.434l4.592 7.5c.588.961.588 2.171 0 3.132l-4.592 7.5C22.071 22.457 21.102 23 20.058 23h-8.782c-1.044 0-2.013-.543-2.558-1.434l-4.592-7.5c-.589-.961-.589-2.171 0-3.132z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='%23000' d='M6.203 2.386C7.113.904 8.727 0 10.466 0h25.069c1.739 0 3.353.904 4.262 2.386l4.6 7.5c.984 1.604.984 3.624 0 5.228l-4.6 7.5C38.888 24.096 37.273 25 35.535 25H10.466c-1.739 0-3.353-.904-4.263-2.386l-4.6-7.5c-.983-1.604-.983-3.624 0-5.228z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='none' stroke='%23fff' stroke-opacity='.045' stroke-width='2.900' d='M6.203 2.386C7.113.904 8.727 0 10.466 0h25.069c1.739 0 3.353.904 4.262 2.386l4.6 7.5c.984 1.604.984 3.624 0 5.228l-4.6 7.5C38.888 24.096 37.273 25 35.535 25H10.466c-1.739 0-3.353-.904-4.263-2.386l-4.6-7.5c-.983-1.604-.983-3.624 0-5.228z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat, var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='%230a0a0a' d='M8.718 3.434C9.263 2.543 10.232 2 11.276 2h8.782c1.044 0 2.013.543 2.558 1.434l4.592 7.5c.588.961.588 2.171 0 3.132l-4.592 7.5C22.071 22.457 21.102 23 20.058 23h-8.782c-1.044 0-2.013-.543-2.558-1.434l-4.592-7.5c-.589-.961-.589-2.171 0-3.132z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='%23000' d='M6.203 2.386C7.113.904 8.727 0 10.466 0h25.069c1.739 0 3.353.904 4.262 2.386l4.6 7.5c.984 1.604.984 3.624 0 5.228l-4.6 7.5C38.888 24.096 37.273 25 35.535 25H10.466c-1.739 0-3.353-.904-4.263-2.386l-4.6-7.5c-.983-1.604-.983-3.624 0-5.228z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
   transition: background-color var(--t) var(--ease) var(--gone, 0s), background-position var(--t) var(--ease) var(--gone, 0s);
 }
-input[type=checkbox]:checked::before { background-color: var(--accent); background-position: calc(var(--w) * 14.833 / 46) 0; }
+input[type=checkbox]:checked::before { background-color: var(--accent); background-position: 0 0, calc(var(--w) * 14.833 / 46) 0; }
 textarea { resize: vertical; width: 100%; }
 ::placeholder { color: #8a8a87; opacity: 1; }
 .btn {

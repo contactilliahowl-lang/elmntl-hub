@@ -107,7 +107,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, label));
     let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.35);
     let at = Pos2::new(r.left(), r.center().y - h * 0.5);
-    let field = mix(Color32::from_rgb(0x3c, 0x3c, 0x3c), Color32::from_rgb(0xa7, 0xa0, 0xed), t);
+    let field = mix(Color32::from_rgb(0x1b, 0x1b, 0x1d), Color32::from_rgb(0xa7, 0xa0, 0xed), t);
     let edge = if resp.has_focus() { Stroke::new(1.5, WHITE) } else { Stroke::NONE };
     ui.painter().add(egui::Shape::convex_polygon(shape(&FIELD, at, SCALE), field, edge));
     let knob = shape(&KNOB, at + Vec2::new(KNOB_WAY * t * SCALE, 0.0), SCALE);
