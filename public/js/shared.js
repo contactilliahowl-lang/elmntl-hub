@@ -12,8 +12,8 @@ const workList = (work) => (work && (work.projects.length || work.meetings) ? h(
   work.meetings > 0 && h('div', { class: 'work-head' }, icon('note'), h('span', {}, 'Meetings'), h('span', { class: 'work-hours' }, `${num(work.meetings)}h`))) : '');
 const title = (m, meeting) => (meeting && m.name === 'Untitled' ? shortDay(m.start) : m.name);
 
-// el gets the page. fileUrl(id) is where a file is. show(c) draws what the server says the client may see.
-export function createShared(el, fileUrl) {
+// el gets the page. show(c) draws what the server says the client may see.
+export function createShared(el) {
   let now = null; // what the studio shows
   let drawn = '';
   let open = null; // the meeting or report being read: { id, fill, close }
@@ -59,9 +59,6 @@ export function createShared(el, fileUrl) {
       reports: () => list(c.reports.map((m) => h('button', { class: 'hub-row', onclick: () => read(m) }, m.icon ? pageIcon(m.icon) : icon('date'), words(m.name, m.first)))),
       projects: () => list(c.projects.map((p) => h('div', { class: 'hub-row still' }, pageIcon(p.icon), words(p.name, `${showDate(p.start)} → ${showDate(p.end)}`), stagePill(p.stage)))),
       links: () => h('div', { class: 'hub-links' }, c.links.map((a) => h('div', { class: 'hub-link' }, h('a', { href: a.url, title: a.url, ...out }, icon('link'), words(a.name === a.url ? shortLink(a.url) : a.name, hostOf(a.url)))))),
-      files: () => h('div', { class: 'assets' }, c.files.map((a) => h('div', { class: `asset ${a.picture ? 'with-picture' : ''}` },
-        h('a', { class: 'asset-in', href: fileUrl(a.id), title: a.name, ...(a.picture ? out : { download: a.name }) },
-          a.picture ? h('img', { src: fileUrl(a.id), alt: '' }) : icon('file'), h('span', { class: 'cut' }, a.name))))),
     };
     const tabs = TABS.filter(([key]) => c[key]?.length);
     if (parts[place.at] && !c[place.at]?.length) place = { at: 'home' };

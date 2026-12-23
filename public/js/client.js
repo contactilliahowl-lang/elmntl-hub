@@ -1,4 +1,4 @@
-// A client's own place: a main page with links to everything, pages inside pages, meeting notes, monthly reports, projects, links and files.
+// A client's own place: a main page with links to everything, pages inside pages, meeting notes, monthly reports, projects and links.
 // The menu under the logo goes there and back.
 import { PEOPLE_COLORS, api, attempt, avatar, h, money, monthName, num, numberInput, shiftMonth, showDate, stagePill, swap, thisMonth, toast, today } from './util.js';
 import { COLORS, atMouse, closePop, icon, pageIcon, pop } from './pop.js';
@@ -8,7 +8,7 @@ import { askDelete } from './project.js';
 import { showCalculator } from './calculator.js';
 import { showPreview, viewToggle } from './preview.js';
 
-export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link'], ['files', 'Files', 'file']];
+export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link']];
 export const clientColor = (c) => COLORS[c.icon?.split(':')[2]] || PEOPLE_COLORS[c.id % PEOPLE_COLORS.length];
 // The icon someone picked, or the first letter.
 export const clientMark = (c) => (c.icon ? pageIcon(c.icon)
@@ -44,7 +44,7 @@ export async function showClient(box, { me, args }) {
     months = list;
     draw();
   }
-  // Answers about links and files are the client's page without its lists.
+  // Answers about links are the client's page without its lists.
   const took = async (answer) => { if (!answer) return false; Object.assign(p, answer); draw(); return true; };
   const assets = createAssets({ p, took, draw: () => draw(), canEdit });
   const open = (x, fresh) => openCard(x.id, { me, onChange: load, fresh });
@@ -99,7 +99,7 @@ export async function showClient(box, { me, args }) {
     };
     pop(e.currentTarget, (redraw) => h('div', { class: 'share-box' },
       h('p', { class: 'strong' }, 'View-only link'),
-      h('p', { class: 'muted small' }, 'Whoever has it sees this main page, its pages, meetings, links and files, without an account. They can’t change anything. Comments, people and money are never shown, and of a project only its name, dates and status.'),
+      h('p', { class: 'muted small' }, 'Whoever has it sees this main page, its pages, meetings and links, without an account. They can’t change anything. Comments, people and money are never shown, and of a project only its name, dates and status.'),
       h('p', { class: 'muted small' }, 'Monthly reports stay hidden until you show them, one by one. To keep something else for the team, right-click it and choose “Hide from the client”.'),
       p.share ? [
         h('input', { readOnly: true, value: link(), 'aria-label': 'Link for the client', onfocus: (x) => x.target.select() }),
@@ -146,7 +146,6 @@ export async function showClient(box, { me, args }) {
   function draw() {
     if (tab === 'overview' || inPage) return;
     const links = p.assets.filter((a) => a.url);
-    const files = p.assets.filter((a) => !a.url);
     const projects = p.projects.filter((x) => !x.parent_id);
     const linkCard = (a) => {
       const card = h('div', { class: 'hub-link', oncontextmenu: (e) => { e.preventDefault(); assets.menuAt(e, card, a); } },
@@ -196,13 +195,10 @@ export async function showClient(box, { me, args }) {
       part('links', 'Links', addLink, 'New link', () => (links.length ? h('div', { class: 'hub-links' }, links.map(linkCard)) : none('Figma, Drive, Discord, brand kit: everything you keep looking for.'))),
       part('meetings', 'Meeting notes', addMeeting, 'New meeting', meetings),
       part('reports', 'Monthly reports', addMonth, 'New month', reports),
-      part('projects', 'Projects', (e) => addProject(e.currentTarget), 'Add project', () => (projects.length ? h('div', { class: 'hub-list' }, projects.map(projectRow)) : none('No projects yet.'))),
-      part('files', 'Files', () => assets.input.click(), 'Upload files', () => (files.length || assets.uploads.length ? h('div', { class: 'assets' }, files.map(assets.card), assets.waiting()) : none(canEdit ? 'Logos, fonts, briefs. You can also drop files anywhere on this page.' : 'No files yet.'))));
+      part('projects', 'Projects', (e) => addProject(e.currentTarget), 'Add project', () => (projects.length ? h('div', { class: 'hub-list' }, projects.map(projectRow)) : none('No projects yet.'))));
   }
 
-  page.addEventListener('dragover', (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); });
-  page.addEventListener('drop', (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); assets.uploadAll([...e.dataTransfer.files]); } });
-  box.append(page, assets.input);
+  box.append(page);
   await load();
   if (opened && asked === tab) box.addEventListener('shown', () => open({ id: Number(opened) }), { once: true });
   return load;

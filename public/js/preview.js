@@ -8,7 +8,7 @@ export const viewToggle = (on, change) => h('label', { class: 'view-toggle', tit
 
 export async function showPreview(box, id) {
   const el = h('div', { class: 'preview-in' });
-  const hub = createShared(el, (file) => `/api/files/${file}`);
+  const hub = createShared(el);
   const note = h('span', { class: 'muted small cut' });
   // Back to the same page, in the team's version.
   const leave = () => {

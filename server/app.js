@@ -586,7 +586,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { projects: now.projects.filter((p) => !p.team_only && p.hours).map(({ name, icon: picture, hours, calculated }) => ({ name: calculated ? 'Work' : name, icon: calculated ? '' : picture, hours })), meetings: now.meetings };
   };
   const clientSees = (c) => {
-    const assets = db.all('SELECT id, name, url FROM assets WHERE project_id=? AND photo=0 AND team_only=0 ORDER BY id', c.id);
+    const assets = db.all('SELECT name, url FROM assets WHERE project_id=? AND url IS NOT NULL AND team_only=0 ORDER BY id', c.id);
     const { pages, meetings, reports } = sharedAll(c);
     const known = new Set(pages.map((p) => p.id));
     // Tags stay as plain words, and a page that is hidden leaves no line.
@@ -594,8 +594,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return {
       ...c,
       body: plain(c.body),
-      links: assets.filter((a) => a.url).map(({ name, url }) => ({ name, url })),
-      files: assets.filter((a) => !a.url).map(({ id, name }) => ({ id, name, picture: isImage(name) })),
+      links: assets.map(({ name, url }) => ({ name, url })),
       projects: sharedProjects(c),
       pages: pages.map(({ id, parent_id, name, icon: picture, cover: photo, body }) => ({ id, parent_id, name, icon: picture, cover: photo, body: plain(body) })),
       meetings: meetings.map(({ id, name, icon: picture, start, body }) => ({ id, name, icon: picture, start, first: firstLine(body), body: plain(body) })),
@@ -609,13 +608,6 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('GET', '/api/clients/:id/preview', 'manager', ({ params }) => {
     const { id, name, icon: picture, cover: photo, body, share } = findClient(params.id);
     return { ...clientSees({ id, name, icon: picture, cover: photo, body: JSON.parse(body) }), link_on: !!share };
-  });
-  route('GET', '/api/share/:key/files/:id', 'public', async ({ params, res }) => {
-    const c = shared(params.key);
-    const a = db.get('SELECT * FROM assets WHERE id=? AND project_id=? AND photo=0 AND team_only=0 AND file IS NOT NULL', Number(params.id) || 0, c.id);
-    need(a, 404, 'That file was not found.');
-    await files.send(res, a).catch(() => { throw new Fail(404, 'That file was not found.'); });
-    return SENT;
   });
   route('GET', '/api/share/:key/photos/:file', 'public', async ({ params, res }) => {
     const c = shared(params.key);
@@ -864,6 +856,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const a = findAsset(params.id);
     need(!a.photo, 404, 'That file was not found.');
     if ('team_only' in body) db.run('UPDATE assets SET team_only=? WHERE id=?', body.team_only ? 1 : 0, a.id);
+    if ('url' in body) {
+      need(a.url, 400, 'Only a link has an address.');
+      const url = safeLink(body.url);
+      need(url, 400, 'That is not a web link.');
+      db.run('UPDATE assets SET url=?, name=? WHERE id=?', url, a.name === a.url ? url : a.name, a.id);
+      a.name = a.name === a.url ? url : a.name;
+      a.url = url;
+    }
     if (!('name' in body)) return card(me, a.project_id);
     let name = a.url && body.name === '' ? a.url : text(body.name, 'Name', a.url ? 4000 : 255);
     const ending = a.file ? extname(a.name) : '';

@@ -213,7 +213,7 @@ async function start() {
   const space = h('button', { class: 'space', 'aria-haspopup': 'dialog', title: 'Studio and clients' });
   const side = h('nav', { class: 'side', 'aria-label': 'Main' });
   const newClient = () => dialog({
-    title: 'New client', text: 'A main page, meeting notes, monthly reports, projects, links and files.',
+    title: 'New client', text: 'A main page, meeting notes, monthly reports, projects and links.',
     fields: [field('Name', h('input', { name: 'name', required: true, maxLength: 200, autocomplete: 'off' }))], action: 'Add client',
     onsubmit: async ({ name }) => { const { id } = await api('POST', '/clients', { name }); await loadClients(); location.hash = `#/client/${id}/overview`; },
   });

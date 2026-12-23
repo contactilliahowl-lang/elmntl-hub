@@ -36,6 +36,7 @@ export function createAssets({ p, took, draw, canEdit }) {
       (a.url || a.picture) && link('relation', 'View original', { target: '_blank', rel: 'noopener noreferrer' }),
       !a.url && link('download', 'Download', { download: a.name }),
       canEdit && h('button', { class: 'pop-item', onclick: () => renameAsset(box, a) }, icon('rename'), 'Rename'),
+      canEdit && a.url && h('button', { class: 'pop-item', onclick: () => editLink(box, a) }, icon('link'), 'Edit link'),
       canEdit && p.kind === 'client' && h('button', { class: 'pop-item', onclick: () => { closePop(); attempt(async () => took(await api('PATCH', `/assets/${a.id}`, { team_only: !a.team_only }))); } },
         icon('people'), a.team_only ? 'Show to the client' : 'Hide from the client'),
       canEdit && h('button', {
@@ -46,6 +47,17 @@ export function createAssets({ p, took, draw, canEdit }) {
           else dialog({ title: `Delete ${a.name}?`, text: 'The uploaded file is deleted too. It cannot be undone.', action: 'Delete', danger: true, onsubmit: drop });
         },
       }, icon('trash'), 'Delete')), { label: a.name });
+  }
+  // A wrong address keeps the field open, so it can be put right.
+  function editLink(box, a) {
+    const save = async () => {
+      const url = asLink(input.value.trim());
+      if (!url || url === a.url) { closePop(); return; }
+      if (await took(await attempt(() => api('PATCH', `/assets/${a.id}`, { url })))) closePop();
+    };
+    const input = h('input', { value: a.url, 'aria-label': 'Link', autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') save(); } });
+    pop(box, () => h('div', { class: 'row' }, input, h('button', { class: 'btn', onclick: save }, 'Save')), { label: 'Edit link' });
+    input.select();
   }
   // The ending of a file (.pdf) is shown next to the field and always stays.
   function renameAsset(box, a) {

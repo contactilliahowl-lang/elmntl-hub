@@ -6,7 +6,7 @@ const app = document.getElementById('app');
 const key = /^#([0-9a-f]{64})$/.exec(location.hash)?.[1];
 const from = `/api/share/${key}`;
 photosFrom(`${from}/photos/`);
-const hub = createShared(app, (id) => `${from}/files/${id}`);
+const hub = createShared(app);
 
 const get = async () => {
   if (!key) return null;

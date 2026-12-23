@@ -122,7 +122,7 @@ test('the link of a client shows only what is meant for the client', async () =>
   ok(await as.manager('PATCH', `/api/projects/${(await project({ name: 'SECRET old', start: '2017-02-01', end: '2017-02-02', client_id: id })).id}`, { archived: true }));
   ok(await as.manager('POST', `/api/projects/${id}/links`, { url: 'https://example.com/open', name: 'Open link' }));
   const withLink = ok(await as.manager('POST', `/api/projects/${id}/links`, { url: 'https://example.com/x', name: 'SECRET link' }));
-  await send(id, 'files', 'open.pdf');
+  const openFile = (await send(id, 'files', 'open.pdf')).assets.at(-1);
   const withFile = await send(id, 'files', 'SECRET.pdf');
   for (const a of [withLink.assets.at(-1), withFile.assets.at(-1)]) ok(await as.manager('PATCH', `/api/assets/${a.id}`, { team_only: true }));
   const foreign = (await send(other.id, 'files', 'SECRET other.pdf')).assets[0];
@@ -139,15 +139,14 @@ test('the link of a client shows only what is meant for the client', async () =>
   assert.equal(seen.status, 200);
   assert.ok(!/SECRET|987654|members|comment|lead_id|"m":/.test(seen.text), seen.text);
   const hub = JSON.parse(seen.text);
-  assert.deepEqual([hub.links.map((x) => x.name), hub.files.map((x) => x.name), hub.projects.map((x) => x.name), hub.meetings.map((x) => x.name)],
-    [['Open link'], ['open.pdf'], ['Open film'], ['Open call']]);
+  assert.deepEqual([hub.links.map((x) => x.name), hub.files, hub.projects.map((x) => x.name), hub.meetings.map((x) => x.name)],
+    [['Open link'], undefined, ['Open film'], ['Open call']]);
   assert.deepEqual(Object.keys(hub.projects[0]).sort(), ['end', 'icon', 'name', 'stage', 'start']);
-  assert.equal((await look(share, `/files/${hub.files[0].id}`)).text, 'inside open.pdf');
   assert.equal((await look(share, `/photos/${open.file}`)).text, 'inside a.png');
   for (const path of [`/files/${withFile.assets.at(-1).id}`, `/files/${foreign.id}`, `/photos/${closed.file}`, `/photos/${foreign.id}`]) assert.equal((await look(share, path)).status, 404, path);
 
   // The link opens nothing else, and nothing can be sent with it.
-  for (const path of ['/api/projects', `/api/clients/${id}`, `/api/files/${hub.files[0].id}`, `/api/photos/${open.file}`]) assert.equal((await fetch(base + path)).status, 401, path);
+  for (const path of ['/api/projects', `/api/clients/${id}`, `/api/files/${openFile.id}`, `/api/photos/${open.file}`]) assert.equal((await fetch(base + path)).status, 401, path);
   assert.equal((await fetch(`${base}/api/share/${share}`, { method: 'PUT' })).status, 405);
   assert.equal((await fetch(`${base}/client`)).status, 200);
   for (const key of ['x', 'null', '0'.repeat(64)]) assert.equal((await look(key)).status, 404);
@@ -155,7 +154,6 @@ test('the link of a client shows only what is meant for the client', async () =>
   // Off means off, for files too, and the next link is another one. In the Trash it is off as well.
   ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: false }));
   assert.equal((await look(share)).status, 404);
-  assert.equal((await look(share, `/files/${hub.files[0].id}`)).status, 404);
   const again = ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: true })).share;
   assert.notEqual(again, share);
   ok(await as.manager('DELETE', `/api/projects/${id}`));
@@ -1307,6 +1305,19 @@ test('files upload, download and go away with their project', async () => {
   assert.equal((await rename(a.id, 'x')).status, 404);
   ok(await as.owner('DELETE', `/api/trash/${p.id}`));
   assert.equal(readdirSync(filesDir).length, 0);
+  // The address of a link can change. Its own name stays, a name that was the address follows.
+  const other = await project();
+  const [bare] = ok(await as.manager('POST', `/api/projects/${other.id}/links`, { url: 'https://drive.test/old' })).assets;
+  const named = ok(await as.manager('POST', `/api/projects/${other.id}/links`, { url: 'https://drive.test/old', name: 'Brief' })).assets[1];
+  const upload = await fetch(`${base}/api/projects/${other.id}/files`, { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': 'a.txt' }, body: 'x' });
+  const file = (await upload.json()).assets[2];
+  const move = (id, url, who = as.manager) => who('PATCH', `/api/assets/${id}`, { url });
+  ok(await move(bare.id, 'https://drive.test/new'));
+  const moved = ok(await move(named.id, 'https://drive.test/new')).assets;
+  assert.deepEqual(moved.slice(0, 2).map((a) => [a.name, a.url]), [['https://drive.test/new', 'https://drive.test/new'], ['Brief', 'https://drive.test/new']]);
+  assert.equal((await move(named.id, 'javascript:1')).status, 400);
+  assert.equal((await move(file.id, 'https://drive.test/new')).status, 400);
+  assert.equal((await move(named.id, 'https://drive.test/x', as.mia)).status, 403);
   assert.equal((await as.manager('POST', `/api/projects/${(await project()).id}/links`, { url: 'javascript:1' })).status, 400);
 });
 

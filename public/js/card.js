@@ -204,7 +204,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
       class: 'pop-item danger-text',
       onclick: () => {
         closePop();
-        if (isHome) { askDelete(p, 'Its pages, links, files, meetings and reports go along. Its projects stay on the timeline.', () => { remove(); location.hash = '#/timeline'; window.dispatchEvent(new Event('favorites')); }, async () => { window.dispatchEvent(new Event('favorites')); location.hash = here; }); return; }
+        if (isHome) { askDelete(p, 'Its pages, links, meetings and reports go along. Its projects stay on the timeline.', () => { remove(); location.hash = '#/timeline'; window.dispatchEvent(new Event('favorites')); }, async () => { window.dispatchEvent(new Event('favorites')); location.hash = here; }); return; }
         if (isPage) { askDelete(p, 'The pages inside it go along.', () => { const up = p.parent_id; remove(); location.hash = up ? pageHash(p.client_id, up) : `#/client/${p.client_id}/overview`; }, async () => { location.hash = here; }); return; }
         askDelete(p, projects.some((x) => x.parent_id === p.id) && 'Its sub-items go along.', async () => { remove(); await attempt(async () => onChange?.()); }, showAgain);
       },
@@ -349,7 +349,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
         rows.map(([label, content, edit, picture = 'people']) => h('div', { class: 'peek-prop' },
           h('div', { class: 'prop-label' }, icon(picture), label), value(content, edit, label)))));
 
-    // A client's links and files have pages of their own, and other pages show theirs once there are any.
+    // A client's links have a page of their own, and other pages show theirs once there are any.
     assetsBox.hidden = isHome || (!isProject && !isMeeting && !p.assets.length && !assets.uploads.length);
     assetsBox.replaceChildren(...[
       h('div', { class: 'part-name' }, icon('assets'), isPage ? 'Files' : 'Assets'),
@@ -571,7 +571,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   const card = h('article', {
     class: into ? 'peek inline' : 'peek', ...(into ? {} : { role: 'dialog', 'aria-modal': 'true' }), 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
-    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); assets.uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
+    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); if (!isHome) assets.uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
     onpaste: (e) => { // with nothing being written, a pasted photo goes to the end of the text
       const photos = [...e.clipboardData.files].filter(isPhoto);
       if (!editor || !photos.length || e.target.closest('input, textarea, .text')) return;
