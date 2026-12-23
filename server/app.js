@@ -925,10 +925,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       if (me.role !== 'owner' || l.rate === undefined) l.rate = old.get(l.user_id) ?? rateNow(l.user_id);
     }
     db.run('UPDATE quotes SET name=?, data=?, rev=rev+1 WHERE id=?', freeText(body.name, 'Name', 200).trim() || 'Untitled', JSON.stringify(q.preset ? presetOf(clean) : clean), q.id);
-    // Once its numbers are in a project, every change an owner makes goes there too.
+    // Once its numbers are in a project, every change an owner makes goes there too. updated: something new went there.
     const p = quoteProject(q);
-    if (me.role === 'owner' && p && q.sent) send(db, findQuote(q.id), p, thisMonth());
-    return quoteCard(me, q.id);
+    if (me.role !== 'owner' || !p || !q.sent) return quoteCard(me, q.id);
+    send(db, findQuote(q.id), p, thisMonth());
+    return { ...quoteCard(me, q.id), updated: JSON.stringify(findQuote(q.id).sent) !== JSON.stringify(q.sent) };
   }));
   // All its numbers go, here and in its project. The project stays and so does the connection to it.
   route('POST', '/api/quotes/:id/clear', 'manager', ({ me, params }) => db.tx(() => {
@@ -939,7 +940,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       const p = quoteProject(q);
       takeBack(db, q.sent);
       if (p) clearBudget(db, p, q.sent);
-      db.run('UPDATE quotes SET sent=? WHERE id=?', JSON.stringify({ ...q.sent, hours: {}, extras: [], price: null }), q.id);
+      db.run('UPDATE quotes SET sent=? WHERE id=?', JSON.stringify({ ...q.sent, hours: {}, extras: [], price: null, tax: null }), q.id);
     }
     db.run('UPDATE quotes SET data=?, rev=rev+1 WHERE id=?', JSON.stringify({ ...q.data, lines: [], extras: [], budget: null, lead: null }), q.id);
     return quoteCard(me, q.id);
@@ -982,8 +983,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   // What choosing this project would change.
   route('GET', '/api/quotes/:id/link/:project', 'owner', ({ params }) => {
     const q = findQuote(params.id);
-    const { month, hours, costs, budget, paid } = planSend(db, q, projectFor(q, params.project), thisMonth());
-    return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to, pay }) => ({ name, from, to, pay })), costs, budget: budget && !budget.same ? budget : null, paid };
+    const { month, hours, costs, budget, tax, paid } = planSend(db, q, projectFor(q, params.project), thisMonth());
+    return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to, pay }) => ({ name, from, to, pay })), costs, budget: budget && !budget.same ? budget : null, tax: tax?.percent ? tax : null, paid };
   });
   // Choose its project, or none. With bind, which only owners can, its numbers go there and follow from then on.
   route('PUT', '/api/quotes/:id/link', 'manager', ({ me, params, body }) => db.tx(() => {

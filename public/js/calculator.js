@@ -80,6 +80,17 @@ async function showOne(box, me, id) {
     const fresh = await api('GET', `/quotes/${id}`);
     if (!saving && before === saves) { q = fresh; draw(); }
   };
+  // For a moment after new numbers went into reports, the text about them is green.
+  let green = 0;
+  const sentText = () => `${green ? 'Updated in' : 'Its numbers are in'} reports and Earnings, ${monthName(q.project.month)}.`;
+  const showUpdated = () => {
+    clearTimeout(green);
+    green = setTimeout(() => {
+      green = 0;
+      const note = box.querySelector('.quote-sent');
+      if (note) { note.textContent = sentText(); note.classList.remove('good'); }
+    }, 5000);
+  };
   // Saves go one after another, so moving quickly from field to field never collides with itself.
   // change gets the newest numbers: a field that is drawn anew while someone types in it saves what was typed at that moment.
   const save = (change) => {
@@ -88,8 +99,9 @@ async function showOne(box, me, id) {
     saves++;
     const job = queue.then(async () => {
       try {
-        const { rev, project, can_delete: canDelete } = await api('PUT', `/quotes/${id}`, { rev: q.rev, name: q.name, data: q.data });
+        const { rev, project, can_delete: canDelete, updated } = await api('PUT', `/quotes/${id}`, { rev: q.rev, name: q.name, data: q.data });
         Object.assign(q, { rev, project, can_delete: canDelete });
+        if (updated) showUpdated();
       } finally { saving--; }
     });
     queue = job.catch(() => {});
@@ -274,6 +286,7 @@ async function showOne(box, me, id) {
   const link = async (projectId, bind = false) => {
     await queue;
     q = await api('PUT', `/quotes/${id}/link`, { project_id: projectId, bind });
+    if (bind) showUpdated();
     draw();
   };
   // Shows an owner what goes into reports and Earnings, before it does.
@@ -292,6 +305,7 @@ async function showOne(box, me, id) {
           plan.hours.map((x) => line(x.name, x.pay === null ? change(x.from, x.to, hrs) : `${x.from ? `${hrs(x.from)} → ` : ''}${money(x.pay)}`)),
           plan.costs && line('Extra costs', money(plan.costs.reduce((s, x) => s + x.cents, 0))),
           plan.budget && line(`Budget${plan.budget.monthly ? ' a month' : ''}`, change(plan.budget.from, plan.budget.to, money)),
+          plan.tax && line(`Taxes ${num(plan.tax.percent)}%`, money(plan.tax.cents)),
           !plan.hours.length && !plan.costs && !plan.budget && h('p', { class: 'muted' }, 'Nothing changes yet. The numbers go in as you write them.')),
         plan.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${plan.paid.join(', ')}.`),
         leaves && h('p', { class: 'muted small' }, `The hours and costs it put in ${q.project.name} are removed there. That budget stays.`),
@@ -453,7 +467,7 @@ async function showOne(box, me, id) {
             !owner ? h('p', { class: 'muted small' }, 'An owner can bind its numbers to this project.')
               : !q.project.on ? h('button', { class: 'btn primary', onclick: () => attempt(() => askLink(q.project)) }, 'Bind calculations to this project')
                 : q.project.changes ? h('button', { class: 'btn', onclick: () => attempt(() => askLink(q.project)) }, 'Put the changes in reports')
-                  : h('p', { class: 'muted small' }, t.hours ? `Its numbers are in reports and Earnings, ${monthName(q.project.month)}.` : 'It is bound. Reports and Earnings change once someone has hours here.'),
+                  : h('p', { class: `muted small quote-sent${t.hours && green ? ' good' : ''}`, role: 'status' }, t.hours ? sentText() : 'It is bound. Reports and Earnings change once someone has hours here.'),
             owner && q.project.on && q.project.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${q.project.paid.join(', ')}.`),
           ] : h('button', { class: 'btn primary', onclick: createProject }, 'Create project'))));
   }

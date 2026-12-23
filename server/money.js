@@ -142,9 +142,9 @@ function projectMoney(db) {
 
   const out = [];
   const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, COALESCE(m.method,'') AS method,
-    COALESCE(m.status,'unfinished') AS status, COALESCE(m.monthly,0) AS monthly
+    COALESCE(m.status,'unfinished') AS status, COALESCE(m.monthly,0) AS monthly, COALESCE(m.tax,0) AS percent
     FROM live_projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
-  for (const { monthly, ...p } of projects) {
+  for (const { monthly, percent, ...p } of projects) {
     const months = monthly ? monthsBetween(p.start, p.end) : [p.end.slice(0, 7)];
     const own = (monthly && byMonth.get(p.id)) || [];
     // Something spent before the project started or after it ended goes to its first or last month.
@@ -156,7 +156,8 @@ function projectMoney(db) {
       const [people, extra] = [sum('people', month), sum('extra', month)];
       const budget = own.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
       const status = monthly ? own.find((r) => r.month === month)?.status ?? 'unfinished' : p.status;
-      out.push({ ...p, monthly: !!monthly, month, budget, status, people, extra, profit: budget - people - extra });
+      const tax = Math.round((Math.max(0, budget - extra) * percent) / 100); // extra costs only pass through, as in the calculator
+      out.push({ ...p, monthly: !!monthly, month, budget, status, people, tax, extra, profit: budget - people - tax - extra });
     }
   }
   return out;
@@ -230,7 +231,7 @@ export function buildEarnings(db, period) {
   const projects = [];
   for (const { month, ...p } of projectMoney(db).filter((x) => inPeriod(x.month))) {
     const same = projects.at(-1)?.id === p.id && projects.at(-1);
-    if (same) for (const key of ['budget', 'people', 'extra', 'profit']) same[key] += p[key];
+    if (same) for (const key of ['budget', 'people', 'tax', 'extra', 'profit']) same[key] += p[key];
     else projects.push(p);
   }
   const sum = (list, key) => list.reduce((s, x) => s + x[key], 0);
@@ -244,6 +245,7 @@ export function buildEarnings(db, period) {
     totals: {
       budget: sum(projects, 'budget'),
       people: sum(projects, 'people'),
+      tax: sum(projects, 'tax'),
       extra: sum(projects, 'extra'),
       studio: studioTotal,
       subscriptions,
@@ -256,13 +258,13 @@ export function buildEarnings(db, period) {
 export function earningMonths(db) {
   const months = new Map();
   const at = (month) => {
-    if (!months.has(month)) months.set(month, { month, budget: 0, people: 0, extra: 0, profit: 0, can_remove: false });
+    if (!months.has(month)) months.set(month, { month, budget: 0, people: 0, tax: 0, extra: 0, profit: 0, can_remove: false });
     return months.get(month);
   };
   for (const p of db.all('SELECT start, end FROM live_projects WHERE parent_id IS NULL')) for (const m of monthsBetween(p.start, p.end)) at(m);
   for (const p of projectMoney(db)) {
     const row = at(p.month);
-    for (const key of ['budget', 'people', 'extra', 'profit']) row[key] += p[key];
+    for (const key of ['budget', 'people', 'tax', 'extra', 'profit']) row[key] += p[key];
   }
   for (const { month } of db.all('SELECT month FROM earning_months')) if (!months.has(month)) at(month).can_remove = true;
   for (const c of studioCosts(db)) {

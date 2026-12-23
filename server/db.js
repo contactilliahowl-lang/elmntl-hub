@@ -199,7 +199,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 21) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 22) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -387,6 +387,24 @@ export function openDb(file, { beforeUpgrade } = {}) {
   }
   // Version 21: what a calculation put into its project, as in send.js. Empty until it did.
   if (version < 21) db.exec('BEGIN; ALTER TABLE quotes ADD COLUMN sent TEXT; PRAGMA user_version = 21; COMMIT;');
+  // Version 22: which part of a project's price goes to taxes, in percent. Known for those that have a calculation's numbers.
+  if (version < 22) {
+    db.exec('BEGIN');
+    try {
+      db.exec('ALTER TABLE project_money ADD COLUMN tax REAL NOT NULL DEFAULT 0');
+      for (const q of db.prepare('SELECT id, project_id, data, sent FROM quotes WHERE project_id IS NOT NULL AND sent IS NOT NULL').all()) {
+        const sent = JSON.parse(q.sent);
+        const tax = JSON.parse(q.data).tax ?? 0;
+        if (sent.project_id !== q.project_id || sent.price === null) continue;
+        db.prepare('INSERT INTO project_money (project_id, tax) VALUES (?,?) ON CONFLICT (project_id) DO UPDATE SET tax=excluded.tax').run(q.project_id, tax);
+        db.prepare('UPDATE quotes SET sent=? WHERE id=?').run(JSON.stringify({ ...sent, tax }), q.id);
+      }
+      db.exec('PRAGMA user_version = 22; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
   // Everything except what is in the Trash. A sub-item is there too when its project is. Read projects from here.
   db.exec(`CREATE TEMP VIEW live_projects AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL
     AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.id = p.parent_id AND t.trashed IS NOT NULL)`);

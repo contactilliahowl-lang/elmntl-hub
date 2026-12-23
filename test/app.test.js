@@ -217,7 +217,7 @@ test('profit is budget minus people minus extra costs', async () => {
   assert.equal(e.running.length, 0);
   const list = ok(await as.owner('GET', '/api/earnings/months'));
   const { month: _, ...feb } = list.find((x) => x.month === '2030-02');
-  assert.deepEqual(feb, { budget: 280000, people: 30000, extra: 20000, profit: 230000, can_remove: false });
+  assert.deepEqual(feb, { budget: 280000, people: 30000, tax: 0, extra: 20000, profit: 230000, can_remove: false });
   assert.equal(list.find((x) => x.month === '2030-01').profit, 0);
 
   assert.deepEqual([row.method, row.status], ['', 'unfinished']);
@@ -510,6 +510,11 @@ test('a calculation puts its numbers into reports and earnings', async () => {
     q = ok(await who('PUT', `/api/quotes/${id}`, { rev: q.rev, name: q.name, data: { ...q.data, ...change } }));
     return q;
   };
+  const taxed = async (project = film, m = month) => {
+    const p = ok(await as.owner('GET', `/api/earnings/${m}`)).projects.find((x) => x.id === project);
+    assert.equal(p.profit, p.budget - p.people - p.extra - p.tax);
+    return p.tax;
+  };
   const link = (project_id, who = as.owner) => who('PUT', `/api/quotes/${id}/link`, { project_id, bind: who === as.owner && !!project_id });
   const row = async (m = month, project = film) => ok(await as.owner('GET', `/api/reports/${ids.mia}/${m}`)).rows.find((r) => r.project_id === project);
   const earned = async (project = film, m = month) => {
@@ -537,7 +542,13 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   assert.deepEqual(await earned(), [107000, usual * 20, 7000]);
   assert.ok(ok(await as.manager('GET', `/api/projects/${film}`)).members.includes(ids.mia));
 
+  // Taxes are a cost too, from the price without extra costs.
+  assert.equal(await taxed(), 7000);
   // From now on what an owner changes goes there too. A manager's changes wait.
+  assert.equal((await save({ tax: 10 })).updated, true);
+  assert.equal(await taxed(), 10000);
+  assert.equal((await save({})).updated, false);
+  await save({ tax: 7 });
   await save({ lines: [line(1000, usual + 500)], extras: [{ name: 'Music', cents: 4500 }] });
   assert.deepEqual([(await row()).hours, (await row()).typed], [10, true]);
   assert.deepEqual(await earned(), [54500, (usual + 500) * 10, 4500]);
@@ -602,8 +613,9 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   assert.equal((await link(other, as.manager)).status, 403);
   ok(await link(other));
   assert.deepEqual([await earned(film, '2038-04'), await earned(other)], [[151000, 0, 0], [151000, usual * 30, 1000]]);
+  assert.deepEqual([await taxed(film, '2038-04'), await taxed(other)], [0, 10500]);
   ok(await link(null));
-  assert.deepEqual(await earned(other), [151000, 0, 0]);
+  assert.deepEqual([await earned(other), await taxed(other)], [[151000, 0, 0], 0]);
 
   // A client who pays monthly: this month's numbers, and earlier months stay as they were.
   ok(await as.owner('PUT', `/api/projects/${other}/money`, { monthly: true }));

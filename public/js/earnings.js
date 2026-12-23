@@ -53,8 +53,8 @@ export async function showEarnings(box, { me, args }) {
 
   function drawList() {
     const years = [...new Set(months.map((m) => m.month.slice(0, 4)))];
-    const cells = (m, bold) => ['budget', 'people', 'extra', 'profit'].map((k) => h('td', { class: `num c-${k}${bold ? ' strong' : ''}` },
-      m[k] ? signed(m[k]) : h('span', { class: 'muted' }, '–')));
+    const cells = ({ tax, ...x }, bold) => Object.entries({ ...x, people: x.people + tax }).filter(([k]) => ['budget', 'people', 'extra', 'profit'].includes(k)).map(([k, cents]) => h('td', { class: `num c-${k}${bold ? ' strong' : ''}` },
+      cents ? signed(cents) : h('span', { class: 'muted' }, '–')));
     swap(left,
       h('div', { class: 'report-head' }, h('h1', {}, 'Studio Monthly Earnings')),
       h('div', { class: 'table-wrap' }, h('table', { class: 'months' },
@@ -69,7 +69,7 @@ export async function showEarnings(box, { me, args }) {
             }, pageIcon('i:money:yellow'), h('span', { class: 'grow' }, monthName(m.month)),
             h('span', { class: 'open-tag', 'aria-hidden': 'true' }, m.month === month ? 'CLOSE' : 'OPEN'))),
             cells(m))),
-          h('tr', { class: 'year-sum' }, h('td', {}, `All of ${year}`), cells({ budget: sum('budget'), people: sum('people'), extra: sum('extra'), profit: sum('profit') }, true)));
+          h('tr', { class: 'year-sum' }, h('td', {}, `All of ${year}`), cells({ budget: sum('budget'), people: sum('people'), tax: sum('tax'), extra: sum('extra'), profit: sum('profit') }, true)));
         }))),
       h('button', { class: 'new-line', onclick: pickMonth }, icon('plus'), 'New month'));
   }
@@ -136,7 +136,7 @@ export async function showEarnings(box, { me, args }) {
         h('div', { class: 'earn-icon' }, pageIcon('i:money:yellow')),
         h('h1', {}, monthName(month)),
         total('Total budget', t.budget),
-        total('Total cost', t.people, 'what people earned on these projects'),
+        total('Total cost', t.people + t.tax, t.tax ? `${money(t.people)} people, ${money(t.tax)} taxes` : 'what people earned on these projects'),
         total('Total extra costs', t.extra + t.studio + t.subscriptions, t.studio + t.subscriptions > 0 && `${money(t.studio + t.subscriptions)} of it studio costs`),
         total('Total profit', t.profit),
         h('hr'),
@@ -151,7 +151,7 @@ export async function showEarnings(box, { me, args }) {
                 cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars${p.monthly ? ', from this month on' : ''}`,
                 save: (n) => change('PUT', `/projects/${p.id}/budget`, { budget: n, month }),
               })),
-              h('td', { class: 'num' }, money(p.people)),
+              h('td', { class: 'num', title: p.tax ? `People ${money(p.people)}, taxes ${money(p.tax)}` : null }, money(p.people + p.tax)),
               h('td', { class: 'num' }, h('button', { class: 'link strong', title: 'See and add extra costs', 'aria-label': `Extra costs of ${p.name}`, onclick: () => projectCosts(p) }, money(p.extra))),
               h('td', { class: 'num strong' }, signed(p.profit)),
               h('td', {}, h('button', { class: 'pill-button', 'aria-label': `Payment method of ${p.name}`, onclick: (ev) => chooseMethod(ev, p) },
