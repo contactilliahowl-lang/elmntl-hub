@@ -25,13 +25,13 @@ const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`
 
 // What the studio pays again and again. Earnings counts each one in the months it is paid.
 export const showSubs = (box) => subsPage(box, {
-  url: '/subscriptions', title: 'Subscriptions', table: 'subscriptions',
+  url: '/subscriptions', title: 'Studio subscriptions', table: 'subscriptions',
   about: 'What the studio pays regularly. Earnings counts each one in the months it is paid, under Studio costs.',
   gone: 'It also disappears from past months in Earnings. If you only stopped paying for it, set its last month instead.',
 });
 // The same for one person, who is the only one to see it.
 export const showMySubs = (box) => subsPage(box, {
-  url: '/my/subscriptions', title: 'My subscriptions', table: 'my subscriptions',
+  url: '/my/subscriptions', title: 'Personal subscriptions', table: 'my subscriptions',
   about: 'What you pay regularly yourself. Only you can see this list, and it changes nothing in reports or Earnings.',
   gone: 'If you only stopped paying for it, set its last month instead.',
 });

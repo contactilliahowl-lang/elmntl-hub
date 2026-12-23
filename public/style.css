@@ -141,6 +141,8 @@ select.pill option { background: var(--raised); }
 .links a { padding: 6px 10px; border-radius: 6px; color: var(--muted); }
 .links a:hover { background: var(--hover); }
 .links a[aria-current] { background: #28292f; color: var(--text); font-weight: 600; }
+.links-group { display: flex; align-items: center; gap: 14px; margin-top: 12px; padding: 4px 0 4px 10px; color: #6f7480; font-size: 12.5px; }
+.links-group::after { content: ""; flex: 1; height: 1px; background: #ffffff24; }
 .account { margin-top: auto; display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; padding: 0 8px; }
 .account-name { overflow: hidden; text-overflow: ellipsis; }
 .account > div { min-width: 0; }
@@ -728,7 +730,9 @@ dialog > * + * { margin-top: 12px; }
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { display: none; }
-  .links { display: flex; order: 2; width: 100%; overflow-x: auto; }
+  .links { display: flex; order: 2; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .links a { white-space: nowrap; }
+  .links-group { display: none; }
   .account { margin: 0; padding: 0; width: 100%; display: flex; }
   .account > div { flex: 1; }
   .page-box { padding: 16px 14px 50px; }

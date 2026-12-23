@@ -11,14 +11,15 @@ import { pageIcon } from './pop.js';
 import { onLive, startLive } from './live.js';
 
 const app = document.getElementById('app');
+// In the order of the menu. group: the divider a page is under.
 const PAGES = {
   timeline: { label: 'Timeline', roles: ['member', 'lead', 'manager', 'owner'], show: showTimeline },
   mentions: { label: 'Mentions', roles: ['member', 'lead', 'manager', 'owner'], show: showMentions },
-  reports: { label: 'Reports', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
-  earnings: { label: 'Earnings', roles: ['owner'], show: showEarnings },
-  subscriptions: { label: 'Subscriptions', roles: ['owner'], show: showSubs },
-  'my-subscriptions': { label: 'My subscriptions', roles: ['member', 'lead', 'manager', 'owner'], show: showMySubs },
-  team: { label: 'Team', roles: ['owner'], show: showTeam },
+  subscriptions: { label: 'Studio subscriptions', group: 'Studio', roles: ['owner'], show: showSubs },
+  reports: { label: 'Reports', group: 'Studio', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
+  earnings: { label: 'Earnings', group: 'Studio', roles: ['owner'], show: showEarnings },
+  team: { label: 'Team', group: 'Studio', roles: ['owner'], show: showTeam },
+  'my-subscriptions': { label: 'Personal subscriptions', group: 'Personal', roles: ['member', 'lead', 'manager', 'owner'], show: showMySubs },
 };
 
 // The browser says when the Hub can be installed as an app. On the PC with the server, the server window does that.
@@ -163,7 +164,10 @@ async function start() {
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
       h('div', { class: 'brand' }, h('span', {}, 'ELMNTL Studio'), dev && h('span', { class: 'dev-tag' }, 'DEV')),
-      h('div', { class: 'links' }, links.flatMap((a) => (a.dataset.page === 'reports' ? [a, people] : [a]))),
+      h('div', { class: 'links' }, links.flatMap((a, i) => {
+        const group = PAGES[a.dataset.page].group;
+        return [group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
+      }).filter(Boolean)),
       favorites,
       h('div', { class: 'account' }, avatar(me),
         h('div', {}, h('div', { class: 'account-name' }, me.name), h('div', { class: 'muted small' }, me.role)),
