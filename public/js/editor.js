@@ -962,7 +962,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     h('div', {}, ['', ...COLORS].map((c) => h('button', {
       type: 'button', class: `swatch ${c ? `${k}-${c}` : ''}`, title: c ? c[0].toUpperCase() + c.slice(1) : none, 'aria-label': `${label}: ${c || none}`, data: { k, c },
       onmousedown: keep, onclick: () => setColor(k, c),
-    }, 'A'))));
+    }, 'E'))));
   const colorRows = h('div', { class: 'color-rows', hidden: true }, swatches('k', 'Text color', 'Normal'), swatches('g', 'Highlight', 'None'));
   const linkRow = h('div', { class: 'link-row', hidden: true }, linkInput);
   const tools = h('div', { class: 'pop tools', hidden: true, role: 'toolbar', 'aria-label': 'Text style' },
@@ -1111,6 +1111,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     typeName.textContent = BLOCKS.find(([k]) => k === t)?.[1] ?? (t === 'hr' ? 'Divider' : 'Photos');
     const now = slice(blocks[sel.from.i].s, sel.from.o, sel.from.o + 1)[0] ?? {};
     for (const b of colorRows.querySelectorAll('.swatch')) b.setAttribute('aria-pressed', String((now[b.dataset.k] ?? '') === b.dataset.c));
+    // Highlights show their letter in the text's own color, as a preview.
+    for (const b of colorRows.querySelectorAll('[data-k=g]')) b.className = ['swatch', b.dataset.c && `g-${b.dataset.c}`, now.k && `k-${now.k}`].filter(Boolean).join(' ');
     for (const b of tools.querySelectorAll('[data-mark]')) b.setAttribute('aria-pressed', String(b.dataset.mark in TAGS && hasMark(sel, b.dataset.mark)));
     for (const b of typeList.children) b.setAttribute('aria-current', String(b.dataset.t === t));
     tools.hidden = false;
