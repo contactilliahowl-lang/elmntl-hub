@@ -412,6 +412,9 @@ a.hub-title:hover { color: var(--accent); }
 .sorting .lifted.landing { transition: translate var(--t) var(--ease), filter var(--t) var(--ease); filter: none; }
 .sorting .new-sub { pointer-events: none; }
 .tl-name.plain { background: var(--bg); border-bottom-color: transparent; }
+.row-icon { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin: 0 7px 0 2px; }
+.row-icon > * { width: 18px; height: 18px; }
+.bar .label > :is(.mark, .solar) { flex: none; width: 20px; height: 20px; }
 .sub .tl-name { padding-left: 46px; }
 .sub.of-client .tl-name { padding-left: 24px; }
 .of-client .row-grip { left: 10px; }
@@ -1136,6 +1139,9 @@ dialog > * + * { margin-top: 12px; }
 }
 @media (max-width: 760px) {
   :root { --name-w: 150px; }
+  .row-icon:has(.ico) { display: none; }
+  .row-icon { margin: 0 2px 0 0; }
+  .to-archive { display: none; }
   .shell { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0; }
   .side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-radius: 0; border-bottom: 1px solid var(--line); }
   .side-main { display: contents; }

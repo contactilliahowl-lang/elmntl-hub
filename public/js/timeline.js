@@ -2,7 +2,8 @@ import {
   MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, motion, options, showDate, stageName, stagePill, toast, today,
 } from './util.js';
 import { newProject, openCard, refreshCard } from './card.js';
-import { atMouse, closePop, icon, pop } from './pop.js';
+import { clientMark } from './client.js';
+import { atMouse, closePop, icon, pageIcon, pop } from './pop.js';
 import { addressOf, askDelete, copyLink, offerUndo, replaced } from './project.js';
 import { openTrash } from './trash.js';
 
@@ -141,7 +142,7 @@ export async function showTimeline(box, { me, args }) {
     return all.has('in_review') ? 'in_review' : 'frozen'; // what is left when the rest is done
   }
   const asProject = (c, list) => ({
-    id: c.id, kind: 'client', name: c.name, parent_id: null, client_id: null, archived: false, comments: 0, from_day: c.from_day, to_day: c.to_day,
+    id: c.id, kind: 'client', name: c.name, icon: c.icon, parent_id: null, client_id: null, archived: false, comments: 0, from_day: c.from_day, to_day: c.to_day,
     projects: list, stage: stageOf(list), members: [...new Set(list.flatMap((p) => p.members))], ...sized(c, list),
   });
   // Everything that is inside this row, right below it.
@@ -471,7 +472,7 @@ export async function showTimeline(box, { me, args }) {
       'aria-hidden': 'true',
       onpointerdown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); flip(p); },
-    }, '▶'), h('span', { class: 'what' }, h('b', {}, p.name), dates), people.slice(0, 4).map(avatar),
+    }, '▶'), client && clientMark(p), h('span', { class: 'what' }, h('b', {}, p.name), dates), people.slice(0, 4).map(avatar),
       people.length > 4 && h('span', { class: 'dates' }, `+${people.length - 4}`)),
     canMove && h('i', { class: 'edge right', data: { edge: 'end' } }));
     const back = h('button', { class: 'jump', 'aria-label': `Go to the start of ${p.name}`, onclick: () => goTo(dayNumber(p.start) - 1, true) }, '←');
@@ -487,6 +488,7 @@ export async function showTimeline(box, { me, args }) {
     r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${up && !p.parent_id ? 'of-client' : ''} ${depth > 1 ? 'deep' : ''} ${archived ? 'archived' : ''}`, data: { depth: String(depth) }, oncontextmenu: (e) => rightClick(e, p) },
       h('div', { class: `tl-name s-${p.stage}`, onpointerdown: canMove && ((e) => startLift(e, p, r)) },
         canMove && h('i', { class: 'row-grip', title: 'Drag to move', 'aria-hidden': 'true' }, icon('grip')), toggle,
+        h('span', { class: 'row-icon' }, client ? clientMark(p) : pageIcon(p.icon)),
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
         p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments)),
         canEdit && !p.parent_id && !client && h('button', {
