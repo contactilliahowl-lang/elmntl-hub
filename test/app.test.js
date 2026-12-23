@@ -457,8 +457,12 @@ test('the calculator prices people, and shows what the studio pays only to owner
   assert.equal((await get(as.owner)).data.margin, 25);
   assert.deepEqual(await rates(), [1500, 4000]);
   const t = priceQuote((await get(as.owner)).data);
-  assert.deepEqual([t.work, t.rush, t.price, t.tax, t.people], [400000, 100000, 505000, 35350, 100000]);
-  assert.equal(t.keep, 505000 - 100000 - 5000 - 35350);
+  assert.deepEqual([t.work, t.rush, t.price, t.tax, t.people], [400000, 100000, 505000, 35000, 100000]);
+  assert.equal(t.keep, 500000 - 100000 - 35000);
+  const { keep, share, tax, least, price } = priceQuote({ ...data, rush_on: false, extras: [], lines: [{ hours: 2000, rate: 1500, sell: 2200 }], coef: 1 });
+  const extra = priceQuote({ ...data, rush_on: false, extras: [{ cents: 111233300 }], lines: [{ hours: 2000, rate: 1500, sell: 2200 }], coef: 1 });
+  assert.deepEqual([extra.keep, extra.share, extra.tax, extra.least, extra.price], [keep, share, tax, least + 111233300, price + 111233300]);
+  assert.deepEqual([keep, share], [10920, 25]);
   assert.equal(ok(await as.owner('GET', '/api/quotes')).quotes.find((x) => x.id === id).keep, t.keep);
 
   // A project from it. Its budget waits for an owner.

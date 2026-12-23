@@ -681,7 +681,7 @@ table.tasks.sized { min-width: 0; }
 .quote-extra input { height: 30px; border-color: transparent; background: none; }
 .quote-extra input:hover { background: #ffffff0a; }
 .quote-extra input:first-child { flex: 1; min-width: 0; }
-.quote-extra .num { width: 110px; text-align: right; }
+.quote-extra .num { width: 150px; text-align: right; }
 .quote-option { display: flex; align-items: center; gap: 12px; min-height: 52px; border-bottom: 1px solid var(--line); }
 .percent { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .percent input { width: 58px; color: var(--text); text-align: right; }

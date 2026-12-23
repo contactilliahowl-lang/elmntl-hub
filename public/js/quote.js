@@ -9,11 +9,13 @@ export function priceQuote(d) {
   const rush = d.rush_on ? part(work, d.rush) : 0;
   const extra = total(d.extras, (x) => x.cents);
   const price = work + rush + extra;
-  const tax = part(price, d.tax);
+  const own = work + rush; // extra costs only pass through: they change neither the taxes nor what the studio keeps
+  const tax = part(own, d.tax);
+  const keep = own - people - tax;
   return {
     hours: total(d.lines, (l) => l.hours), people, work, rush, extra, price, tax,
-    keep: price - people - extra - tax,
-    least: Math.ceil((people + extra) / (1 - d.tax / 100)),
+    keep, share: own ? Math.round((keep / own) * 100) : 0,
+    least: Math.ceil(people / (1 - d.tax / 100)) + extra,
   };
 }
 // What an hour is sold for when nobody typed a price: the margin is the share of it that stays after paying the person.

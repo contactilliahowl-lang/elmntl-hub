@@ -205,7 +205,7 @@ async function showOne(box, me, id) {
             h('h3', { class: 'quote-part' }, 'Price settings'),
             owner && option('Margin', 'Part of the sell price that stays after paying the person. Prices you typed yourself stay.', share('margin', 'Margin in percent')),
             option('Client from', 'Sell prices are multiplied by this', h('button', { class: 'btn', 'aria-label': 'Client from', onclick: pickMarket }, `${d.market} × ${num(d.coef)}`)),
-            owner && option('Taxes', 'Part of the client price that goes to taxes', share('tax', 'Taxes in percent')),
+            owner && option('Taxes', 'Taken from the client price, without extra costs', share('tax', 'Taxes in percent')),
             option('Rush', 'The client needs it fast', toggle('rush_on', 'Rush'), share('rush', 'Rush in percent')),
           ],
           h('h3', { class: 'quote-part' }, 'Extra costs'),
@@ -221,7 +221,7 @@ async function showOne(box, me, id) {
           paid && [
             sum('Studio pays people', t.people, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
             t.tax > 0 && sum(`Taxes ${percent(d.tax)}`, t.tax, 'muted'),
-            sum(`Studio keeps${t.price ? `, ${percent(Math.round((t.keep / t.price) * 100))}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
+            sum(`Studio keeps${t.work ? `, ${percent(t.share)}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
             sum('Lowest without losing money', t.least, 'muted'),
           ],
           q.project ? [
