@@ -924,6 +924,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && { ...body.data, margin: q.data.margin });
     need(clean, 400, 'One of the numbers is not valid.');
     const old = new Map(q.data.lines.map((l) => [l.user_id, l.rate]));
+    if (clean.lead) findUser(clean.lead);
     for (const l of clean.lines) {
       findUser(l.user_id);
       if (me.role !== 'owner' || l.rate === undefined) l.rate = old.get(l.user_id) ?? rateNow(l.user_id);

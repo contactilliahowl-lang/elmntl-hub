@@ -25,3 +25,23 @@ export const marginPrice = (rate, d) => (rate ? Math.round(rate / (1 - d.margin 
 export const sellPrice = (l, d) => Math.round((l.sell ?? l.auto ?? marginPrice(l.rate, d)) * d.coef);
 export const lineCost = (l) => Math.round((l.hours * (l.rate ?? 0)) / 100);
 export const lineSell = (l, d) => Math.round((l.hours * sellPrice(l, d)) / 100);
+
+// Hours for a client's budget: as close to it as whole hours get, and never above it. people: the one who does most of the work
+// first, each with sell, what an hour costs the client, and weight, their share of the hours. Null when the budget is too small.
+export function fitBudget(d, budget, people) {
+  const extra = d.extras.reduce((s, x) => s + x.cents, 0);
+  const room = (budget - extra) / (1 + (d.rush_on ? d.rush / 100 : 0));
+  const [lead, ...helpers] = people;
+  const each = room / people.reduce((s, p) => s + p.sell * p.weight, 0);
+  const wish = helpers.map((p) => Math.max(1, Math.round(p.weight * each)));
+  let best = null;
+  // A few hours more or less for the first helper can bring the sum closer to the budget.
+  for (const by of helpers.length ? [0, 1, -1, 2, -2, 3, -3] : [0]) {
+    const hours = wish.map((n, i) => (i ? n : n + by));
+    if (hours.some((n) => n < 1)) continue;
+    const left = room - hours.reduce((s, n, i) => s + n * helpers[i].sell, 0);
+    const own = Math.floor(left / lead.sell);
+    if (own >= 1 && (!best || left - own * lead.sell < best.over)) best = { over: left - own * lead.sell, hours: [own, ...hours] };
+  }
+  return best && best.hours.map((n) => n * 100);
+}

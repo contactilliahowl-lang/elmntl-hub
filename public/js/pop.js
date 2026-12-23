@@ -31,6 +31,7 @@ const LINES = {
   fold: '<path d="M3 5.500l2.500 2.500L3 10.500M8 4.500h6M8 8h6M8 11.500h4"/>', color: '<path d="M4.500 10.500L8 2.500l3.500 8M5.700 7.800h4.600"/><path d="M3 13.500h10" stroke-width="2"/>',
   grip: '<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.200"/>',
   settings: '<path d="M2 4.500h6.500M12.500 4.500H14M2 11.500h1.500M7.500 11.500H14"/><circle cx="10.500" cy="4.500" r="2"/><circle cx="5.500" cy="11.500" r="2"/>',
+  dice: '<rect x="2.500" y="2.500" width="11" height="11" rx="2.500"/><path stroke-width="1.9" d="M5.600 5.600h.01M10.400 5.600h.01M8 8h.01M5.600 10.400h.01M10.400 10.400h.01"/>', undo: '<path d="M5.500 3L3 5.500 5.500 8M3 5.500h6.500a3.500 3.500 0 0 1 0 7H5"/>',
   todo: '<rect x="2.500" y="2.500" width="11" height="11" rx="1.500"/><path d="M5.200 8.200l2 2 3.700-4.200"/>', quote: '<path d="M3 3v10M6.500 4.500h7M6.500 8h7M6.500 11.500h4"/>',
 };
 const svg = (inside, size, attrs) => {

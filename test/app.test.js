@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../server/db.js';
-import { marginPrice, priceQuote } from '../public/js/quote.js';
+import { fitBudget, marginPrice, priceQuote } from '../public/js/quote.js';
 import { splitLines } from '../server/quotes.js';
 
 let server, base, db;
@@ -439,7 +439,7 @@ test('the calculator prices people, and shows what the studio pays only to owner
   const data = { ...q.data, market: 'USA', coef: 2.5, extras: [], lines: [{ user_id: ids.mia, hours: 4000, sell: 3000 }, { user_id: ids.owner, hours: 1000, sell: 4000, rate: 1 }] };
   const put = (who, body) => who('PUT', `/api/quotes/${id}`, { rev: 0, name: 'Launch film', data, ...body });
   const twice = [data.lines[0], data.lines[0]];
-  for (const bad of [{ ...data, tax: 95 }, { ...data, coef: 0 }, { ...data, market: 'Mars' }, { ...data, lines: twice }, { ...data, lines: [{ ...data.lines[0], hours: -1 }] }, { ...data, extras: [{ name: 1, cents: 1 }] }, null]) assert.equal((await put(as.manager, { data: bad })).status, 400);
+  for (const bad of [{ ...data, tax: 95 }, { ...data, coef: 0 }, { ...data, budget: -1 }, { ...data, lead: 'x' }, { ...data, market: 'Mars' }, { ...data, lines: twice }, { ...data, lines: [{ ...data.lines[0], hours: -1 }] }, { ...data, extras: [{ name: 1, cents: 1 }] }, null]) assert.equal((await put(as.manager, { data: bad })).status, 400);
   assert.equal((await put(as.mia)).status, 403);
   ok(await put(as.manager));
   assert.equal((await put(as.owner)).status, 409); // someone else was faster
@@ -503,6 +503,25 @@ test('sell prices follow the margin, and older calculations are carried over', (
   const next = { lines: [{ user_id: 2, hours: 300 }], extras: [], rush: 20, rush_on: true };
   assert.deepEqual(splitLines(old), next);
   assert.equal(splitLines(next), next);
+});
+
+test('hours from a budget come close to it and never above', () => {
+  const d = { extras: [], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 7 };
+  const price = (x, sells, hours) => priceQuote({ ...x, lines: hours.map((n, i) => ({ hours: n, rate: 1000, sell: sells[i] })) }).price;
+  // The same shares again when it already fits.
+  assert.deepEqual(fitBudget(d, 350000, [{ sell: 6000, weight: 51 }, { sell: 2200, weight: 20 }]), [5100, 2000]);
+  for (const x of [d, { ...d, rush_on: true }, { ...d, extras: [{ cents: 30000 }] }]) {
+    for (let budget = 100000; budget <= 1000000; budget += 33333) {
+      for (const sells of [[6000], [6000, 2200], [7400, 2200, 3700], [6000, 2200, 2200, 3700]]) {
+        const hours = fitBudget(x, budget, sells.map((sell, i) => ({ sell, weight: i ? 1 : 5 })));
+        const p = price(x, sells, hours);
+        assert.ok(p <= budget && budget - p < sells[0] * 1.25 + 1, `${budget} ${p}`);
+        assert.ok(hours.every((n) => n >= 100 && n % 100 === 0) && hours[0] === Math.max(...hours));
+      }
+    }
+  }
+  assert.equal(fitBudget(d, 5000, [{ sell: 6000, weight: 1 }]), null);
+  assert.equal(fitBudget({ ...d, extras: [{ cents: 90000 }] }, 50000, [{ sell: 6000, weight: 1 }, { sell: 2200, weight: 1 }]), null);
 });
 
 test('a calculation of V1.21.0 opens without its tasks and manager share, and its standard prices follow the margin', async () => {

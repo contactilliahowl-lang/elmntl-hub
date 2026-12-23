@@ -3,7 +3,7 @@ import { addDays, api, attempt, dialog, field, h, money, num, numberInput, parse
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
-import { lineCost, lineSell, marginPrice, priceQuote, sellPrice } from './quote.js';
+import { fitBudget, lineCost, lineSell, marginPrice, priceQuote, sellPrice } from './quote.js';
 
 export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0]) : showList(box, me));
 const open = (id) => { location.hash = `#/calculator/${id}`; };
@@ -105,6 +105,90 @@ async function showOne(box, me, id) {
     if (!l) lines.push(l = newLine(u));
     change(l);
   });
+  // ---------- hours from the client's budget ----------
+  const hoursOf = (uid) => q.data.lines.find((l) => l.user_id === uid)?.hours ?? 0;
+  const busiest = () => q.data.lines.filter((l) => l.hours).sort((a, b) => b.hours - a.hours)[0]?.user_id;
+  const leadId = () => q.data.lead ?? busiest() ?? me.id;
+  let picked = null; // helpers chosen before there are any hours
+  const helperIds = () => {
+    const now = q.data.lines.filter((l) => l.hours && l.user_id !== leadId()).map((l) => l.user_id);
+    return now.length || hoursOf(leadId()) || !picked ? now : picked.filter((uid) => uid !== leadId());
+  };
+  const before = []; // the hours before each roll, to go back
+  const between = (from, to) => from + Math.random() * (to - from);
+  // roll: another mix. Otherwise everyone keeps their share of the hours, or the lead gets three quarters.
+  const fit = async (budget, { lead = leadId(), helpers = helperIds(), roll = false } = {}) => {
+    const line = (uid) => q.data.lines.find((l) => l.user_id === uid) ?? newLine(person(uid));
+    if (!helpers.length && !hoursOf(lead) && !picked) { // nothing to go by: the two who cost the client least help
+      helpers = q.people.filter((u) => u.active && u.id !== lead).sort((a, b) => sellPrice(newLine(a), q.data) - sellPrice(newLine(b), q.data)).slice(0, 2).map((u) => u.id);
+    }
+    const ids = [lead, ...helpers];
+    const old = ids.map(hoursOf);
+    const mix = () => {
+      if (!roll) return old.every(Boolean) ? old : [3 * Math.max(1, helpers.length), ...helpers.map(() => 1)];
+      const parts = helpers.map(() => between(0.4, 1));
+      const share = between(0.6, 0.88);
+      return [share, ...parts.map((x) => ((1 - share) * x) / parts.reduce((s, y) => s + y, 0))];
+    };
+    let hours;
+    for (let i = 0; i < (roll ? 12 : 1); i++) { // a roll that gives the same hours again is no roll
+      const weights = mix();
+      hours = fitBudget(q.data, budget, ids.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), weight: weights[n] })));
+      if (hours?.some((n, k) => n !== old[k])) break;
+    }
+    if (!hours) { toast('That budget is too small for these people and costs.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
+    before.push(q.data.lines.map((l) => [l.user_id, l.hours]));
+    picked = helpers;
+    return act((d) => {
+      Object.assign(d, { budget, lead });
+      for (const l of d.lines) l.hours = 0;
+      ids.forEach((uid, i) => {
+        let l = d.lines.find((x) => x.user_id === uid);
+        if (!l) d.lines.push(l = newLine(person(uid)));
+        l.hours = hours[i];
+      });
+    });
+  };
+  const goal = () => q.data.budget || priceQuote(q.data).price; // without a budget, the price it has now
+  const goBack = () => {
+    const last = new Map(before.pop());
+    return act(({ lines }) => { for (const l of lines) l.hours = last.get(l.user_id) ?? 0; });
+  };
+  const chooseHelper = (uid) => {
+    const now = helperIds();
+    const helpers = now.includes(uid) ? now.filter((x) => x !== uid) : [...now, uid];
+    if (goal()) return fit(goal(), { helpers });
+    picked = helpers;
+    return draw();
+  };
+  const chooseLead = (uid) => (goal() ? fit(goal(), { lead: uid, helpers: helperIds().filter((x) => x !== uid) }) : act((d) => { d.lead = uid; }));
+
+  function budgetBox(t) {
+    const { budget } = q.data;
+    const lead = leadId();
+    const helpers = helperIds();
+    const over = budget ? t.price - budget : 0;
+    return h('div', { class: 'quote-budget' },
+      h('div', { class: 'quote-budget-row' },
+        h('label', { class: 'quote-goal' }, h('span', { class: 'muted small' }, 'Client budget'),
+          moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100)) : save((d) => { d.budget = null; })) })),
+        h('div', {}, h('div', { class: 'muted small' }, 'Most of the work'),
+          h('button', { class: 'btn', 'aria-label': 'Who does most of the work', onclick: (e) => choosePill(e.currentTarget, {
+            list: q.people.filter((u) => u.active || u.id === lead).map((u) => u.id), now: lead, label: 'Most of the work', look: (uid) => person(uid).name, save: chooseLead,
+          }) }, person(lead)?.name)),
+        h('div', { class: 'grow' }, h('div', { class: 'muted small' }, 'Helpers'),
+          h('div', { class: 'quote-helpers' }, q.people.filter((u) => u.id !== lead && (u.active || helpers.includes(u.id))).map((u) => h('button', {
+            class: 'quote-helper', 'aria-pressed': String(helpers.includes(u.id)), onclick: () => chooseHelper(u.id),
+          }, u.name)))),
+        before.length > 0 && h('button', { class: 'btn quote-dice', title: 'Back to the hours before', 'aria-label': 'Back to the hours before', onclick: goBack }, icon('undo')),
+        h('button', {
+          class: 'btn primary quote-dice', title: 'Another mix of hours for the same money', 'aria-label': 'Roll another mix',
+          onclick: () => { if (goal()) fit(goal(), { roll: true }); else { toast('Type the client budget first.'); box.querySelector('[data-key="budget"]')?.focus(); } },
+        }, icon('dice'))),
+      h('div', { class: `small ${over > 0 ? 'danger-text' : 'muted'}` }, !budget ? 'Type what the client can pay and it fills in the hours. The cube gives another mix.'
+        : over > 0 ? `${money(over)} over the budget. Press the cube to fit it again.` : over ? `${money(-over)} under the budget.` : 'Exactly the budget.'));
+  }
+
   const addExtra = async () => {
     await act(({ extras }) => extras.push({ name: '', cents: 0 }));
     box.querySelector(`[data-key="x${q.data.extras.length - 1}"]`)?.focus();
@@ -170,6 +254,9 @@ async function showOne(box, me, id) {
     const priced = !q.preset;
     const paid = priced && owner; // what the studio pays is only for owners
     const team = q.people.filter((u) => u.active || d.lines.some((l) => l.user_id === u.id && l.hours));
+    // What is left of the price for the one who does most of the work, once everyone else, costs and taxes are paid.
+    const lead = paid && d.lines.find((l) => l.user_id === leadId() && l.hours);
+    const left = lead && Math.round(((t.keep + lineCost(lead)) * 100) / lead.hours);
     const pickMarket = (e) => choosePill(e.currentTarget, {
       list: Object.keys(q.markets), now: d.market, label: 'Client from', look: (m) => `${m} × ${num(q.markets[m])}`,
       save: (m) => save((now) => { now.market = m; now.coef = q.markets[m]; }),
@@ -195,6 +282,7 @@ async function showOne(box, me, id) {
       q.preset && h('p', { class: 'muted' }, 'This is a preset. Changes here count for new calculations only.'),
       h('div', { class: `quote-split ${q.preset ? 'one' : ''}` },
         h('div', {},
+          priced && budgetBox(t),
           h('div', { class: 'table-wrap' }, sizable(q.preset ? 'preset-people' : paid ? 'quote-people' : 'quote-sells', h('table', { class: `tasks quote-lines ${paid ? 'paid' : ''} ${q.preset ? 'preset' : ''}` },
             h('thead', {}, h('tr', {}, h('th', {}, 'Person'), h('th', { class: 'num' }, 'Hours'),
               paid && h('th', { class: 'num', title: 'What the studio pays for an hour' }, 'Studio price'), priced && h('th', { class: 'num', title: 'What the client pays for an hour' }, 'Sell price'),
@@ -223,6 +311,8 @@ async function showOne(box, me, id) {
             t.tax > 0 && sum(`Taxes ${percent(d.tax)}`, t.tax, 'muted'),
             sum(`Studio keeps${t.work ? `, ${percent(t.share)}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
             sum('Lowest without losing money', t.least, 'muted'),
+            lead && h('div', { class: 'quote-left' }, sum(`Left per hour for ${person(lead.user_id).name}`, left, left < 0 ? 'danger-text' : ''),
+              h('div', { class: 'muted small' }, `After helpers, costs and taxes.${lead.rate ? ` Usual rate: ${money(lead.rate)}.` : ''}`)),
           ],
           q.project ? [
             h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),

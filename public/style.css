@@ -679,6 +679,21 @@ table.tasks.sized { min-width: 0; }
 .quote-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }
 .quote-split { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 36px; align-items: start; }
 .quote-split.one { grid-template-columns: minmax(0, 720px); }
+.quote-budget { display: grid; gap: 8px; margin-bottom: 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.quote-budget-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; }
+.quote-budget-row .small { margin-bottom: 4px; }
+.quote-budget-row .btn:not(.primary) { background: var(--bg); }
+.quote-goal { display: grid; }
+.quote-goal input { width: 130px; background: var(--bg); text-align: left; }
+.quote-helpers { display: flex; flex-wrap: wrap; gap: 6px; }
+.quote-helper { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); }
+.quote-helper:hover { color: var(--text); }
+.quote-helper[aria-pressed=true] { border-color: #a7a0ed80; background: #a7a0ed26; color: #cfcaf9; }
+.quote-dice { width: 32px; padding: 0; }
+.quote-dice:active .ico { transform: rotate(90deg); }
+.quote-dice .ico { width: 20px; height: 20px; transition: transform var(--t) var(--ease); }
+.quote-budget .danger-text { color: var(--red); }
+.quote-left { padding-top: 10px; border-top: 1px solid var(--line); }
 .quote-extra { display: flex; align-items: center; gap: 8px; min-height: 38px; border-bottom: 1px solid var(--line); }
 .quote-extra input { height: 30px; border-color: transparent; background: none; }
 .quote-extra input:hover { background: #ffffff0a; }
