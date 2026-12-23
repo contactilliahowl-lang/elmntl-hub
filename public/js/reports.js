@@ -148,10 +148,11 @@ async function showOne(box, me, id, month) {
     const edit = r.can_edit && !r.paid;
     talk ??= createTalk({
       me,
+      canSee: (u) => u.id === who.id || u.role === 'owner' || (u.role !== 'member' && who.role === 'member'),
       post: (text) => attempt(() => change('POST', '/comments', { text })),
       remove: async (cid) => { r = await api('DELETE', `/report-comments/${cid}`); draw(); },
     });
-    talk.draw(r.comments);
+    talk.draw(r.comments, `reports/${id}/${month}`);
     const prop = (ico, label, ...value) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, icon(ico), label), h('div', { class: 'value' }, value));
     const pill = paidPill(r.paid);
     const payment = edit

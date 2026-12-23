@@ -4,6 +4,8 @@ import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
 import { showSubs } from './subs.js';
 import { showTeam } from './team.js';
+import { showMentions } from './mentions.js';
+import { spotlight } from './tags.js';
 import { closeCard, openCard, refreshCard } from './card.js';
 import { pageIcon } from './pop.js';
 import { onLive, startLive } from './live.js';
@@ -11,6 +13,7 @@ import { onLive, startLive } from './live.js';
 const app = document.getElementById('app');
 const PAGES = {
   timeline: { label: 'Timeline', roles: ['member', 'lead', 'manager', 'owner'], show: showTimeline },
+  mentions: { label: 'Mentions', roles: ['member', 'lead', 'manager', 'owner'], show: showMentions },
   reports: { label: 'Reports', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
   earnings: { label: 'Earnings', roles: ['owner'], show: showEarnings },
   subscriptions: { label: 'Subscriptions', roles: ['owner'], show: showSubs },
@@ -103,6 +106,34 @@ async function start() {
   const page = h('main', { id: 'page' });
   const links = Object.entries(PAGES).filter(([, p]) => p.roles.includes(me.role))
     .map(([key, p]) => h('a', { href: `#/${key}`, data: { page: key } }, p.label));
+  // ---------- where you were tagged ----------
+  const count = h('span', { class: 'count', hidden: true });
+  links.find((a) => a.dataset.page === 'mentions').append(count);
+  let newest = null; // the last mention this page knows of
+  const drawCount = async () => {
+    const list = await api('GET', '/mentions');
+    const n = list.filter((m) => !m.seen).length;
+    count.hidden = !n;
+    count.textContent = n > 99 ? '99+' : String(n);
+    count.setAttribute('aria-label', `${n} new`);
+    if (newest !== null) for (const m of list.filter((x) => x.id > newest && !x.seen).slice(0, 3)) toast(`${m.by_name} tagged you in ${m.title}`);
+    newest = list[0]?.id ?? 0;
+  };
+  onLive((e) => {
+    if (e.type !== 'mentions' && e.type !== 'open') return;
+    drawCount().catch(() => {});
+    if (e.type === 'mentions' && location.hash === '#/mentions') refresh?.();
+  });
+  drawCount().catch(() => {});
+  const openMention = async (m) => {
+    api('POST', '/mentions/seen', { place: m.place }).catch(() => {});
+    const [kind, id] = m.place.split('/');
+    if (kind === 'project') await openCard(Number(id), { me, onChange: () => refresh?.() });
+    else location.hash = `#/${m.place}`;
+    spotlight(m, me);
+  };
+  window.addEventListener('open-project', (e) => openCard(e.detail, { me, onChange: () => refresh?.() }));
+
   const favorites = h('div', { class: 'favorites' });
   const drawFavorites = async () => {
     const list = (await api('GET', '/projects')).filter((p) => p.favorite);
@@ -159,7 +190,7 @@ async function start() {
     // Each page draws into its own box, so a slow page cannot land on top of a newer one.
     const box = h('div', { class: 'page-box' });
     try {
-      const again = await def.show(box, { me, args: rest });
+      const again = await def.show(box, { me, args: rest, openMention });
       if (mine !== run) return;
       page.replaceChildren(box);
       box.dispatchEvent(new Event('shown'));

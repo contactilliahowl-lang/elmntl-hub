@@ -1,18 +1,17 @@
 // Joins what two people wrote in the same text at the same time. The page text is seen as one row of
 // letters, with a marker where each block starts, so both people's changes to one line are kept.
-import { lengthOf, textOf } from './text.js';
+import { MARKS, lengthOf, solid, textOf } from './text.js';
 
-const MARKS = ['b', 'i', 'u', 's', 'c', 'a', 'o'];
 const MAX_STEPS = 800; // past this many differences, the changed part is taken as rewritten
 
 // A row of photos is one piece that is only ever kept, added or taken out whole. It holds no letters.
-const rowId = (type) => (type.p ? `photos ${type.p.map((x) => x.f).join(' ')}` : null);
+const rowId = (type) => (type.p ? `photos ${type.p.map((x) => x.f).join(' ')}` : type.t === 'hr' ? 'divider' : null);
 
 const whole = (blocks) => (blocks.length ? blocks : [{ t: 'p', s: [] }]);
 function toTokens(blocks) {
   const out = [];
   for (const { s, ...type } of whole(blocks)) {
-    out.push({ x: rowId(type), block: true, style: type, id: `${type.t} ${type.d || 0}` });
+    out.push({ x: rowId(type), block: true, style: type, id: `${type.t} ${type.d || 0} ${type.n || 0} ${type.f || 0}` });
     for (const { x, ...style } of s) {
       const id = JSON.stringify(MARKS.map((m) => style[m] || 0));
       for (const c of x) out.push({ x: c, style, id });
@@ -25,7 +24,7 @@ function toBlocks(tokens) {
   let last = null;
   for (const { x, block, style, id } of tokens) {
     if (block) { out.push({ ...style, s: [] }); last = null; continue; }
-    if (!out.length || out.at(-1).p) out.push({ t: 'p', s: [] }); // letters whose line is gone
+    if (!out.length || solid(out.at(-1))) out.push({ t: 'p', s: [] }); // letters whose line is gone
     if (last === id) out.at(-1).s.at(-1).x += x;
     else { out.at(-1).s.push({ ...style, x }); last = id; }
   }
@@ -86,7 +85,7 @@ function toPlace(tokens, n) {
   let o = 0;
   let bare = true;
   for (const { x, block, style } of tokens.slice(0, Math.max(1, n))) {
-    if (block) { i++; o = 0; bare = !!style.p; continue; }
+    if (block) { i++; o = 0; bare = solid(style); continue; }
     if (bare) { i++; o = 0; bare = false; }
     o += x.length;
   }

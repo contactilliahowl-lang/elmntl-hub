@@ -358,6 +358,57 @@ test('reports have a page for the coming months of a project', async () => {
   assert.deepEqual(await coming(), []);
 });
 
+test('tagged people hear about it, but only where they may look, and tagging changes nothing else', async () => {
+  const p = await project({ name: 'Tags', start: '2023-03-01', end: '2023-03-09' });
+  let rev = p.rev;
+  const write = async (who, ...lines) => { rev = ok(await who('PUT', `/api/projects/${p.id}/body`, { rev, body: lines.map((s) => ({ t: 'p', s })) })).rev; };
+  const tag = (key) => ({ x: `@${key}`, m: `u${ids[key]} @${key}` });
+  const list = async (key) => ok(await as[key]('GET', '/api/mentions')).filter((m) => m.place === `project/${p.id}` || !m.place.startsWith('project'));
+  await write(as.owner, [tag('mia')], [tag('owner')]);
+  await write(as.owner, [tag('mia'), { x: ' look here' }], [tag('owner')]);
+  let [m, ...more] = await list('mia');
+  assert.deepEqual([m.by_name, m.title, m.text, m.source, m.seen, more.length], ['Owner', 'Tags', '@mia look here', 'text', false, 0]);
+  assert.equal((await list('owner')).length, 0, 'not for yourself');
+  assert.deepEqual(ok(await as.owner('GET', `/api/projects/${p.id}`)).members, []);
+  // Taken out before it was seen: gone. Seen: stays in the list.
+  await write(as.owner, [{ x: 'nothing' }]);
+  assert.equal((await list('mia')).length, 0);
+  await write(as.manager, [tag('mia')]);
+  ok(await as.other('POST', '/api/mentions/seen', { all: true }));
+  assert.equal((await list('mia'))[0].seen, false, 'others cannot mark it');
+  ok(await as.mia('POST', '/api/mentions/seen', { place: `project/${p.id}` }));
+  await write(as.manager, [{ x: 'nothing' }]);
+  assert.equal((await list('mia'))[0].seen, true);
+
+  const c = ok(await as.mia('POST', `/api/projects/${p.id}/comments`, { text: `@[other](u${ids.other}) hi` })).comments[0];
+  [m] = await list('other');
+  assert.deepEqual([m.text, m.source], ['@other hi', `comments ${c.id}`]);
+  ok(await as.mia('DELETE', `/api/comments/${c.id}`));
+  assert.equal((await list('other')).length, 0);
+
+  const r = ok(await as.mia('POST', `/api/reports/${ids.mia}/2023-03/comments`, { text: `@[other](u${ids.other}) @[manager](u${ids.manager})` })).comments[0];
+  assert.equal((await list('other')).length, 0, 'cannot open that report');
+  [m] = await list('manager');
+  assert.deepEqual([m.title, m.place], ['mia | report', `reports/${ids.mia}/2023-03`]);
+  ok(await as.mia('DELETE', `/api/report-comments/${r.id}`));
+  const e = ok(await as.owner('POST', '/api/earnings/2023-03/comments', { text: `@[manager](u${ids.manager})` }));
+  assert.equal((await list('manager')).length, 0, 'cannot open earnings');
+  assert.ok(e);
+});
+
+test('members can tick to-dos and nothing more', async () => {
+  const p = await project({ name: 'Ticks', start: '2023-04-01', end: '2023-04-09' });
+  const todo = (x, over) => ({ t: 'todo', s: [{ x }], ...over });
+  const { rev } = ok(await as.owner('PUT', `/api/projects/${p.id}/body`, { rev: p.rev, body: [todo('a'), todo('b', { n: 1 }), todo('c'), todo('c'), { t: 'p', s: [{ x: 'text' }] }] }));
+  const tick = (i, text, done = true) => as.mia('POST', `/api/projects/${p.id}/tick`, { i, text, done });
+  const r = ok(await tick(1, 'b'));
+  assert.deepEqual([r.rev, r.body[1]], [rev + 1, todo('b', { n: 1, d: 1 })]);
+  assert.equal(ok(await tick(0, 'b', false)).body[1].d, undefined, 'found by its words when it moved');
+  assert.equal((await tick(0, 'c')).status, 409, 'two alike: not guessed');
+  assert.equal((await tick(4, 'text')).status, 409);
+  assert.equal((await as.mia('PUT', `/api/projects/${p.id}/body`, { rev: r.rev + 1, body: [] })).status, 403);
+});
+
 test('bad input is refused', async () => {
   const bad = [{ name: 5 }, { start: '2026-02-31' }, { end: '2026-10-01' }, { stage: 'x' }, { icon: 'x' }, { type: 'x' }, { lead_id: 9999 }, { blocking: [9999] }, { members: [9999] }];
   for (const b of bad) {

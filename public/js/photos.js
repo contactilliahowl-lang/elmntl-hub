@@ -31,7 +31,7 @@ export function rowsOf(photos) {
 export function drawRow(b, edit) {
   const wide = b.p.reduce((sum, x) => sum + x.w / x.h, 0);
   const most = b.p.length === 1 ? Math.min(b.p[0].w, wide * 420) : wide * 320 + GAP * (b.p.length - 1);
-  return h('div', { class: 'b b-photos', data: { t: 'photos', p: JSON.stringify(b.p) } },
+  return h('div', { class: 'b b-photos', data: { t: 'photos', p: JSON.stringify(b.p), ...(b.f ? { f: '1' } : {}) } },
     h('div', { class: 'photo-row', contentEditable: 'false', style: { maxWidth: `${Math.round(most)}px` } },
       b.p.map((x) => h('div', { class: 'photo', draggable: !!edit, style: { flex: `${x.w / x.h} 1 0`, aspectRatio: `${x.w} / ${x.h}` } },
         h('img', { src: address(x), alt: 'Photo' }),

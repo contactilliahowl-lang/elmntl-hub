@@ -48,7 +48,10 @@ export function locate(root, { i, o }) {
   return last ? [last, last.data.length] : [el, 0];
 }
 function boxAt(root, place) {
-  const [node, offset] = locate(root, place);
+  // In a folded section, the cursor shows at the section's name.
+  let i = Math.min(place.i, root.childNodes.length - 1);
+  while (root.childNodes[i]?.classList?.contains('away')) i--;
+  const [node, offset] = locate(root, i < place.i && root.childNodes[place.i] ? { i, o: 1e6 } : place);
   const r = document.createRange();
   r.setStart(node, offset);
   const box = [...r.getClientRects()].at(-1);

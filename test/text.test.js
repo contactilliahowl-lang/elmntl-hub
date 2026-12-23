@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { insert, linkify, restyle, slice, tidy } from '../public/js/text.js';
+import { insert, linkify, restyle, slice, tagAt, tidy, typedStyle } from '../public/js/text.js';
 
 const links = (x) => linkify([{ x }]).filter((s) => s.a).map((s) => [s.x, s.a]);
 
@@ -30,4 +30,22 @@ test('styles cover exactly the selected part', () => {
   assert.deepEqual(restyle(s, 0, 11, (p) => { delete p.b; }), [{ x: 'hello world' }]);
   assert.deepEqual(slice(s, 4, 8), [{ x: 'o ' }, { x: 'wo', b: 1 }]);
   assert.deepEqual(tidy([{ x: '' }, { x: 'a', i: 1 }, { x: 'b', i: 1 }]), [{ x: 'ab', i: 1 }]);
+});
+
+test('signs around words become styles while typing', () => {
+  const run = (x) => { const r = typedStyle([{ x }], x.length); return r && [r.k, r.s.map((s) => (s[r.k] ? `<${s.x}>` : s.x)).join(''), r.o]; };
+  assert.deepEqual(run('a **b c**'), ['b', 'a <b c>', 5]);
+  assert.deepEqual(run('~~x~~'), ['s', '<x>', 1]);
+  assert.deepEqual(run('`x*y`'), ['c', '<x*y>', 3]);
+  for (const x of ['2**3**', '** a**', '****', 'a ** b **', '**a*', 'snake__case__', '``']) assert.equal(run(x), null, x);
+});
+
+test('a tag is one piece: letters typed at it stay outside, and half a tag is only text', () => {
+  const m = 'u3 @Kate';
+  assert.deepEqual(linkify([{ x: '@Katehi', m }]), [{ x: '@Kate', m }, { x: 'hi' }]);
+  assert.deepEqual(linkify([{ x: 'oh@Kate', m }]), [{ x: 'oh' }, { x: '@Kate', m }]);
+  assert.deepEqual(linkify([{ x: '@Kat', m }]), [{ x: '@Kat' }]);
+  assert.equal(linkify([{ x: '@site.com', m: 'p1 @site.com' }])[0].a, undefined);
+  assert.deepEqual(tagAt([{ x: 'a ' }, { x: '@Kate', m }], 7), [2, 7]);
+  assert.equal(tagAt([{ x: 'a ' }, { x: '@Kate', m }], 2), null);
 });

@@ -1,5 +1,5 @@
 // Finds the lists in a project's text and turns their points into to-dos. Everything else stays as it is.
-import { slice, textOf, tidy } from './text.js';
+import { DEEPEST, slice, textOf, tidy } from './text.js';
 
 const NUMBER = /^\s*(\d{1,2})(?:\s?(\))\s*|(\.)\s+|\uFE0F?(\u20E3)\s*)(?=\S)/u;
 const LETTER = /^\s*\p{L}\)\s+(?=\S)/u;
@@ -25,14 +25,14 @@ function markOf(text) {
 function linesOf(blocks) {
   const out = [];
   for (const b of blocks) {
-    if (b.t === 'ul' || b.t === 'ol') { out.push({ b, s: b.s, mark: b.s.length ? { kind: b.t, cut: 0 } : null }); continue; }
+    if (b.t === 'ul' || b.t === 'ol') { out.push({ b, s: b.s, mark: b.s.length ? { kind: b.t, cut: 0, deep: (b.n || 0) * 2 } : null }); continue; }
     if (b.t !== 'p') { out.push({ b, other: true }); continue; }
     const text = textOf(b.s);
     const parts = text.split('\n');
     if (parts.length === 1 || !parts.some(markOf)) { out.push({ b, s: b.s, text, mark: parts.length === 1 ? markOf(text) : null }); continue; }
     let at = 0;
     for (const x of parts) {
-      out.push({ b: null, s: slice(b.s, at, at + x.length), text: x, mark: markOf(x) });
+      out.push({ b: null, f: b.f, s: slice(b.s, at, at + x.length), text: x, mark: markOf(x) });
       at += x.length + 1;
     }
   }
@@ -47,6 +47,7 @@ function trimmed(spans) {
 // Returns the new blocks, how many lists and points were made, and the block of the first one.
 export function toTodos(blocks) {
   const lines = linesOf(blocks);
+  for (const l of lines) l.f = (l.b ?? l).f ? { f: 1 } : {}; // stays in its foldable section
   const blank = (l) => !l.other && !l.mark && !textOf(l.s).trim();
   const near = (i, step) => { let k = i + step; while (lines[k] && blank(lines[k])) k += step; return lines[k]; };
   // A number is a point when it starts a list or goes on with one: "24. December" alone is not.
@@ -63,10 +64,9 @@ export function toTodos(blocks) {
   }
 
   const out = [];
-  const empty = () => ({ t: 'p', s: [] });
+  const empty = (l) => ({ t: 'p', s: [], ...l.f });
   let [lists, points, first] = [0, 0, -1];
-  let top = null; // the kind of list being made
-  let number = 0; // and its last number
+  let inside = []; // the list being made, and the ones inside it: { kind, deep, number }
   let open = null; // the point that the next line may still belong to
   let gaps = [];
   const made = new Set();
@@ -78,7 +78,7 @@ export function toTodos(blocks) {
     let k = i + 1;
     while (lines[k] && !lines[k].mark && !lines[k].other && !blank(lines[k])) k++;
     const after = near(k - 1, 1)?.mark;
-    const starts = after && (after.n === 1 || (!after.n && top !== after.kind));
+    const starts = after && (after.n === 1 || (!after.n && !inside.some((x) => x.kind === after.kind)));
     if (starts && /:\s*$/.test(text)) return false; // the heading of the next list
     if (lines[k]?.mark && !starts) return true; // more points follow
     const above = textOf(open.s);
@@ -88,32 +88,37 @@ export function toTodos(blocks) {
   for (const [i, l] of lines.entries()) {
     if (l.mark) {
       const { kind, n, cut, done } = l.mark;
-      const goesOn = n > 1 && kind === top && n >= number;
+      const deep = l.mark.deep ?? /^\s*/.exec(l.text)[0].replaceAll('\t', '  ').length;
       const touches = made.has(out.at(-1));
-      const inside = touches && top !== null && !gaps.length && (goesOn || kind === top || !['-', 'ul', 'ol'].includes(top)) && !(n === 1 && kind === top && number > 1);
-      if (touches && goesOn) gaps = []; // empty lines between the points of one list
-      else if (!inside) {
-        if (touches && !gaps.length) gaps = [empty()];
+      const at = touches ? inside.findLastIndex((x) => x.kind === kind && Math.abs(x.deep - deep) < 2) : -1;
+      const top = inside.at(-1);
+      const goesOn = at >= 0 && n > 1 && n >= inside[at].number;
+      if (goesOn) gaps = []; // empty lines between the points of one list
+      if (at >= 0 && !gaps.length && !(at === 0 && n === 1 && inside[0].number > 1)) inside.length = at + 1;
+      else if (touches && !gaps.length && (deep > top.deep + 1 || (deep >= top.deep && top.number && !n))) inside.push({ kind, deep });
+      else {
+        if (touches && !gaps.length) gaps = [empty(l)];
         lists++;
-        top = kind;
+        inside = [{ kind, deep }];
       }
+      if (n) inside.at(-1).number = n;
+      const level = Math.min(inside.length - 1, DEEPEST);
       out.push(...gaps);
       gaps = [];
-      if (n && kind === top) number = n;
       if (first < 0) first = out.length;
-      const point = { t: 'todo', s: trimmed(slice(l.s, cut)), ...(done ? { d: 1 } : {}) };
+      const point = { t: 'todo', s: trimmed(slice(l.s, cut)), ...(done ? { d: 1 } : {}), ...(level ? { n: level } : {}), ...l.f };
       out.push(point);
       made.add(point);
       points++;
       open = l.b?.t === 'ul' || l.b?.t === 'ol' ? null : point;
     } else if (!l.other && blank(l)) {
-      gaps.push(empty());
+      gaps.push(empty(l));
       open = null;
     } else if (!l.other && open && isDetail(i)) {
       open.s = tidy([...open.s, { x: '\n' }, ...trimmed(l.s)]);
     } else {
-      if (made.has(out.at(-1)) && !gaps.length) gaps = [empty()];
-      out.push(...gaps, l.b ?? { t: 'p', s: tidy(l.s) });
+      if (made.has(out.at(-1)) && !gaps.length) gaps = [empty(l)];
+      out.push(...gaps, l.b ?? { t: 'p', s: tidy(l.s), ...l.f });
       gaps = [];
       open = null;
     }

@@ -1,10 +1,10 @@
-import { avatar, dialog, h } from './util.js';
+import { api, avatar, dialog, h } from './util.js';
 import { icon } from './pop.js';
 import { showText } from './editor.js';
-import { linkify } from './text.js';
+import { commentSpans, createTagMenu, tagQuery, withTags } from './tags.js';
 
-const commentText = (text) => text.split('\n').map((x) => ({ t: 'p', s: linkify([{ x }]) }));
-const when = (iso) => {
+const commentText = (text) => text.split('\n').map((x) => ({ t: 'p', s: commentSpans(x) }));
+export const when = (iso) => {
   const min = Math.floor((Date.now() - Date.parse(iso)) / 60000);
   if (min < 1) return 'just now';
   if (min < 60) return `${min}m ago`;
@@ -13,23 +13,46 @@ const when = (iso) => {
 };
 
 // The Discussions part of a page. post(text) returns something once it is saved; remove(id) throws when it fails.
-export function createTalk({ me, post, remove }) {
+// canSee(user) says who can open this page, and so who can be tagged.
+export function createTalk({ me, post, remove, canSee }) {
+  const picks = new Map(); // tagged names in the comment being written -> 'u3'
+  const tags = createTagMenu({
+    me, canSee,
+    pick: ({ kind, id, name }) => {
+      const at = tagQuery(write.value.slice(0, write.selectionStart));
+      if (!at) return;
+      picks.set(name, `${kind}${id}`);
+      write.setRangeText(`@${name} `, at.from, write.selectionStart, 'end');
+      changed();
+    },
+  });
+  const lookForTag = () => tags.show(document.activeElement === write && write.selectionStart === write.selectionEnd
+    ? tagQuery(write.value.slice(0, write.selectionStart)) : null, write.getBoundingClientRect());
+  const changed = () => { fit(); send.disabled = !write.value.trim(); lookForTag(); };
+  let seen = null;
   const list = h('div', { class: 'comments' });
   const fit = () => { write.style.height = 'auto'; write.style.height = `${write.scrollHeight}px`; };
   const say = async () => {
     const v = write.value.trim();
     if (!v || send.disabled) return;
     send.disabled = true;
-    if (await post(v)) { write.value = ''; fit(); }
+    tags.hide();
+    if (await post(withTags(v, picks))) { write.value = ''; picks.clear(); fit(); }
     send.disabled = !write.value.trim();
   };
   const write = h('textarea', {
-    rows: 1, placeholder: 'Add a comment...', 'aria-label': 'Add a comment', maxLength: 5000, data: { key: 'comment' },
-    oninput: () => { fit(); send.disabled = !write.value.trim(); },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); say(); } },
+    rows: 1, placeholder: 'Add a comment...', 'aria-label': 'Add a comment', maxLength: 4000, data: { key: 'comment' },
+    oninput: changed, onclick: lookForTag, onblur: () => tags.hide(),
+    onkeyup: (e) => { if (/^(Arrow(Left|Right)|Home|End)/.test(e.key)) lookForTag(); },
+    onkeydown: (e) => { if (tags.key(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); say(); } },
   });
   const send = h('button', { class: 'tool', 'aria-label': 'Send', title: 'Send', disabled: true, onclick: say }, icon('send'));
-  const draw = (comments) => list.replaceChildren(...comments.map((c) => h('div', { class: 'comment' }, avatar({ name: c.user_name }),
+  // place is where this is, like 'project/5'. Opening it counts as having seen the tags in it.
+  const draw = (comments, place) => {
+    if (place && place !== seen) { seen = place; api('POST', '/mentions/seen', { place }).catch(() => {}); }
+    drawList(comments);
+  };
+  const drawList = (comments) => list.replaceChildren(...comments.map((c) => h('div', { class: 'comment', data: { comment: String(c.id) } }, avatar({ name: c.user_name }),
     h('div', { class: 'grow' }, h('div', { class: 'comment-top' }, h('b', {}, c.user_name), h('span', { class: 'muted small' }, when(c.created_at)),
       (c.user_id === me.id || me.role === 'owner') && h('button', {
         class: 'tool', 'aria-label': 'Delete comment', title: 'Delete',

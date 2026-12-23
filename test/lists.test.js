@@ -4,7 +4,7 @@ import { toTodos } from '../public/js/lists.js';
 import { textOf } from '../public/js/text.js';
 
 const plain = (text) => text.split('\n').map((x) => ({ t: 'p', s: x ? [{ x }] : [] }));
-const show = (blocks) => blocks.map((b) => `${b.t === 'todo' ? (b.d ? '[x] ' : '[ ] ') : b.t === 'p' ? '' : `<${b.t}> `}${textOf(b.s).replaceAll('\n', ' / ')}`);
+const show = (blocks) => blocks.map((b) => `${b.t === 'todo' ? '>'.repeat(b.n || 0) + (b.d ? '[x] ' : '[ ] ') : b.t === 'p' ? '' : `<${b.t}> `}${textOf(b.s).replaceAll('\n', ' / ')}`);
 const run = (text) => show(toTodos(plain(text)).blocks);
 
 const BRIEF = `Задание для моушна на 2027:
@@ -59,7 +59,10 @@ test('kinds of lists', () => {
   assert.deepEqual(run('Do:\n- one\n- two\nThen a long sentence that has nothing at all to do with the list above it.'),
     ['Do:', '[ ] one', '[ ] two', '', 'Then a long sentence that has nothing at all to do with the list above it.']);
   assert.deepEqual(run('1. a\n2. b\n1. c\n2. d'), ['[ ] a', '[ ] b', '', '[ ] c', '[ ] d']);
-  assert.deepEqual(run('1. a\n- x\n- y\n2. b'), ['[ ] a', '[ ] x', '[ ] y', '[ ] b']);
+  assert.deepEqual(run('1. a\n- x\n- y\n2. b'), ['[ ] a', '>[ ] x', '>[ ] y', '[ ] b']);
+  assert.deepEqual(run('- a\n  - b\n    - c\n  - d\n- e'), ['[ ] a', '>[ ] b', '>>[ ] c', '>[ ] d', '[ ] e']);
+  assert.deepEqual(run('1) a\n  1. x\n  2. y\n2) b\n  1. z'), ['[ ] a', '>[ ] x', '>[ ] y', '[ ] b', '>[ ] z']);
+  assert.deepEqual(toTodos([{ t: 'ul', s: [{ x: 'a' }] }, { t: 'ul', s: [{ x: 'b' }], n: 1 }]).blocks.map((b) => b.n), [undefined, 1]);
   assert.deepEqual(run('- a\n1) b\n2) c'), ['[ ] a', '', '[ ] b', '[ ] c']);
   assert.deepEqual(run('1. a\n1. b'), ['[ ] a', '[ ] b']);
   assert.deepEqual(run('[x] a\n[ ] b\n☑ c'), ['[x] a', '[ ] b', '[x] c']);

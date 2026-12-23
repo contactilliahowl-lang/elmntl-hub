@@ -291,7 +291,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         : canEdit ? h('button', { class: 'empty-button', onclick: addAsset }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
     drawMaster();
 
-    talk.draw(p.comments);
+    talk.draw(p.comments, `project/${p.id}`);
   }
 
   // ---------- assets ----------
@@ -485,6 +485,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   };
   const editor = canEdit && createEditor({
     blocks: p.body,
+    me,
+    name: String(p.id),
     label: 'Project text',
     savePhoto: (file, progress) => savePhoto(p.id, file, progress),
     onUpload: (t) => { touched = true; showSaved(t); },
@@ -497,7 +499,12 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     },
     onCaret: () => tellCaret(),
   });
-  const textEl = editor ? editor.el : showText(p.body);
+  // Those who can't write can still tick to-dos.
+  const tick = async (i, text, done) => {
+    const answer = await attempt(() => api('POST', `/projects/${p.id}/tick`, { i, text, done }));
+    if (answer) hearText(answer.rev, answer.body); else redrawText(textEl, base);
+  };
+  const textEl = editor ? editor.el : showText(p.body, { name: String(p.id), onTick: tick });
   const textCursors = createCursors(textEl);
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const makeTodos = () => {
@@ -507,6 +514,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   };
   const todoButton = canEdit && h('button', { class: 'text-tool', title: 'Find the lists in the text and turn them into to-dos', onclick: makeTodos }, icon('todo'), 'Make to-do lists');
   const textBox = h('div', { class: 'peek-text' }, todoButton, textEl, textCursors.el);
+  if (editor) editor.hover(textBox);
 
   // ---------- who else is here ----------
   let others = []; // [{ page, id, name, caret }], with carets as places in base
@@ -525,6 +533,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   }
   const sizes = new ResizeObserver(drawCursors);
   sizes.observe(textEl);
+  window.addEventListener('folded', drawCursors);
   sizes.observe(title);
   const setOthers = (people) => {
     // A cursor that was not moved by its owner has already been moved along with the text here.
@@ -579,6 +588,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     for (const t of [timer, nameTimer, caretTimer]) clearTimeout(t);
     cancelAnimationFrame(frame);
     sizes.disconnect();
+    window.removeEventListener('folded', drawCursors);
     api('POST', '/live/here', { project: null }).catch(() => {});
     editor?.destroy?.();
     fadeOut(wrap);

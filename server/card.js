@@ -5,7 +5,9 @@ import { rename, rm, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-const BLOCKS = ['p', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'todo', 'quote'];
+const BLOCKS = ['p', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'todo', 'quote', 'note', 'fold', 'hr'];
+const LISTS = ['ul', 'ol', 'todo'];
+const COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 const MARKS = ['b', 'i', 'u', 's', 'c', 'o'];
 
 // Only web and mail addresses, so a link can never run code.
@@ -27,7 +29,7 @@ export function cleanBody(v) {
       const good = Array.isArray(block.p) && block.p.length > 0 && block.p.length <= 3
         && block.p.every((x) => /^[0-9a-f]{32}$/.test(x?.f) && [x.w, x.h].every((n) => Number.isInteger(n) && n > 0 && n < 100_000));
       if (!good) return null;
-      out.push({ t: 'photos', s: [], p: block.p.map(({ f, w, h }) => ({ f, w, h })) });
+      out.push({ t: 'photos', s: [], p: block.p.map(({ f, w, h }) => ({ f, w, h })), ...(block.f ? { f: 1 } : {}) });
       continue;
     }
     if (!block || !BLOCKS.includes(block.t) || !Array.isArray(block.s)) return null;
@@ -40,12 +42,31 @@ export function cleanBody(v) {
         const link = safeLink(span.a);
         if (link) clean.a = link; else delete clean.o;
       }
+      for (const m of ['k', 'g']) if (COLORS.includes(span[m])) clean[m] = span[m];
+      if (typeof span.m === 'string' && /^[up]\d{1,9} @/.test(span.m) && span.m.slice(span.m.indexOf(' ') + 1) === span.x) clean.m = span.m;
       if (clean.x) spans.push(clean);
     }
-    out.push({ t: block.t, s: spans, ...(block.t === 'todo' && block.d ? { d: 1 } : {}) });
+    const deep = LISTS.includes(block.t) && Number.isInteger(block.n) && block.n > 0 ? { n: Math.min(block.n, 4) } : {};
+    out.push({ t: block.t, s: block.t === 'hr' ? [] : spans, ...(block.t === 'todo' && block.d ? { d: 1 } : {}), ...deep, ...(block.f && block.t !== 'fold' ? { f: 1 } : {}) });
   }
   return out;
 }
+
+// The people tagged in page text, each with the lines they are in.
+export function taggedIn(blocks) {
+  const out = new Map();
+  for (const b of blocks) {
+    for (const s of b.s) {
+      const id = Number(/^u(\d+) /.exec(s.m ?? '')?.[1]);
+      if (id) out.set(id, [...(out.get(id) ?? []), b.s.map((x) => x.x).join('')]);
+    }
+  }
+  return out;
+}
+// Comments are plain text with tags like @[Kate](u3).
+const TAG = /@\[([^\]\n]{1,200})\]\(([up])(\d{1,9})\)/g;
+export const taggedInComment = (text) => [...new Set([...text.matchAll(TAG)].filter((m) => m[2] === 'u').map((m) => Number(m[3])))];
+export const plainComment = (text) => text.replace(TAG, '@$1');
 
 export const notesToBody = (notes) =>
   (notes.trim() ? notes.trimEnd().split(/\r?\n/).map((x) => ({ t: 'p', s: x ? [{ x }] : [] })) : []);

@@ -6,7 +6,7 @@ import {
   checkPassword, COOKIE, createLimiter, currentUser, endSession, hashPassword, safeEqual, startSession,
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
-import { cleanBody, createFiles, isImage, safeLink } from './card.js';
+import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
@@ -117,6 +117,46 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     comments: db.all(`SELECT c.id, c.user_id, c.text, c.created_at, u.name AS user_name FROM report_comments c
       JOIN users u ON u.id=c.user_id WHERE c.report_user=? AND c.month=? ORDER BY c.id`, target.id, m),
   });
+  // ---------- tags ----------
+  // Who may open a place: 'project/5', 'reports/3/2026-12' or 'earnings/2026-12'.
+  const mayOpen = (user, place) => {
+    const [kind, id] = place.split('/');
+    if (kind === 'project') return true;
+    if (kind === 'earnings') return user.role === 'owner';
+    const target = db.get('SELECT * FROM users WHERE id=?', Number(id));
+    return !!target && canViewReport(user, target);
+  };
+  const mention = (me, ids, { place, source, line, project = null }) => {
+    const told = [];
+    for (const id of ids) {
+      const user = db.get('SELECT * FROM users WHERE id=? AND active=1', id);
+      if (!user || user.id === me.id || !mayOpen(user, place)) continue;
+      db.run('INSERT INTO mentions (user_id, by_id, project_id, place, source, text, created_at) VALUES (?,?,?,?,?,?,?)',
+        user.id, me.id, project, place, source, line.trim().slice(0, 300), new Date().toISOString());
+      told.push(user.id);
+    }
+    if (told.length) live.mentions(told);
+  };
+  // Tags that are new in a project's text. One that is taken out before it was seen goes again.
+  const mentionInText = (me, p, before, now) => {
+    const [old, fresh] = [taggedIn(before), taggedIn(now)];
+    const place = `project/${p.id}`;
+    for (const [id, lines] of fresh) {
+      const had = old.get(id) ?? [];
+      if (lines.length > had.length) mention(me, [id], { place, source: 'text', line: lines.find((x) => !had.includes(x)) ?? lines.at(-1), project: p.id });
+    }
+    const gone = [...old.keys()].filter((id) => !fresh.has(id)
+      && db.run("DELETE FROM mentions WHERE user_id=? AND place=? AND source='text' AND seen=0", id, place).changes);
+    if (gone.length) live.mentions(gone);
+  };
+  const mentionInComment = (me, place, source, comment, project) =>
+    mention(me, taggedInComment(comment), { place, source, line: plainComment(comment), project });
+  const forgetComment = (source) => {
+    const users = db.all('SELECT DISTINCT user_id FROM mentions WHERE source=?', source).map((x) => x.user_id);
+    db.run('DELETE FROM mentions WHERE source=?', source);
+    if (users.length) live.mentions(users);
+  };
+
   const publicUser = (u) => ({ id: u.id, name: u.name, role: u.role, active: !!u.active });
 
   const session = (req, res, userId) => {
@@ -337,7 +377,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   }));
 
   // rev says which version was edited, so two people writing at once can't wipe each other's text.
-  route('PUT', '/api/projects/:id/body', 'manager', ({ req, params, body }) => {
+  route('PUT', '/api/projects/:id/body', 'manager', ({ me, req, params, body }) => {
     const p = findProject(params.id);
     const clean = cleanBody(body.body);
     need(clean, 400, 'That text could not be read.');
@@ -346,7 +386,23 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const rev = p.body_rev + 1;
     db.run('UPDATE projects SET body=?, body_rev=? WHERE id=?', JSON.stringify(clean), rev, p.id);
     live.text(p.id, { rev, body: clean, by: pageOf(req), caret: cleanCaret(body.caret) });
+    mentionInText(me, p, JSON.parse(p.body), clean);
     return { rev };
+  }, 'quiet');
+
+  // Everyone can tick a to-do, also those who can't write. The line is found by its place and its words.
+  route('POST', '/api/projects/:id/tick', 'member', ({ req, params, body }) => {
+    const p = findProject(params.id);
+    const blocks = JSON.parse(p.body);
+    const is = (b) => b?.t === 'todo' && b.s.map((s) => s.x).join('') === body.text;
+    const same = blocks.filter(is);
+    const todo = is(blocks[body.i]) ? blocks[body.i] : same.length === 1 ? same[0] : null;
+    need(todo, 409, 'This to-do was just changed. Try again.');
+    if (body.done) todo.d = 1; else delete todo.d;
+    const rev = p.body_rev + 1;
+    db.run('UPDATE projects SET body=?, body_rev=? WHERE id=?', JSON.stringify(blocks), rev, p.id);
+    live.text(p.id, { rev, body: blocks, by: pageOf(req), caret: null });
+    return { rev, body: blocks };
   }, 'quiet');
 
   route('PUT', '/api/projects/:id/budget', 'owner', ({ params, body }) => {
@@ -401,11 +457,31 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { on, rev: p?.body_rev }; // the page may have missed something before this
   }, 'quiet');
 
+  // ---------- where you were tagged ----------
+  route('GET', '/api/mentions', 'member', ({ me }) =>
+    db.all(`SELECT m.id, m.place, m.source, m.text, m.created_at, m.seen, b.name AS by_name, p.name AS project, p.icon, p.body
+      FROM mentions m JOIN users b ON b.id=m.by_id LEFT JOIN projects p ON p.id=m.project_id
+      WHERE m.user_id=? ORDER BY m.id DESC LIMIT 200`, me.id)
+      .filter((m) => mayOpen(me, m.place))
+      .map(({ project, seen, body, ...m }) => {
+        // The line as it is now: most of it is written after the tag.
+        if (m.source === 'text') m.text = (taggedIn(JSON.parse(body)).get(me.id) ?? []).find((x) => x.trim().startsWith(m.text))?.trim().slice(0, 300) ?? m.text;
+        const [kind, id] = m.place.split('/');
+        return { ...m, seen: !!seen, title: project ?? (kind === 'reports' ? `${findUser(id).name} | report` : 'Earnings') };
+      }));
+  route('POST', '/api/mentions/seen', 'member', ({ me, body }) => {
+    const n = body.all === true ? db.run('UPDATE mentions SET seen=1 WHERE user_id=? AND seen=0', me.id).changes
+      : db.run('UPDATE mentions SET seen=1 WHERE user_id=? AND place=? AND seen=0', me.id, text(body.place, 'Place', 60)).changes;
+    if (n) live.mentions([me.id]);
+    return { ok: true };
+  }, 'quiet');
+
   // ---------- comments and assets ----------
   route('POST', '/api/projects/:id/comments', 'member', ({ me, params, body }) => {
     const { id } = findProject(params.id);
-    db.run('INSERT INTO comments (project_id, user_id, text, created_at) VALUES (?,?,?,?)',
-      id, me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
+    const said = text(body.text, 'Comment', 5000);
+    const made = db.run('INSERT INTO comments (project_id, user_id, text, created_at) VALUES (?,?,?,?)', id, me.id, said, new Date().toISOString()).lastInsertRowid;
+    mentionInComment(me, `project/${id}`, `comments ${made}`, said, id);
     return card(me, id);
   });
   route('DELETE', '/api/comments/:id', 'member', ({ me, params }) => {
@@ -413,6 +489,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(c, 404, 'That comment was not found.');
     need(c.user_id === me.id || me.role === 'owner', 403, 'You can only delete your own comments.');
     db.run('DELETE FROM comments WHERE id=?', c.id);
+    forgetComment(`comments ${c.id}`);
     return card(me, c.project_id);
   });
 
@@ -686,8 +763,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   route('POST', '/api/reports/:user/:month/comments', 'member', ({ me, params, body }) => {
     const target = viewable(me, params.user);
-    db.run('INSERT INTO report_comments (report_user, month, user_id, text, created_at) VALUES (?,?,?,?,?)',
-      target.id, month(params.month), me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
+    const said = text(body.text, 'Comment', 5000);
+    const made = db.run('INSERT INTO report_comments (report_user, month, user_id, text, created_at) VALUES (?,?,?,?,?)',
+      target.id, month(params.month), me.id, said, new Date().toISOString()).lastInsertRowid;
+    mentionInComment(me, `reports/${target.id}/${params.month}`, `report_comments ${made}`, said);
     return report(me, target, params.month);
   });
   route('DELETE', '/api/report-comments/:id', 'member', ({ me, params }) => {
@@ -695,6 +774,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(c, 404, 'That comment was not found.');
     need(c.user_id === me.id || me.role === 'owner', 403, 'You can only delete your own comments.');
     db.run('DELETE FROM report_comments WHERE id=?', c.id);
+    forgetComment(`report_comments ${c.id}`);
     return report(me, findUser(c.report_user), c.month);
   });
 
@@ -728,12 +808,15 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { method, status, monthly: !!monthly };
   }));
   route('POST', '/api/earnings/:month/comments', 'owner', ({ me, params, body }) => {
-    db.run('INSERT INTO earning_comments (month, user_id, text, created_at) VALUES (?,?,?,?)',
-      month(params.month), me.id, text(body.text, 'Comment', 5000), new Date().toISOString());
+    const said = text(body.text, 'Comment', 5000);
+    const made = db.run('INSERT INTO earning_comments (month, user_id, text, created_at) VALUES (?,?,?,?)',
+      month(params.month), me.id, said, new Date().toISOString()).lastInsertRowid;
+    mentionInComment(me, `earnings/${params.month}`, `earning_comments ${made}`, said);
     return { ok: true };
   });
   route('DELETE', '/api/earning-comments/:id', 'owner', ({ params }) => {
     need(db.run('DELETE FROM earning_comments WHERE id=?', Number(params.id) || 0).changes, 404, 'That comment was not found.');
+    forgetComment(`earning_comments ${Number(params.id)}`);
     return { ok: true };
   });
 

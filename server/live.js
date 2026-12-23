@@ -73,6 +73,8 @@ export function createLive(whoIs) {
       send(inside(project).filter((p) => p.id !== by), { ...event, body });
     },
     changed: (event) => send([...pages.values()], { type: 'change', ...event }),
+    // For these people only: they were tagged, or have seen it.
+    mentions: (users) => send([...pages.values()].filter((p) => users.includes(p.user.id)), { type: 'mentions' }),
     stop: () => clearInterval(beat),
   };
 }

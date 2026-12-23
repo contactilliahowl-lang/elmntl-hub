@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 14) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 15) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -315,6 +315,23 @@ export function openDb(file, { beforeUpgrade } = {}) {
       db.exec('ROLLBACK');
       throw e;
     } finally { db.exec('PRAGMA foreign_keys = ON'); }
+  }
+  // Version 15: who was tagged where. place is the address after #/, source the text or the comment it is in.
+  if (version < 15) {
+    db.exec(`BEGIN;
+      CREATE TABLE mentions (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        by_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        place TEXT NOT NULL,
+        source TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        seen INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX mentions_user ON mentions(user_id, seen);
+      PRAGMA user_version = 15; COMMIT;`);
   }
   const cache = new Map();
   const stmt = (sql) => {

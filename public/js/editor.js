@@ -4,24 +4,36 @@ import { locate as locateIn } from './live.js';
 import { toTodos } from './lists.js';
 import { follow, merge } from './merge.js';
 import { IN_ROW, drawRow, isPhoto, readRow, rowsOf, viewPhoto } from './photos.js';
-import { BLOCKS, SHORTCUTS, insert, lengthOf, linkify, restyle, slice, textOf, tidy } from './text.js';
+import { createTagMenu, drawTag, openTag, tagQuery } from './tags.js';
+import { createFolds, sectionEnd, settleSections } from './fold.js';
+import { BLOCKS, COLORS, as, DEEPEST, LISTS, SHORTCUTS, insert, lengthOf, linkify, restyle, slice, solid, tagAt, tagOf, textOf, tidy, typedStyle } from './text.js';
 
 const TAGS = { c: 'code', s: 's', u: 'u', i: 'i', b: 'b' };
-const LISTS = ['ul', 'ol', 'todo'];
+const isList = (b) => LISTS.includes(b?.t);
+const STEP = 26; // px a level of a list goes in, the same as --step in style.css
+const boxHit = (e, el, n = 0) => { const x = e.clientX - el.getBoundingClientRect().left - STEP * n; return x >= 0 && x < STEP; };
 
 // ---------- text to page and back ----------
 function drawSpans(spans) {
   const nodes = spans.map((s) => {
     let node = document.createTextNode(s.x);
     for (const [k, tag] of Object.entries(TAGS)) if (s[k]) node = h(tag, {}, node);
+    if (s.k || s.g) node = h('mark', { class: `${s.k ? `k-${s.k}` : ''} ${s.g ? `g-${s.g}` : ''}`.trim(), data: { ...(s.k ? { k: s.k } : {}), ...(s.g ? { g: s.g } : {}) } }, node);
+    const tag = tagOf(s.m);
+    if (tag) return drawTag(tag, s.m, node);
     return s.a ? h('a', { href: s.a, target: '_blank', rel: 'noopener noreferrer', data: s.o ? { auto: '1' } : {} }, node) : node;
   });
   // An empty line, or one ending in a line break, needs this to have any height.
   if (!spans.length || spans.at(-1).x.endsWith('\n')) nodes.push(h('br'));
   return nodes;
 }
-const blockClass = (b) => `b b-${b.t}${b.d ? ' done' : ''}${b.s.length ? '' : ' empty'}`;
-const drawBlock = (b, edit) => (b.p ? drawRow(b, edit) : h('div', { class: blockClass(b), data: { t: b.t } }, drawSpans(b.s)));
+const blockClass = (b) => `b b-${b.t}${b.d ? ' done' : ''}${b.n ? ` n${b.n}` : ''}${b.s.length ? '' : ' empty'}`;
+const drawBlock = (b, edit) => {
+  if (b.p) return drawRow(b, edit);
+  if (b.t === 'hr') return h('div', { class: 'b b-hr', data: { t: 'hr', ...(b.f ? { f: '1' } : {}) } }, h('div', { class: 'rule', contentEditable: 'false' }));
+  return h('div', { class: blockClass(b), data: { t: b.t, ...(b.n ? { n: String(b.n) } : {}), ...(b.f ? { f: '1' } : {}) } }, drawSpans(b.s));
+};
+const takeColors = (el, style) => { for (const k of ['k', 'g']) if (COLORS.includes(el.dataset[k])) style[k] = el.dataset[k]; };
 
 function readSpans(el) {
   const out = [];
@@ -31,17 +43,44 @@ function readSpans(el) {
     const tag = node.nodeName.toLowerCase();
     for (const [k, t] of Object.entries(TAGS)) if (t === tag) next[k] = 1;
     if (tag === 'a') { next.a = node.getAttribute('href'); if (node.dataset.auto) next.o = 1; }
+    if (tag === 'mark') takeColors(node, next);
+    if (node.dataset?.m) next.m = node.dataset.m;
     for (const c of node.childNodes) walk(c, next);
   };
   for (const c of el.childNodes) walk(c, {});
   return tidy(out);
 }
 
-export const showText = (blocks) => {
-  const el = h('div', { class: 'text', onclick: (e) => { const img = e.target.closest('.photo')?.querySelector('img'); if (img) viewPhoto(img, el); } }, blocks.map((b) => drawBlock(b)));
+// Text that is only shown. name: what folded sections are remembered under. onTick(line, words, done): to-dos can be ticked.
+const shown = new WeakMap(); // the page part -> { blocks, folds }
+export function showText(blocks, { name, onTick } = {}) {
+  const el = h('div', { class: `text${onTick ? ' ticking' : ''}` });
+  el.addEventListener('click', (e) => {
+    const img = e.target.closest('.photo')?.querySelector('img');
+    if (img) { viewPhoto(img, el); return; }
+    if (openTag(e)) return;
+    const { blocks: now, folds } = shown.get(el);
+    const line = e.target.closest('.b');
+    const i = [...el.childNodes].indexOf(line);
+    if (i < 0 || e.target.closest('a')) return;
+    if (folds && now[i].t === 'fold' && getSelection().isCollapsed) { folds.toggle(now, i); folds.apply(el, now); }
+    if (onTick && now[i].t === 'todo' && boxHit(e, line, now[i].n)) {
+      const done = !now[i].d;
+      line.classList.toggle('done', done);
+      onTick(i, textOf(now[i].s), done);
+    }
+  });
+  el.addEventListener('unfold', (e) => { const { blocks: now, folds } = shown.get(el); folds?.reveal(now, [...el.childNodes].indexOf(e.target)); folds?.apply(el, now); });
+  shown.set(el, { folds: name && createFolds(name) });
+  redrawText(el, blocks);
   return el;
-};
-export const redrawText = (el, blocks) => el.replaceChildren(...blocks.map((b) => drawBlock(b)));
+}
+export function redrawText(el, blocks) {
+  const it = shown.get(el);
+  it.blocks = blocks;
+  el.replaceChildren(...blocks.map((b) => drawBlock(b)));
+  it.folds?.apply(el, blocks);
+}
 
 // ---------- copying from other apps ----------
 const SKIP = ['STYLE', 'SCRIPT', 'TITLE', 'META', 'LINK', 'NOSCRIPT', 'TEMPLATE'];
@@ -50,7 +89,7 @@ function readHtml(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const out = [];
   let cur = null;
-  const line = (t) => { cur = { t, s: [] }; out.push(cur); };
+  const line = (t, n = 0) => { cur = { t, s: [], ...(n > 0 ? { n: Math.min(n, DEEPEST) } : {}) }; out.push(cur); };
   const walk = (node, style, type, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
       let x = pre ? node.data : node.data.replace(/[\s\u00a0]+/g, ' ');
@@ -61,8 +100,9 @@ function readHtml(html) {
     }
     if (node.nodeType !== Node.ELEMENT_NODE || SKIP.includes(node.nodeName)) return;
     const row = node.dataset?.photos && readRow(node.dataset.photos);
-    if (row) { out.push({ t: 'photos', s: [], p: row }); cur = null; return; }
+    if (row) { out.push({ t: 'photos', s: [], p: row, ...(node.dataset.f ? { f: 1 } : {}) }); cur = null; return; }
     const tag = node.nodeName;
+    if (tag === 'HR') { out.push({ t: 'hr', s: [], ...(node.dataset.f ? { f: 1 } : {}) }); cur = null; return; }
     if (tag === 'BR') { if (cur?.s.length) cur.s.push({ ...style, x: '\n' }); return; }
     if (tag === 'INPUT') { if (node.type === 'checkbox' && cur) { cur.t = 'todo'; if (node.checked) cur.d = 1; } return; }
     const next = { ...style };
@@ -74,16 +114,25 @@ function readHtml(html) {
     if (tag === 'U' || (tag !== 'A' && textDecoration.includes('underline'))) next.u = 1;
     if (/^(S|DEL|STRIKE)$/.test(tag) || textDecoration.includes('line-through')) next.s = 1;
     if (tag === 'CODE' && !pre) next.c = 1;
+    if (tag === 'MARK') takeColors(node, next);
+    if (tagOf(node.dataset?.m)?.x === node.textContent) next.m = node.dataset.m;
     if (tag === 'A' && /^(https?|mailto):/i.test(node.getAttribute('href') || '')) next.a = node.getAttribute('href');
     if (!OWN_LINE.test(tag)) { for (const c of node.childNodes) walk(c, next, type, pre); return; }
+    const before = out.length;
     let t = type;
     if (/^H[1-6]$/.test(tag)) t = `h${Math.min(4, Number(tag[1]))}`;
     else if (tag === 'LI') t = node.parentNode.nodeName === 'OL' ? 'ol' : 'ul';
     else if (tag === 'BLOCKQUOTE') t = 'quote';
+    else if (tag === 'P' && ['note', 'fold'].includes(node.dataset.t)) t = node.dataset.t;
     // A paragraph inside a list item or quote is still that item's own line.
     if (cur?.s.length || !cur || cur.t !== t) cur = null;
-    if (tag === 'LI') line(t);
+    if (tag === 'LI') { // lists inside lists
+      let n = -1;
+      for (let up = node.parentNode; up; up = up.parentNode) if (/^[OU]L$/.test(up.nodeName)) n++;
+      line(t, n);
+    }
     for (const c of node.childNodes) walk(c, next, t, pre || tag === 'PRE');
+    if (node.dataset.f) for (const b of out.slice(before)) b.f = 1;
     cur = null;
   };
   walk(doc.body, {}, 'p', false);
@@ -93,33 +142,43 @@ function readHtml(html) {
     if (last) last.x = last.x.replace(/\s+$/, '');
     b.s = tidy(b.s);
   }
-  return out.filter((b) => b.s.length || b.p);
+  return out.filter((b) => b.s.length || solid(b));
 }
 const readPlain = (text) => text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((x) => ({ t: 'p', s: x ? [{ x }] : [] }));
 
 function toHtml(blocks) {
   const box = h('div');
-  let list = null;
+  let lists = []; // the open ones, each inside the one before
   for (const b of blocks) {
-    if (b.p) {
-      list = null;
-      box.append(h('div', { data: { photos: JSON.stringify(b.p) } }, b.p.map((x) => h('img', { src: `${location.origin}/api/photos/${x.f}`, width: 300 }))));
-    } else if (LISTS.includes(b.t)) {
+    const f = b.f ? { f: '1' } : {};
+    if (!isList(b)) lists = [];
+    if (b.t === 'hr') box.append(h('hr', { data: f }));
+    else if (b.p) {
+      box.append(h('div', { data: { photos: JSON.stringify(b.p), ...f } }, b.p.map((x) => h('img', { src: `${location.origin}/api/photos/${x.f}`, width: 300 }))));
+    } else if (isList(b)) {
       const tag = b.t === 'ol' ? 'ol' : 'ul';
-      if (list?.localName !== tag) { list = h(tag); box.append(list); }
+      const n = Math.min(b.n || 0, lists.length);
+      lists.length = Math.min(lists.length, n + 1);
+      if (lists[n]?.localName !== tag) {
+        lists.length = n;
+        const list = h(tag);
+        (n ? lists[n - 1].lastChild : box).append(list);
+        lists.push(list);
+      }
       const check = h('input', { type: 'checkbox' });
       if (b.d) check.setAttribute('checked', '');
-      list.append(h('li', {}, b.t === 'todo' && check, drawSpans(b.s)));
+      lists[n].append(h('li', { data: f }, b.t === 'todo' && check, drawSpans(b.s)));
     } else {
-      list = null;
-      box.append(h({ quote: 'blockquote' }[b.t] || b.t, {}, drawSpans(b.s)));
+      box.append(h({ quote: 'blockquote', note: 'p', fold: 'p' }[b.t] || b.t, { data: { ...(['note', 'fold'].includes(b.t) ? { t: b.t } : {}), ...f } }, drawSpans(b.s)));
     }
   }
   return box.innerHTML;
 }
 
 // ---------- the editor ----------
-export function createEditor({ blocks: start, onChange, onCaret, label, savePhoto, onUpload }) {
+// name is what folded sections are remembered under.
+export function createEditor({ blocks: start, onChange, onCaret, label, savePhoto, onUpload, me, name }) {
+  const folds = createFolds(name);
   const fresh = (list) => (list.length ? structuredClone(list) : [{ t: 'p', s: [] }]);
   let blocks = fresh(start);
   let pending = null; // styles switched on with nothing selected, for the next typed letters
@@ -168,6 +227,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       const n = b.p ? kept.findIndex((el) => el.dataset.p === JSON.stringify(b.p)) : -1;
       return n < 0 ? drawBlock(b, true) : kept.splice(n, 1)[0];
     }));
+    if (from) for (const { i } of [from, to]) folds.reveal(blocks, i); // never write in what can't be seen
+    folds.apply(root, blocks);
     if (from) { select(from, to); root.childNodes[to.i]?.scrollIntoView({ block: 'nearest' }); }
   };
   // Each step keeps the text before and after it. Undo takes back only that difference, never what others wrote.
@@ -193,7 +254,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     redraw(r.mine(a), r.mine(b));
     changed();
   };
-  const changed = () => { onChange(); updateTools(); };
+  const changed = () => { offer = null; folds.apply(root, blocks); onChange(); updateTools(); };
 
   // ---------- what others write ----------
   // base is the text both sides started from. own: there is writing here that is not in theirs yet.
@@ -215,6 +276,9 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     for (const b of next.slice(head, next.length - tail)) root.insertBefore(drawBlock(b, true), after);
     for (const n of old) n.remove();
     blocks = next;
+    folds.apply(root, blocks);
+    dropLift();
+    if (offer) offer = { ...offer, from: r.mine({ i: offer.from, o: 0 }).i, to: r.mine({ i: offer.to, o: 0 }).i };
     if (linkFor) linkFor = { ...linkFor, from: r.mine(linkFor.from), to: r.mine(linkFor.to) };
     if (sel) {
       const [from, to] = [r.mine(sel.from), r.mine(sel.to)];
@@ -228,28 +292,40 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   // Takes out what is selected and returns where the caret is left.
   const removeRange = ({ from, to }) => {
     const [a, b] = [blocks[from.i], blocks[to.i]];
-    if (a === b && a.p) return { ...from };
+    if (a === b && solid(a)) return { ...from };
     // A row of photos at either end of what is selected goes too.
-    const { p, ...kind } = !a.p ? a : b.p ? { t: 'p' } : b;
-    blocks[from.i] = { ...kind, s: tidy([...(a.p ? [] : slice(a.s, 0, from.o)), ...(b.p ? [] : slice(b.s, to.o))]) };
+    const { p, ...kind } = !solid(a) ? a : solid(b) ? { t: 'p' } : b;
+    blocks[from.i] = { ...kind, s: tidy([...(solid(a) ? [] : slice(a.s, 0, from.o)), ...(solid(b) ? [] : slice(b.s, to.o))]) };
     blocks.splice(from.i + 1, to.i - from.i);
-    return { i: from.i, o: a.p ? 0 : from.o };
+    return { i: from.i, o: solid(a) ? 0 : from.o };
   };
   // Writing at a row of photos goes on a new line under it.
   const under = (at) => {
-    if (!blocks[at.i].p) return at;
+    if (!solid(blocks[at.i])) return at;
     blocks.splice(at.i + 1, 0, { t: 'p', s: [] });
     return { i: at.i + 1, o: 0 };
   };
   const end = (i) => ({ i, o: lengthOf(blocks[i].s) });
   const relink = (i) => { blocks[i].s = linkify(blocks[i].s); };
+  // A point can only be one level deeper than the one above it.
+  const settle = () => {
+    let most = 0;
+    for (const b of blocks) {
+      if (!isList(b)) { most = 0; continue; }
+      setLevel(b, Math.min(b.n || 0, most));
+      most = Math.min((b.n || 0) + 1, DEEPEST);
+    }
+    settleSections(blocks);
+  };
+  const setLevel = (b, n) => { if (n > 0) b.n = Math.min(n, DEEPEST); else delete b.n; };
   const finish = (caret, end = caret) => {
+    settle();
     for (const i of new Set([caret.i, end.i])) relink(i);
     redraw(caret, end);
     changed();
   };
   const styleAt = (i, o) => {
-    const { a, o: auto, ...rest } = slice(blocks[i].s, Math.max(0, o - 1), Math.max(1, o))[0] || {};
+    const { a, m, o: auto, ...rest } = slice(blocks[i].s, Math.max(0, o - 1), Math.max(1, o))[0] || {};
     delete rest.x;
     return rest;
   };
@@ -264,13 +340,17 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   const newLine = (sel) => {
     const at = removeRange(sel);
     const b = blocks[at.i];
-    if (b.p) { finish(under(at)); return; }
-    if (!b.s.length && b.t !== 'p') { blocks[at.i] = { t: 'p', s: [] }; finish(at); return; }
+    if (solid(b)) { finish(under(at)); return; }
+    if (!b.s.length && b.n) { setLevel(b, b.n - 1); finish(at); return; }
+    if (!b.s.length && b.t !== 'p') { blocks[at.i] = as(b, 'p'); finish(at); return; }
+    if (!b.s.length && b.f && !blocks[at.i + 1]?.f) { delete b.f; finish(at); return; } // out of the section
     const rest = slice(b.s, at.o);
-    if (at.o === 0 && b.s.length && !LISTS.includes(b.t)) blocks.splice(at.i, 0, { t: 'p', s: [] });
+    const stays = isList(b) || b.t === 'note';
+    if (at.o === 0 && b.s.length && !stays) blocks.splice(at.i, 0, { t: 'p', s: [] });
     else {
       b.s = slice(b.s, 0, at.o);
-      blocks.splice(at.i + 1, 0, { t: LISTS.includes(b.t) ? b.t : 'p', s: rest });
+      blocks.splice(at.i + 1, 0, { t: stays ? b.t : 'p', s: rest, ...(b.n ? { n: b.n } : {}), ...(b.f || b.t === 'fold' ? { f: 1 } : {}) });
+      folds.reveal(blocks, at.i + 1);
     }
     relink(at.i);
     finish({ i: at.i + 1, o: 0 });
@@ -279,18 +359,20 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     const o = lengthOf(blocks[i - 1].s);
     finish(removeRange({ from: { i: i - 1, o }, to: { i, o: 0 } }));
   };
+  // Answers the first and last line of what was put in.
   const paste = (sel, added) => {
-    if (!added.length) return;
+    if (!added.length) return null;
     const at = under(removeRange(sel));
     const b = blocks[at.i];
     const tail = slice(b.s, at.o);
     const head = slice(b.s, 0, at.o);
-    if (added.some((x) => x.p)) {
+    if (b.f || (b.t === 'fold' && head.length)) added = added.map((x) => (x.t === 'fold' ? x : { ...x, f: 1 }));
+    if (added.some(solid)) {
       blocks.splice(at.i, 1, ...(head.length ? [{ ...b, s: head }] : []), ...added, ...(tail.length ? [{ ...b, s: tail }] : []));
       const last = at.i + (head.length ? 1 : 0) + added.length - 1;
       for (let i = at.i; i <= last; i++) relink(i);
       finish(end(last));
-      return;
+      return { from: at.i + (head.length ? 1 : 0), to: last };
     }
     const lastAdded = added.at(-1);
     const o = lengthOf(lastAdded.s);
@@ -301,6 +383,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     blocks.splice(at.i, 1, ...list);
     for (let i = at.i; i <= caret.i; i++) relink(i);
     finish(caret);
+    return { from: at.i, to: caret.i };
   };
 
   // Calls fn(block index, from, to) for the selected part of each block.
@@ -325,7 +408,15 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   const clearMarks = (sel = selection()) => {
     if (!sel || sel.empty) return;
     remember('style');
-    eachPart(sel, (i, a, b) => { blocks[i].s = restyle(blocks[i].s, a, b, (s) => { for (const k of Object.keys(TAGS)) delete s[k]; if (!s.o) delete s.a; }); });
+    eachPart(sel, (i, a, b) => { blocks[i].s = restyle(blocks[i].s, a, b, (s) => { for (const k of [...Object.keys(TAGS), 'k', 'g']) delete s[k]; if (!s.o) delete s.a; }); });
+    finish(sel.from, sel.to);
+  };
+  // k colors the letters and g what is behind them. No color takes it off.
+  const setColor = (k, color, sel = selection()) => {
+    if (!sel) return;
+    if (sel.empty) { pending = { ...pending, [k]: color }; return; }
+    remember('style');
+    eachPart(sel, (i, a, b) => { blocks[i].s = restyle(blocks[i].s, a, b, (s) => { if (color) s[k] = color; else delete s[k]; }); });
     finish(sel.from, sel.to);
   };
   const setLink = (sel, address) => {
@@ -339,8 +430,170 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   const setType = (t, sel = selection()) => {
     if (!sel) return;
     remember('style');
-    for (let i = sel.from.i; i <= sel.to.i; i++) if (!blocks[i].p) blocks[i] = { t, s: blocks[i].s };
+    for (let i = sel.from.i; i <= sel.to.i; i++) if (!solid(blocks[i])) blocks[i] = as(blocks[i], t);
     finish(sel.from, sel.to);
+  };
+
+  // ---------- moving lines, and points inside points ----------
+  const hidden = (i) => !!root.childNodes[i]?.classList.contains('away');
+  // What goes along with line i: the points inside it, or everything in it when it is a section.
+  const unitEnd = (i) => {
+    if (blocks[i].t === 'fold') return sectionEnd(blocks, i);
+    let k = i;
+    if (isList(blocks[i])) while (isList(blocks[k + 1]) && (blocks[k + 1].n || 0) > (blocks[i].n || 0)) k++;
+    return k;
+  };
+  const chosen = (sel) => {
+    let to = sel.to.i;
+    if (to > sel.from.i && sel.to.o === 0) to--; // a selection that only touches the start of the next line
+    let last = to;
+    for (let i = sel.from.i; i <= to; i++) last = Math.max(last, unitEnd(i));
+    return { from: sel.from.i, to: last };
+  };
+  // Lines from..to go in front of line at. level: how deep the first one should be there.
+  const moveLines = (from, to, at, level) => {
+    const whole = blocks.slice(from, to + 1).some((b) => b.t === 'fold');
+    if (whole) while (blocks[at]?.f) at++; // a section can't be in another one
+    if (at >= from && at <= to + 1) return;
+    const inside = !whole && !!(blocks[at]?.f || (blocks[from].f && blocks[at - 1]?.f));
+    const sel = document.activeElement === root ? selection() : null;
+    remember('move');
+    const part = blocks.splice(from, to - from + 1);
+    const put = at > to ? at - part.length : at;
+    const above = blocks[put - 1];
+    if (isList(part[0])) {
+      const most = isList(above) ? (above.n || 0) + 1 : 0;
+      const by = Math.min(level ?? (part[0].n || 0), most) - (part[0].n || 0);
+      for (const b of part) { if (!isList(b)) break; setLevel(b, (b.n || 0) + by); }
+    }
+    if (!whole) for (const b of part) if (inside) b.f = 1; else delete b.f;
+    blocks.splice(put, 0, ...part);
+    const moved = (x) => ({ i: Math.max(put, Math.min(put + part.length - 1, x.i + put - from)), o: x.o });
+    if (sel) finish(moved(sel.from), sel.empty ? moved(sel.from) : moved(sel.to)); else finish({ i: put, o: 0 });
+    const lines = [...root.childNodes].slice(put, put + part.length);
+    for (const el of lines) el.classList.add('landed');
+    setTimeout(() => { for (const el of lines) el.classList.remove('landed'); }, 500);
+  };
+  const nudge = (down) => {
+    const sel = selection();
+    if (!sel) return;
+    const { from, to } = chosen(sel);
+    const deep = isList(blocks[from]) ? blocks[from].n || 0 : 0;
+    if (down) {
+      const next = to + 1;
+      // At the end of a section, the first press only takes it out.
+      if (blocks[from].f && !blocks[next]?.f) { indentSection(from, to, false); return; }
+      if (!blocks[next]) return;
+      if (blocks[next].t === 'fold' && blocks[from].t !== 'fold' && !folds.closedAt(blocks, next) && blocks[next + 1]?.f) { moveLines(from, to, next + 1); return; }
+      // Past a point one level up, it becomes the first one inside it.
+      const into = isList(blocks[next]) && (blocks[next].n || 0) < deep;
+      moveLines(from, to, (into ? next : unitEnd(next)) + 1);
+      return;
+    }
+    let k = from - 1;
+    if (k < 0) return;
+    while (hidden(k) || (blocks[from].t === 'fold' && blocks[k].f)) k--;
+    while (isList(blocks[k]) && (blocks[k].n || 0) > deep && isList(blocks[k - 1])) k--;
+    moveLines(from, to, k);
+  };
+  // Puts lines in the section above them, or takes them out of its end.
+  const indentSection = (from, to, into) => {
+    const above = blocks[from - 1];
+    if (into ? blocks[from].f || !(above?.f || above?.t === 'fold') : !blocks[from].f || blocks[to + 1]?.f) return;
+    const sel = selection();
+    remember('style');
+    for (let i = from; i <= to; i++) if (into && blocks[i].t !== 'fold') blocks[i].f = 1; else delete blocks[i].f;
+    finish(sel.from, sel.to);
+  };
+  const indent = (by) => {
+    const sel = selection();
+    if (!sel) return;
+    const { from, to } = chosen(sel);
+    const n = blocks[from].n || 0;
+    const no = !isList(blocks[from]) || (by > 0 ? n >= DEEPEST || n >= (isList(blocks[from - 1]) ? (blocks[from - 1].n || 0) + 1 : 0) : !n);
+    if (no) { indentSection(from, to, by > 0); return; }
+    remember('style');
+    for (let i = from; i <= to; i++) if (isList(blocks[i])) setLevel(blocks[i], (blocks[i].n || 0) + by);
+    finish(sel.from, sel.to);
+  };
+
+  // The handle left of the line under the mouse.
+  const grip = h('div', { class: 'grip', title: 'Drag to move, click to select', 'aria-hidden': 'true' }, icon('grip'));
+  let gripAt = -1;
+  let lift = null; // the lines being dragged: { from, to, y, x, on, at, level }
+  const lineAt = (y) => {
+    const lines = [...root.childNodes];
+    let best = -1;
+    for (const [i, el] of lines.entries()) {
+      if (hidden(i)) continue;
+      best = i;
+      if (y < el.getBoundingClientRect().bottom) break;
+    }
+    return best;
+  };
+  const showGrip = (y) => {
+    const i = lineAt(y);
+    const el = root.childNodes[i];
+    if (!el || y < el.getBoundingClientRect().top - 4 || y > el.getBoundingClientRect().bottom + 4) { grip.classList.remove('on'); return; }
+    gripAt = i;
+    const style = getComputedStyle(el);
+    const row = parseFloat(style.lineHeight) || 24;
+    const top = solid(blocks[i]) ? Math.min(el.offsetHeight / 2 - 12, 10) : parseFloat(style.paddingTop) + (row - 24) / 2;
+    Object.assign(grip.style, { top: `${el.offsetTop + top}px`, left: `${el.offsetLeft - 24 + STEP * (blocks[i].n || 0)}px` });
+    grip.classList.add('on');
+  };
+  function dropLift() {
+    if (!lift) return;
+    cancelAnimationFrame(lift.frame);
+    lift = null;
+    root.classList.remove('lifting');
+    for (const el of root.querySelectorAll('.lifted')) el.classList.remove('lifted');
+    showSpot(null);
+  }
+  const aim = () => {
+    const box = root.closest('.peek-scroll')?.getBoundingClientRect();
+    if (box) { const over = lift.y > box.bottom - 50 ? lift.y - box.bottom + 50 : lift.y < box.top + 50 ? lift.y - box.top - 50 : 0; root.closest('.peek-scroll').scrollTop += over / 5; }
+    const i = lineAt(lift.y);
+    const r = root.childNodes[i].getBoundingClientRect();
+    const top = lift.y < r.top + r.height / 2;
+    const at = top ? i : folds.closedAt(blocks, i) ? unitEnd(i) + 1 : i + 1;
+    const stays = at >= lift.from && at <= lift.to + 1;
+    lift.at = stays ? null : at;
+    lift.level = isList(blocks[at]) ? blocks[at].n || 0 : isList(blocks[at - 1]) ? Math.min(blocks[lift.from].n || 0, blocks[at - 1].n || 0) : 0;
+    showSpot(stays ? null : { i, where: top ? 'top' : 'bottom' });
+    lift.frame = requestAnimationFrame(aim);
+  };
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button || !blocks[gripAt]) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const sel = document.activeElement === root ? selection() : null;
+    const many = sel && !sel.empty && chosen(sel);
+    lift = { ...(many && many.from <= gripAt && gripAt <= many.to ? many : { from: gripAt, to: unitEnd(gripAt) }), y: e.clientY, start: e.clientY, on: false };
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!lift) return;
+    lift.y = e.clientY;
+    if (lift.on || Math.abs(e.clientY - lift.start) < 4) return;
+    lift.on = true;
+    root.classList.add('lifting');
+    for (let i = lift.from; i <= lift.to; i++) root.childNodes[i].classList.add('lifted');
+    aim();
+  });
+  grip.addEventListener('pointerup', () => {
+    const it = lift;
+    dropLift();
+    if (!it) return;
+    if (!it.on) { root.focus({ preventScroll: true }); select({ i: it.from, o: 0 }, end(it.to)); updateTools(); return; }
+    if (it.at !== null) moveLines(it.from, it.to, it.at, it.level);
+    grip.classList.remove('on');
+  });
+  grip.addEventListener('pointercancel', dropLift);
+  // Called with the part of the page the text is in.
+  const hover = (box) => {
+    box.append(grip);
+    box.addEventListener('mousemove', (e) => { if (!lift && !e.buttons && !grip.contains(e.target)) showGrip(e.clientY); });
+    box.addEventListener('mouseleave', () => { if (!lift) grip.classList.remove('on'); });
   };
 
   // ---------- photos ----------
@@ -366,7 +619,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       rest = photos.slice(room);
       if (room) blocks[at.i] = { ...b, p: [...b.p.slice(0, n), ...photos.slice(0, room), ...b.p.slice(n)] };
     } else if (!b.p && b.t === 'p' && !b.s.length) { from = at.i; out = 1; }
-    const rows = rowsOf(rest);
+    const rows = rowsOf(rest).map((x) => (b.f ? { ...x, f: 1 } : x));
     blocks.splice(from, out, ...rows);
     const put = { i: rows.length ? from + rows.length - 1 : at.i, o: 0 };
     const moved = (x) => (x.i >= from ? { i: x.i + rows.length - out, o: x.o } : x);
@@ -401,7 +654,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   }
   const dropRow = (i, line) => { // line: leave an empty line to write on
     remember('delete');
-    blocks.splice(i, 1, ...(line || blocks.length === 1 ? [{ t: 'p', s: [] }] : []));
+    blocks.splice(i, 1, ...(line || blocks.length === 1 ? [as({ ...blocks[i], s: [] }, 'p')] : []));
     finish(end(Math.min(i, blocks.length - 1)));
   };
   const dropPhoto = (i, n) => {
@@ -417,12 +670,12 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     remember('move');
     const next = [];
     for (const b of blocks) {
-      if (b === to && spot.where === 'top') next.push(...rowsOf([copy]));
+      if (b === to && spot.where === 'top') next.push(...rowsOf([copy]).map((x) => (b.f ? { ...x, f: 1 } : x)));
       let { p } = b;
       if (b === to && spot.where === 'row') p = [...p.slice(0, spot.n), copy, ...p.slice(spot.n)];
       if (b === from) p = p.filter((x) => x !== photo);
       if (p === b.p) next.push(b); else if (p.length) next.push({ ...b, p });
-      if (b === to && spot.where === 'bottom') next.push(...rowsOf([copy]));
+      if (b === to && spot.where === 'bottom') next.push(...rowsOf([copy]).map((x) => (b.f ? { ...x, f: 1 } : x)));
     }
     blocks = next;
     finish({ i: blocks.findIndex((b) => b.p?.includes(copy)), o: 0 });
@@ -496,10 +749,14 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     if (type.startsWith('delete')) {
       const { i, o } = sel.from;
       if (!sel.empty) { e.preventDefault(); remember('delete'); finish(removeRange(sel)); return; }
-      if (blocks[i].p) { e.preventDefault(); dropRow(i, true); return; }
+      if (solid(blocks[i])) { e.preventDefault(); dropRow(i, true); return; }
+      const back = type.endsWith('Backward');
+      // A tag goes as one piece.
+      const tag = tagAt(blocks[i].s, back ? o : o + 1);
+      if (tag) { e.preventDefault(); remember('delete'); finish(removeRange({ from: { i, o: tag[0] }, to: { i, o: tag[1] } })); return; }
       // Next to a row of photos, the first press only goes to the row.
       const near = type.endsWith('Backward') ? o === 0 && blocks[i].t === 'p' && i - 1 : type.endsWith('Forward') && o === lengthOf(blocks[i].s) && i + 1;
-      if (near !== false && blocks[near]?.p) {
+      if (near !== false && solid(blocks[near])) {
         e.preventDefault();
         if (blocks[i].s.length) { select({ i: near, o: 0 }); return; }
         remember('delete');
@@ -510,7 +767,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       if (type.endsWith('Backward') && o === 0) {
         e.preventDefault();
         remember('delete');
-        if (blocks[i].t !== 'p') { blocks[i] = { t: 'p', s: blocks[i].s }; finish(sel.from); } else if (i) join(i);
+        if (blocks[i].n) { indent(-1); return; }
+        if (blocks[i].t !== 'p') { blocks[i] = as(blocks[i], 'p'); finish(sel.from); } else if (blocks[i].f && !blocks[i + 1]?.f) { delete blocks[i].f; finish(sel.from); } else if (i) join(i);
         return;
       }
       if (type.endsWith('Forward') && o === lengthOf(blocks[i].s)) {
@@ -527,27 +785,40 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       if (e.data === ' ' && sel.empty && b.t === 'p' && SHORTCUTS[start]) {
         e.preventDefault();
         remember('style');
-        blocks[sel.from.i] = { t: SHORTCUTS[start], s: slice(b.s, start.length) };
+        blocks[sel.from.i] = as(b, SHORTCUTS[start], slice(b.s, start.length));
         finish({ i: sel.from.i, o: 0 });
         return;
       }
-      if (pending || b.p || sel.from.i !== sel.to.i) { e.preventDefault(); remember('type'); write(sel, e.data ?? ''); return; }
+      if (e.data === '-' && sel.empty && b.t === 'p' && textOf(b.s) === '--' && sel.from.o === 2) {
+        e.preventDefault();
+        remember('style');
+        putRule(sel.from.i);
+        return;
+      }
+      if (pending || solid(b) || sel.from.i !== sel.to.i) { e.preventDefault(); remember('type'); write(sel, e.data ?? ''); return; }
     }
     remember('type');
   });
 
+  // Line i becomes a divider, with a line to go on writing under it.
+  const putRule = (i) => {
+    const f = blocks[i].f ? { f: 1 } : {};
+    blocks.splice(i, 1, { t: 'hr', s: [], ...f }, ...(blocks[i + 1] && !solid(blocks[i + 1]) ? [] : [{ t: 'p', s: [], ...f }]));
+    finish({ i: i + 1, o: 0 });
+  };
+
   // Plain typing is left to the browser. This reads the changed line back.
-  const readBack = () => {
+  const readBack = (typed) => {
     const good = root.childNodes.length === blocks.length && [...root.childNodes].every((n) => n.classList?.contains('b'));
     if (!good) {
-      blocks = fresh([...root.childNodes].map((n) => (n.dataset?.p ? rowsOf(readRow(n.dataset.p))[0] : { t: n.dataset?.t || 'p', s: linkify(readSpans(n.nodeType === Node.TEXT_NODE ? h('p', {}, n.cloneNode()) : n)) })));
+      blocks = fresh([...root.childNodes].map((n) => (n.dataset?.p ? { ...rowsOf(readRow(n.dataset.p))[0], ...(n.dataset.f ? { f: 1 } : {}) } : { t: n.dataset?.t || 'p', ...(n.dataset?.n ? { n: Number(n.dataset.n) } : {}), ...(n.dataset?.f ? { f: 1 } : {}), s: linkify(readSpans(n.nodeType === Node.TEXT_NODE ? h('p', {}, n.cloneNode()) : n)) })));
       redraw({ i: blocks.length - 1, o: lengthOf(blocks.at(-1).s) });
       changed();
       return;
     }
     const sel = selection();
     if (!sel) return;
-    if (blocks[sel.from.i].p) { redraw(sel.from); return; }
+    if (solid(blocks[sel.from.i])) { redraw(sel.from); return; }
     const el = root.childNodes[sel.from.i];
     const read = readSpans(el);
     const b = blocks[sel.from.i];
@@ -555,25 +826,34 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     const short = /^(#{1,4}|[-*>]|1\.|\[ ?\]) /;
     const [, mark] = (b.t === 'p' && !short.test(textOf(b.s)) && short.exec(textOf(read))) || [];
     if (mark) {
-      blocks[sel.from.i] = { t: SHORTCUTS[mark], s: slice(read, mark.length + 1) };
+      blocks[sel.from.i] = as(b, SHORTCUTS[mark], slice(read, mark.length + 1));
       finish({ i: sel.from.i, o: Math.max(0, sel.from.o - mark.length - 1) });
       return;
     }
-    b.s = linkify(read);
-    if (JSON.stringify(b.s) !== JSON.stringify(read) || !b.s.length || el.querySelector('span, font')) {
+    folds.renamed(blocks, sel.from.i, () => { b.s = linkify(read); });
+    const style = typed && sel.empty && typedStyle(b.s, sel.from.o);
+    if (style) {
+      lastKind = '';
+      remember('style'); // so Ctrl+Z brings the signs back
+      b.s = style.s;
+      pending = { [style.k]: 0 };
+      finish({ i: sel.from.i, o: style.o });
+      return;
+    }
+    if (JSON.stringify(b.s) !== JSON.stringify(read) || !b.s.length || el.querySelector('span:not(.tag), font')) {
       el.replaceChildren(...drawSpans(b.s));
       select(sel.from);
     }
     el.className = blockClass(b);
     changed();
   };
-  root.addEventListener('input', () => { if (!composing) readBack(); });
+  root.addEventListener('input', (e) => { grip.classList.remove('on'); if (!composing) readBack(e.inputType === 'insertText'); });
   root.addEventListener('compositionstart', () => {
     composing = true;
     const sel = selection();
-    if (sel && (sel.from.i !== sel.to.i || blocks[sel.from.i].p)) { const at = under(removeRange(sel)); redraw(at); }
+    if (sel && (sel.from.i !== sel.to.i || solid(blocks[sel.from.i]))) { const at = under(removeRange(sel)); redraw(at); }
   });
-  root.addEventListener('compositionend', () => { composing = false; readBack(); });
+  root.addEventListener('compositionend', () => { composing = false; readBack(true); });
 
   const picked = (sel) => {
     const out = [];
@@ -582,11 +862,11 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   };
   const copy = (e) => {
     const sel = selection();
-    if (!sel || (sel.empty && !blocks[sel.from.i].p)) return null;
+    if (!sel || (sel.empty && !solid(blocks[sel.from.i]))) return null;
     const part = picked(sel);
     e.preventDefault();
-    e.clipboardData.setData('text/plain', part.map((b) => textOf(b.s)).join('\n'));
-    e.clipboardData.setData('text/html', part.length === 1 && !part[0].p ? h('div', {}, h('span', {}, drawSpans(part[0].s))).innerHTML : toHtml(part));
+    e.clipboardData.setData('text/plain', part.map((b) => (b.t === 'hr' ? '---' : textOf(b.s))).join('\n'));
+    e.clipboardData.setData('text/html', part.length === 1 && !solid(part[0]) ? h('div', {}, h('span', {}, drawSpans(part[0].s))).innerHTML : toHtml(part));
     return sel;
   };
   root.addEventListener('copy', copy);
@@ -608,7 +888,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     if (!sel.empty && sel.from.i === sel.to.i && /^https?:\/\/\S+$/.test(plain.trim())) { setLink(sel, plain); return; }
     remember('paste');
     const rich = html ? readHtml(html) : [];
-    paste(sel, rich.length ? rich : readPlain(plain));
+    const put = paste(sel, rich.length ? rich : readPlain(plain));
+    if (put && toTodos(blocks.slice(put.from, put.to + 1)).points > 1) { offer = put; updateTools(); }
   });
 
   root.addEventListener('click', (e) => {
@@ -624,17 +905,33 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       else if (photo) viewPhoto(photo.querySelector('img'), root);
       return;
     }
+    const rule = e.target.closest('.b-hr');
+    if (rule) { root.focus({ preventScroll: true }); select({ i: indexOf(rule), o: 0 }); return; }
+    if (getSelection().isCollapsed && openTag(e)) return;
+    const head = e.target.closest('.b-fold');
+    if (head && boxHit(e, head)) {
+      const i = indexOf(head);
+      folds.toggle(blocks, i);
+      folds.apply(root, blocks);
+      const sel = selection();
+      if (sel && hidden(sel.to.i)) select(end(i));
+      onFold();
+      return;
+    }
     const link = e.target.closest('a');
     if (link && getSelection().isCollapsed) { e.preventDefault(); window.open(link.href, '_blank', 'noopener,noreferrer'); return; }
     const el = e.target.closest('.b-todo');
-    if (el && e.clientX - el.getBoundingClientRect().left < 26) {
-      const i = [...root.childNodes].indexOf(el);
+    if (el && boxHit(e, el, blocks[indexOf(el)].n)) {
+      const i = indexOf(el);
       remember('style');
       if (blocks[i].d) delete blocks[i].d; else blocks[i].d = 1;
       el.className = blockClass(blocks[i]);
       changed();
     }
   });
+
+  root.addEventListener('unfold', (e) => { folds.reveal(blocks, indexOf(e.target)); folds.apply(root, blocks); });
+  const onFold = () => window.dispatchEvent(new Event('folded')); // others' cursors move along
 
   // ---------- the toolbar over selected text ----------
   const keep = (e) => e.preventDefault(); // pressing a button must not lose the selection
@@ -661,6 +958,12 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     linkInput.focus();
     linkInput.select();
   };
+  const swatches = (k, label, none) => h('div', { class: 'swatches' }, h('div', { class: 'muted small menu-name' }, label),
+    h('div', {}, ['', ...COLORS].map((c) => h('button', {
+      type: 'button', class: `swatch ${c ? `${k}-${c}` : ''}`, title: c ? c[0].toUpperCase() + c.slice(1) : none, 'aria-label': `${label}: ${c || none}`, data: { k, c },
+      onmousedown: keep, onclick: () => setColor(k, c),
+    }, 'A'))));
+  const colorRows = h('div', { class: 'color-rows', hidden: true }, swatches('k', 'Text color', 'Normal'), swatches('g', 'Highlight', 'None'));
   const linkRow = h('div', { class: 'link-row', hidden: true }, linkInput);
   const tools = h('div', { class: 'pop tools', hidden: true, role: 'toolbar', 'aria-label': 'Text style' },
     h('button', {
@@ -673,52 +976,141 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       tool('u', 'Underline (Ctrl+U)', () => toggleMark('u')), tool('s', 'Strikethrough (Ctrl+Shift+S)', () => toggleMark('s'))),
     h('div', { class: 'tool-row' },
       tool('link', 'Link (Ctrl+K)', askLink), tool('c', 'Code (Ctrl+E)', () => toggleMark('c')),
-      tool('clear', 'Clear style', () => clearMarks())),
+      tool('color', 'Color and highlight (Ctrl+Shift+H for yellow)', () => { colorRows.hidden = !colorRows.hidden; updateTools(); }), tool('clear', 'Clear style', () => clearMarks())),
+    colorRows,
     linkRow);
 
   // ---------- the / menu ----------
+  // The last word of each is only for finding it.
+  const MORE = [['hr', 'Divider', 'line'], ['date', 'Today’s date', "today's"], ['photos', 'Photos', 'images']];
+  const ALSO = { note: 'callout', fold: 'toggle', todo: 'checklist tasks', p: 'text' };
   const slash = h('div', { class: 'pop pop-list', hidden: true, role: 'listbox', 'aria-label': 'Turn into' });
   let slashAt = 0;
   let slashOff = false; // closed with Esc, until the line changes
   const slashQuery = (sel) => {
     if (!sel?.empty) return null;
-    return /^\/([\p{L}\d ]{0,14})$/u.exec(textOf(blocks[sel.from.i].s))?.[1].toLowerCase() ?? null;
+    const m = /(?:^|\s)\/((?:[\p{L}\d][\p{L}\d' ]{0,14})?)$/u.exec(textOf(slice(blocks[sel.from.i].s, 0, sel.from.o)));
+    return m ? m[1].toLowerCase() : null;
   };
   const pickSlash = (t) => {
     const sel = selection();
     slash.hidden = true;
-    if (!sel) return;
+    const q = slashQuery(sel);
+    if (q === null) return;
     remember('style');
-    blocks[sel.from.i] = { t: t === 'photos' ? 'p' : t, s: [] };
-    finish({ i: sel.from.i, o: 0 });
-    if (t === 'photos') choosePhotos({ i: sel.from.i, o: 0 });
+    const at = removeRange({ from: { i: sel.from.i, o: sel.from.o - q.length - 1 }, to: sel.from });
+    const { i } = at;
+    if (t === 'date') {
+      const x = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+      write({ from: at, to: at }, `${x} `);
+      return;
+    }
+    if (t === 'hr') {
+      if (blocks[i].s.length) { blocks.splice(i + 1, 0, as({ ...blocks[i], s: [] }, 'p')); putRule(i + 1); } else putRule(i);
+      return;
+    }
+    if (t !== 'photos') { finish(at); setTypeAt(i, t); redraw(at); changed(); return; }
+    if (!blocks[i].s.length) blocks[i] = as(blocks[i], 'p');
+    finish(at);
+    choosePhotos({ i, o: at.o });
   };
+  const setTypeAt = (i, t) => { blocks[i] = as(blocks[i], t); settle(); };
   const drawSlash = (sel) => {
     const q = slashQuery(sel);
     if (q === null) slashOff = false;
-    const list = q === null || slashOff ? [] : [...BLOCKS, ['photos', 'Photos']].filter(([t, name]) => name.toLowerCase().includes(q) || t.startsWith(q));
+    const list = q === null || slashOff ? [] : [...BLOCKS, ...MORE].filter(([t, name, also = ALSO[t] ?? '']) => name.toLowerCase().includes(q) || t.startsWith(q) || also.includes(q));
     slash.hidden = !list.length;
     if (!list.length) return;
     slashAt = Math.min(slashAt, list.length - 1);
     slash.replaceChildren(...list.map(([t, name], n) => h('button', {
       type: 'button', class: 'pop-item', role: 'option', 'aria-selected': String(n === slashAt), data: { t }, onmousedown: keep, onclick: () => pickSlash(t),
     }, icon(t), name)));
-    place(slash, root.childNodes[sel.from.i].getBoundingClientRect());
+    place(slash, caretBox(sel));
+    slash.children[slashAt].scrollIntoView({ block: 'nearest' });
   };
+  const caretBox = (sel) => {
+    const line = root.childNodes[sel.from.i].getBoundingClientRect();
+    const box = getSelection().rangeCount && [...getSelection().getRangeAt(0).getClientRects()].at(-1);
+    return box?.height ? box : line;
+  };
+
+  // ---------- the @ menu ----------
+  const findTag = (sel) => {
+    if (!sel?.empty || solid(blocks[sel.from.i])) return null;
+    const { s } = blocks[sel.from.i];
+    const found = tagQuery(textOf(slice(s, 0, sel.from.o)));
+    return found && !slice(s, found.from, found.from + 1).some((x) => x.m || x.c || x.a) ? found : null;
+  };
+  const tagMenu = createTagMenu({
+    me,
+    pick: ({ kind, id, name: who }) => {
+      const sel = selection();
+      const found = findTag(sel);
+      if (!found) return;
+      remember('tag');
+      const { i } = sel.from;
+      const { c, ...style } = styleAt(i, found.from);
+      const x = `@${who}`;
+      const rest = slice(blocks[i].s, sel.from.o);
+      const space = textOf(rest).startsWith(' ') ? [] : [{ ...style, x: ' ' }];
+      blocks[i].s = tidy([...slice(blocks[i].s, 0, found.from), { ...style, x, m: `${kind}${id} ${x}` }, ...space, ...rest]);
+      finish({ i, o: found.from + x.length + 1 });
+    },
+  });
+
+  // ---------- "Make to-dos?" after pasting a list ----------
+  let offer = null; // the lines that were pasted: { from, to }
+  const makeTodos = (from = 0, to = blocks.length - 1) => {
+    const r = toTodos(blocks.slice(from, to + 1));
+    if (!r.points) return r;
+    remember('lists');
+    blocks.splice(from, to - from + 1, ...r.blocks.map((b) => (solid(b) ? b : { ...b, s: linkify(b.s) })));
+    settle();
+    redraw();
+    root.focus({ preventScroll: true }); // so Ctrl+Z takes it back
+    select(end(from + r.first));
+    changed();
+    return r;
+  };
+  const offerText = h('span');
+  const offerBox = h('div', { class: 'pop offer', hidden: true },
+    h('button', { type: 'button', class: 'pop-item', onmousedown: keep, onclick: () => { const { from, to } = offer; offer = null; makeTodos(from, to); } }, icon('todo'), offerText),
+    h('button', { type: 'button', class: 'tool', title: 'Leave as it is', 'aria-label': 'Leave as it is', onmousedown: keep, onclick: () => { offer = null; updateTools(); } }, icon('close')));
+  const drawOffer = (sel) => {
+    const n = offer && sel ? toTodos(blocks.slice(offer.from, offer.to + 1)).points : 0;
+    offerBox.hidden = !n;
+    if (!n) return;
+    offerText.textContent = `Make ${n} to-dos?`;
+    place(offerBox, root.childNodes[offer.to].getBoundingClientRect());
+  };
+  // These stay at their place in the text when the page is scrolled.
+  const onScroll = (e) => {
+    if (!e.target.contains?.(root)) return;
+    const sel = document.activeElement === root ? selection() : null;
+    drawOffer(sel);
+    if (sel && !slash.hidden) place(slash, caretBox(sel));
+    if (sel) tagMenu.show(findTag(sel), caretBox(sel));
+    if (!tools.hidden && !linkFor) place(tools, getSelection().getRangeAt(0).getBoundingClientRect());
+  };
+  document.addEventListener('scroll', onScroll, true);
 
   let mouseDown = false;
   function updateTools() {
     if (!root.isConnected) return;
     const at = document.activeElement === root ? selection() : null;
-    for (const [i, el] of root.childNodes.entries()) if (blocks[i]?.p) el.classList.toggle('on', !!at && at.from.i <= i && i <= at.to.i);
+    for (const [i, el] of root.childNodes.entries()) if (solid(blocks[i])) el.classList.toggle('on', !!at && at.from.i <= i && i <= at.to.i);
     if (linkFor) return;
     linkRow.hidden = true;
     const sel = document.activeElement === root ? selection() : null;
     drawSlash(sel);
+    tagMenu.show(findTag(sel), sel && caretBox(sel));
+    drawOffer(sel);
     const on = !!sel && !sel.empty && !mouseDown;
-    if (!on) { tools.hidden = true; typeList.hidden = true; return; }
+    if (!on) { tools.hidden = true; typeList.hidden = true; colorRows.hidden = true; return; }
     const { t } = blocks[sel.from.i];
-    typeName.textContent = BLOCKS.find(([k]) => k === t)?.[1] ?? 'Photos';
+    typeName.textContent = BLOCKS.find(([k]) => k === t)?.[1] ?? (t === 'hr' ? 'Divider' : 'Photos');
+    const now = slice(blocks[sel.from.i].s, sel.from.o, sel.from.o + 1)[0] ?? {};
+    for (const b of colorRows.querySelectorAll('.swatch')) b.setAttribute('aria-pressed', String((now[b.dataset.k] ?? '') === b.dataset.c));
     for (const b of tools.querySelectorAll('[data-mark]')) b.setAttribute('aria-pressed', String(b.dataset.mark in TAGS && hasMark(sel, b.dataset.mark)));
     for (const b of typeList.children) b.setAttribute('aria-current', String(b.dataset.t === t));
     tools.hidden = false;
@@ -738,7 +1130,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     const { i, o } = sel.from;
     const back = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
     const next = back ? i - 1 : i + 1;
-    if (blocks[i].p) {
+    if (solid(blocks[i])) {
       e.preventDefault();
       if (blocks[next]) { select(back ? end(next) : { i: next, o: 0 }); return; }
       remember('line');
@@ -746,7 +1138,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       finish({ i: back ? 0 : next, o: 0 });
       return;
     }
-    if (!blocks[next]?.p) return;
+    if (!solid(blocks[next]) || hidden(next)) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { if (o !== (back ? 0 : lengthOf(blocks[i].s))) return; } else {
       const line = getSelection().getRangeAt(0).getClientRects()[0];
       const box = root.childNodes[i].getBoundingClientRect();
@@ -757,6 +1149,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   };
 
   root.addEventListener('keydown', (e) => {
+    if (tagMenu.key(e)) return;
     if (!slash.hidden) {
       const n = slash.children.length;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -768,6 +1161,9 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       if (e.key === 'Enter') { e.preventDefault(); const { t } = slash.children[slashAt].dataset; slashAt = 0; pickSlash(t); return; }
       if (e.key === 'Escape') { e.stopPropagation(); slashOff = true; slash.hidden = true; return; }
     }
+    if (e.key === 'Escape' && offer) { e.stopPropagation(); offer = null; updateTools(); return; }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) { e.preventDefault(); indent(e.shiftKey ? -1 : 1); return; }
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); nudge(e.key === 'ArrowDown'); return; }
     if (e.key === 'Escape' && !tools.hidden) { e.stopPropagation(); getSelection().collapseToEnd(); return; }
     if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') pending = null;
     if (!(e.ctrlKey || e.metaKey)) { if (!e.shiftKey && !e.altKey && e.key.startsWith('Arrow')) walk(e); return; }
@@ -780,6 +1176,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       KeyU: () => toggleMark('u'),
       KeyE: () => toggleMark('c'),
       KeyK: askLink,
+      ...(e.shiftKey ? { KeyH: () => { const sel = selection(); if (sel) setColor('g', slice(blocks[sel.from.i].s, sel.from.o, sel.from.o + 1)[0]?.g ? '' : 'yellow', sel); } } : {}),
       KeyS: () => { if (e.shiftKey) toggleMark('s'); },
       ...(e.altKey || e.shiftKey ? { Digit0: () => setType('p'), Digit1: () => setType('h1'), Digit2: () => setType('h2'), Digit3: () => setType('h3'), Digit4: () => setType('h4') } : {}),
     }[k];
@@ -789,7 +1186,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   redraw();
   return {
     el: root,
-    popups: [tools, slash, picker],
+    popups: [tools, slash, offerBox, picker],
+    hover,
     addPhotos: (list) => addFiles(list, { i: blocks.length - 1, where: blocks.at(-1).p ? 'row' : 'bottom' }),
     uploading: () => !!lastJob?.busy,
     settled: () => lastJob?.run,
@@ -798,19 +1196,9 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     // Half-written letters (phone keyboards, accents) must not be disturbed.
     composing: () => composing,
     // Lists in the text become to-dos. Answers how many.
-    makeTodos: () => {
-      const r = toTodos(blocks);
-      if (!r.points) return r;
-      remember('lists');
-      blocks = r.blocks.map((b) => (b.p ? b : { ...b, s: linkify(b.s) }));
-      redraw();
-      root.focus({ preventScroll: true }); // so Ctrl+Z takes it back
-      select(end(r.first));
-      changed();
-      return r;
-    },
+    makeTodos: () => makeTodos(),
     caret: () => { const sel = document.activeElement === root ? selection() : null; return sel && { in: 'text', from: sel.from, to: sel.to }; },
     focus: () => { root.focus(); select({ i: 0, o: 0 }); },
-    destroy: () => { gone = true; document.removeEventListener('selectionchange', onSelect); document.removeEventListener('mouseup', onUp); },
+    destroy: () => { gone = true; tagMenu.hide(); dropLift(); document.removeEventListener('scroll', onScroll, true); document.removeEventListener('selectionchange', onSelect); document.removeEventListener('mouseup', onUp); },
   };
 }

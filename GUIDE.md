@@ -47,15 +47,26 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 - Marking a month as paid locks its hours, rate and payment method. An owner can unlock it.
 - Profit = budget - people - extra costs. A project counts in the period it ends.
 
-| | Member | Manager | Owner |
+| | Member | Lead, Manager | Owner |
 |---|---|---|---|
 | See the timeline and own report | yes | yes | yes |
 | Edit projects | | yes | yes |
-| Comment on projects | yes | yes | yes |
+| Comment on projects, tag people, tick to-dos | yes | yes | yes |
 | See and set budgets | | | yes |
 | Edit members' hours, rates, extras | | yes | yes |
 | Edit managers' and owners' reports | | | yes |
 | Mark as paid, earnings, team | | | yes |
+
+## Writing in projects
+
+- **@** tags a person or a project, in the text and in comments. The person gets a red number at **Mentions**. Tagging never adds anyone to Makers. In reports and earnings, only people who can open that page can be tagged.
+- **/** opens the menu: headings, lists, note box, foldable section, divider, today's date, photos.
+- **Tab** puts a point inside the one above, **Shift+Tab** takes it out.
+- **Alt+Up / Alt+Down** moves a line, or drag it by the dots on its left. The points inside it come along.
+- `**bold**`, `~~crossed out~~`, `__italic__` and `` `code` `` change while you type. `---` makes a divider.
+- Select text for colors and highlight. **Ctrl+Shift+H** marks it yellow.
+- Paste a brief with lists and press **Make to-dos?** to turn them into to-dos.
+- In a foldable section, Enter stays inside and Enter on an empty line leaves it. Folding only changes your own view.
 
 ## Move to a server
 

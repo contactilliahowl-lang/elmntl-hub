@@ -114,10 +114,11 @@ export async function showEarnings(box, { me, args }) {
     const t = e.totals;
     talk ??= createTalk({
       me,
+      canSee: (u) => u.role === 'owner',
       post: (text) => attempt(() => change('POST', `/earnings/${month}/comments`, { text })),
       remove: (id) => change('DELETE', `/earning-comments/${id}`),
     });
-    talk.draw(e.comments);
+    talk.draw(e.comments, `earnings/${month}`);
     const total = (label, cents, note) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, label),
       h('div', { class: 'value' }, signed(cents), note && h('span', { class: 'muted small' }, note)));
     const name = (p, tag) => h('button', { class: 'task-name', title: p.name, onclick: () => openCard(p.id, { me, onChange: load }) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name), tag);
