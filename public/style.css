@@ -170,8 +170,14 @@ select.pill option { background: var(--raised); }
 
 /* Timeline */
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-left: 6px; }
-.chip { border: 1px solid transparent; border-radius: 99px; padding: 2px 11px 3px; background: var(--c); }
-.chip[aria-pressed=false] { background: none; border-color: var(--line); color: var(--muted); text-decoration: line-through; }
+.chip { position: relative; isolation: isolate; border: 1px solid var(--c); border-radius: 99px; padding: 3px 12px 4px; background: none; }
+/* The stage's color rises from the bottom. A layer of its own, so that it can fade. */
+.chip::before {
+  content: ""; position: absolute; z-index: -1; inset: -1px; border-radius: inherit; transition: opacity var(--t) var(--ease);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--c) 25%, transparent) 50%, color-mix(in srgb, var(--c) 56%, transparent) 75%, var(--c));
+}
+.chip[aria-pressed=false] { border-color: var(--line); color: var(--muted); }
+.chip[aria-pressed=false]::before { opacity: 0; }
 .check { display: flex; align-items: center; gap: 6px; }
 .search { width: 150px; }
 .tl { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
