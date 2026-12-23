@@ -107,6 +107,7 @@ async function showOne(box, me, id) {
     queue = job.catch(() => {});
     return job.then(() => { if (!saving) draw(); return true; }, async (e) => { await attempt(load); throw e; });
   };
+  const slid = new Map(); // how each toggle was last drawn
   const act = (change) => attempt(() => save(change));
   const owner = me.role === 'owner';
   const settle = (d) => settleQuote(d, q.people.filter((u) => u.owner).map((u) => u.id));
@@ -416,7 +417,15 @@ async function showOne(box, me, id) {
     const set = (key) => (v) => save((now) => { now[key] = v; });
     const share = (key, label) => h('span', { class: 'percent' }, numberInput({ value: d[key], key, label, save: set(key) }), '%');
     const option = (label, hint, ...controls) => h('div', { class: 'quote-option' }, h('div', { class: 'grow' }, h('div', {}, label), h('div', { class: 'muted small' }, hint)), controls);
-    const toggle = (key, label) => h('input', { type: 'checkbox', checked: d[key], 'aria-label': label, onchange: (e) => act((now) => { now[key] = e.target.checked; }) });
+    // Everything is drawn again after a click, so the new one starts where the old one was and slides over.
+    const toggle = (key, label) => {
+      const on = !!d[key];
+      const was = slid.get(key) ?? on;
+      slid.set(key, on);
+      const el = h('input', { type: 'checkbox', checked: was, 'aria-label': label, onchange: () => act((now) => { now[key] = !on; }) });
+      if (was !== on) requestAnimationFrame(() => { getComputedStyle(el, '::before').backgroundPosition; el.checked = on; });
+      return el;
+    };
     const sum = (label, cents, kind = '') => h('div', { class: `quote-sum ${kind}` }, h('span', { class: 'grow' }, label), h('span', {}, money(cents)));
     const cell = (...inside) => h('td', { class: 'num' }, ...inside);
     const soft = (...inside) => h('td', { class: 'num soft' }, ...inside);

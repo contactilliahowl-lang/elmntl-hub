@@ -466,13 +466,13 @@ impl App {
             }
         });
         let mut team = self.cfg.team;
-        if ui.checkbox(&mut team, text("Let the team connect from the same network", 14.0, WHITE)).changed() {
+        if toggle(ui, &mut team, "Let the team connect from the same network").changed() {
             if team { self.confirm = Some(Confirm::Team) } else { self.set_team(false) }
         }
 
         if !host::dev() {
             let mut anywhere = self.cfg.anywhere;
-            if ui.checkbox(&mut anywhere, text("Let the team connect from anywhere (secure address)", 14.0, WHITE)).changed() {
+            if toggle(ui, &mut anywhere, "Let the team connect from anywhere (secure address)").changed() {
                 if anywhere { self.confirm = Some(Confirm::Anywhere) } else { self.set_anywhere(false) }
             }
             self.draw_reach(ui);
@@ -537,7 +537,7 @@ impl App {
                 let mut on = self.autostart;
                 if host::dev() {
                     ui.label(text("Dev build: a copy of your studio, only for trying things.", 13.0, WARN));
-                } else if ui.checkbox(&mut on, text("Start with Windows", 14.0, WHITE)).changed() {
+                } else if toggle(ui, &mut on, "Start with Windows").changed() {
                     match system::set_autostart(on) {
                         Ok(()) => self.autostart = on,
                         Err(e) => self.say(format!("Couldn't change Start with Windows: {e}"), true),
@@ -546,8 +546,7 @@ impl App {
                 let mut found = self.cfg.search.as_ref().is_some_and(|p| !p.is_empty());
                 if !host::dev() {
                     ui.add_space(8.0);
-                    let box_ = egui::Checkbox::new(&mut found, text("In Windows search", 14.0, WHITE));
-                    if ui.add_enabled(self.linking.is_none(), box_).changed() {
+                    if ui.add_enabled_ui(self.linking.is_none(), |ui| toggle(ui, &mut found, "In Windows search")).inner.changed() {
                         self.set_links(found);
                     }
                 }

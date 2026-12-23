@@ -38,7 +38,7 @@ impl View {
         let attrs = Window::default_attributes()
             .with_title(title)
             .with_window_icon(icon)
-            .with_min_inner_size(winit::dpi::LogicalSize::new(600.0, 520.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(640.0, 520.0))
             .with_inner_size(winit::dpi::LogicalSize::new(680.0, 640.0));
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
 

@@ -90,6 +90,15 @@ input, select, textarea {
   background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; min-width: 0;
 }
 input:not([type=checkbox]), select { height: 32px; }
+/* On or off, also for to-dos in a text. --w is its width; the knob moves by 14.833 of 46. */
+input[type=checkbox] { appearance: none; position: relative; flex: none; width: 46px; height: 25px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+input[type=checkbox]::before, .b-todo::before {
+  --w: 46px;
+  content: ""; position: absolute; left: 0; top: 0; width: var(--w); height: calc(var(--w) * 25 / 46);
+  background: #3c3c3c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='%230a0a0a' d='M8.718 3.434C9.263 2.543 10.232 2 11.276 2h8.782c1.044 0 2.013.543 2.558 1.434l4.592 7.5c.588.961.588 2.171 0 3.132l-4.592 7.5C22.071 22.457 21.102 23 20.058 23h-8.782c-1.044 0-2.013-.543-2.558-1.434l-4.592-7.5c-.589-.961-.589-2.171 0-3.132z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 25'%3E%3Cpath fill='%23000' d='M6.203 2.386C7.113.904 8.727 0 10.466 0h25.069c1.739 0 3.353.904 4.262 2.386l4.6 7.5c.984 1.604.984 3.624 0 5.228l-4.6 7.5C38.888 24.096 37.273 25 35.535 25H10.466c-1.739 0-3.353-.904-4.263-2.386l-4.6-7.5c-.983-1.604-.983-3.624 0-5.228z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  transition: background-color var(--t) var(--ease), background-position var(--t) var(--ease);
+}
+input[type=checkbox]:checked::before, .b-todo.done::before { background-color: var(--accent); background-position: calc(var(--w) * 14.833 / 46) 0; }
 textarea { resize: vertical; width: 100%; }
 ::placeholder { color: #8a8a87; opacity: 1; }
 .btn {
@@ -178,7 +187,7 @@ select.pill option { background: var(--raised); }
 }
 .chip[aria-pressed=false] { border-color: var(--line); color: var(--muted); }
 .chip[aria-pressed=false]::before { opacity: 0; }
-.check { display: flex; align-items: center; gap: 6px; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .search { width: 150px; }
 .tl { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
 .tl-inner { position: relative; width: calc(var(--name-w) + var(--days, 0px)); min-height: 100%; }
@@ -413,6 +422,7 @@ a.pop-item { color: inherit; text-decoration: none; }
 .b-h4 { font-size: 16px; line-height: 24px; padding: 14px 0 3px; }
 .b:first-child { padding-top: 2px; }
 .b-ul, .b-ol, .b-todo { padding: 3px 0 3px calc(var(--step) * (var(--n) + 1)); }
+.b-todo { padding-left: calc(var(--step) * (var(--n) + 1) + 14px); }
 .b-ul::before { content: "•"; position: absolute; left: calc(7px + var(--step) * var(--n)); font-size: 20px; }
 .b-ul.n1::before, .b-ul.n3::before { content: "◦"; }
 .b-ul.n2::before, .b-ul.n4::before { content: "▪"; font-size: 14px; }
@@ -427,9 +437,8 @@ a.pop-item { color: inherit; text-decoration: none; }
 .b-ol { counter-increment: c0; } .b-ol.n1 { counter-increment: c1; } .b-ol.n2 { counter-increment: c2; } .b-ol.n3 { counter-increment: c3; } .b-ol.n4 { counter-increment: c4; }
 .b-ol::before { content: counter(c0) "."; position: absolute; left: calc(3px + var(--step) * var(--n)); }
 .b-ol.n1::before { content: counter(c1, lower-alpha) "."; } .b-ol.n2::before { content: counter(c2, lower-roman) "."; } .b-ol.n3::before { content: counter(c3) "."; } .b-ol.n4::before { content: counter(c4, lower-alpha) "."; }
-.b-todo::before { content: ""; position: absolute; left: calc(2px + var(--step) * var(--n)); top: 7px; width: 16px; height: 16px; border: 1.5px solid #ada9a3; border-radius: 3px; }
+.b-todo::before { --w: 31px; left: calc(1px + var(--step) * var(--n)); top: 7px; }
 :is(.editing, .ticking) .b-todo::before { cursor: pointer; }
-.b-todo.done::before { border-color: var(--accent); background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.500 8.200l3 3 6-6.500' fill='none' stroke='%23141222' stroke-width='2'/%3E%3C/svg%3E"); }
 .b-todo.done { color: #7d7a75; text-decoration: line-through; }
 .b-quote { margin: 4px 0; padding: 3px 0 3px 16px; border-left: 3px solid currentColor; }
 .b-note { margin: 4px 0; padding: 10px 14px; border-left: 3px solid #529cf5; border-radius: 6px; background: #529cf51f; }

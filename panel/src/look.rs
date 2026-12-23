@@ -62,6 +62,60 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     key(ui, label, |t| (mix(Color32::from_rgb(0x4a, 0x1c, 0x22), Color32::from_rgb(0x86, 0x22, 0x2e), t), WHITE))
 }
 
+/// A corner of the toggle's shapes in the design (46 x 25): start, two handles, end.
+type Corner = [(f32, f32); 4];
+const FIELD: [Corner; 6] = [
+    [(6.203, 2.386), (7.113, 0.904), (8.727, 0.0), (10.466, 0.0)],
+    [(35.535, 0.0), (37.273, 0.0), (38.888, 0.904), (39.797, 2.386)],
+    [(44.397, 9.886), (45.38, 11.49), (45.38, 13.51), (44.397, 15.114)],
+    [(39.797, 22.614), (38.888, 24.096), (37.273, 25.0), (35.535, 25.0)],
+    [(10.466, 25.0), (8.727, 25.0), (7.113, 24.096), (6.203, 22.614)],
+    [(1.603, 15.114), (0.62, 13.51), (0.62, 11.49), (1.603, 9.886)],
+];
+const KNOB: [Corner; 6] = [
+    [(8.718, 3.434), (9.263, 2.543), (10.232, 2.0), (11.276, 2.0)],
+    [(20.058, 2.0), (21.102, 2.0), (22.071, 2.543), (22.616, 3.434)],
+    [(27.208, 10.934), (27.797, 11.895), (27.797, 13.105), (27.208, 14.066)],
+    [(22.616, 21.566), (22.071, 22.457), (21.102, 23.0), (20.058, 23.0)],
+    [(11.276, 23.0), (10.232, 23.0), (9.263, 22.457), (8.718, 21.566)],
+    [(4.126, 14.066), (3.537, 13.105), (3.537, 11.895), (4.126, 10.934)],
+];
+const KNOB_WAY: f32 = 14.833;
+
+fn shape(corners: &[Corner; 6], at: Pos2, scale: f32) -> Vec<Pos2> {
+    let point = |c: &Corner, t: f32| {
+        let u = 1.0 - t;
+        let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+        let sum = |of: fn(&(f32, f32)) -> f32| c.iter().zip(k).map(|(p, k)| of(p) * k).sum::<f32>();
+        at + Vec2::new(sum(|p| p.0), sum(|p| p.1)) * scale
+    };
+    corners.iter().flat_map(|c| (0..=8).map(move |i| point(c, i as f32 / 8.0))).collect()
+}
+
+/// On or off, with its name beside it. The same toggle as in the app.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    const SCALE: f32 = 0.8;
+    let (w, h) = (46.0 * SCALE, 25.0 * SCALE);
+    let color = if ui.is_enabled() { WHITE } else { GREY };
+    let g = ui.painter().layout_no_wrap(label.to_string(), font(14.0), color);
+    let size = g.size();
+    let (r, mut resp) = ui.allocate_exact_size(Vec2::new(w + 8.0 + size.x, size.y.max(h)), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, label));
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.35);
+    let at = Pos2::new(r.left(), r.center().y - h * 0.5);
+    let field = mix(Color32::from_rgb(0x3c, 0x3c, 0x3c), Color32::from_rgb(0xa7, 0xa0, 0xed), t);
+    let edge = if resp.has_focus() { Stroke::new(1.5, WHITE) } else { Stroke::NONE };
+    ui.painter().add(egui::Shape::convex_polygon(shape(&FIELD, at, SCALE), field, edge));
+    let knob = shape(&KNOB, at + Vec2::new(KNOB_WAY * t * SCALE, 0.0), SCALE);
+    ui.painter().add(egui::Shape::convex_polygon(knob, Color32::from_rgb(0x0a, 0x0a, 0x0a), Stroke::NONE));
+    ui.painter().galley(Pos2::new(r.left() + w + 8.0, r.center().y - size.y * 0.5), g, color);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A tab over the list: lilac underline when it's the one showing.
 pub fn tab(ui: &mut Ui, label: &str, on: bool) -> Response {
     let size = ui.painter().layout_no_wrap(label.to_string(), font(13.0), WHITE).size();
