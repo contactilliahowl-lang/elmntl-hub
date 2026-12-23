@@ -505,6 +505,16 @@ test('sell prices follow the margin, and older calculations are carried over', (
   assert.equal(splitLines(next), next);
 });
 
+test('a client never pays more than their budget', () => {
+  const d = { extras: [{ cents: 10000 }], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 10, budget: 110000, lines: [{ hours: 2000, rate: 5000, sell: 6000 }] };
+  const over = priceQuote(d);
+  assert.deepEqual([over.full, over.price, over.tax, over.keep, over.share], [130000, 110000, 10000, -10000, -10]);
+  const under = priceQuote({ ...d, budget: 200000 });
+  assert.deepEqual([under.full, under.price, under.keep], [130000, 130000, 8000]);
+  assert.deepEqual(priceQuote({ ...d, budget: null }), under);
+  assert.deepEqual([priceQuote({ ...d, budget: 5000 }).price, priceQuote({ ...d, budget: 5000 }).tax], [5000, 0]);
+});
+
 test('hours from a budget come close to it and never above', () => {
   const d = { extras: [], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 7 };
   const price = (x, sells, hours) => priceQuote({ ...x, lines: hours.map((n, i) => ({ hours: n, rate: 1000, sell: sells[i] })) }).price;

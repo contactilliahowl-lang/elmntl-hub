@@ -8,13 +8,14 @@ export function priceQuote(d) {
   const work = total(d.lines, (l) => lineSell(l, d));
   const rush = d.rush_on ? part(work, d.rush) : 0;
   const extra = total(d.extras, (x) => x.cents);
-  const price = work + rush + extra;
-  const own = work + rush; // extra costs only pass through: they change neither the taxes nor what the studio keeps
-  const tax = part(own, d.tax);
+  const full = work + rush + extra; // what it should cost
+  const price = d.budget ? Math.min(full, d.budget) : full; // a client never pays more than their budget
+  const own = price - extra; // extra costs only pass through: they change neither the taxes nor what the studio keeps
+  const tax = part(Math.max(0, own), d.tax);
   const keep = own - people - tax;
   return {
-    hours: total(d.lines, (l) => l.hours), people, work, rush, extra, price, tax,
-    keep, share: own ? Math.round((keep / own) * 100) : 0,
+    hours: total(d.lines, (l) => l.hours), people, work, rush, extra, full, price, tax,
+    keep, share: own > 0 ? Math.round((keep / own) * 100) : 0,
     least: Math.ceil(people / (1 - d.tax / 100)) + extra,
   };
 }

@@ -706,6 +706,9 @@ table.tasks.sized { min-width: 0; }
 .quote-sum { display: flex; gap: 12px; }
 .quote-sum.total { margin: 6px 0; padding: 12px 0; border: solid var(--line); border-width: 1px 0; align-items: baseline; }
 .quote-sum.total span:last-child { font-size: 24px; font-weight: 500; }
+.quote-total { padding: 12px 0; border: solid var(--line); border-width: 1px 0; margin: 6px 0; }
+.quote-total .quote-sum.total { margin: 0; padding: 0; border: 0; }
+.quote-total .muted { text-align: right; }
 .quote-result .btn, .quote-project { margin-top: 8px; }
 @media (max-width: 1100px) { .quote-split { grid-template-columns: minmax(0, 1fr); } .quote-result { position: static; } }
 

@@ -162,10 +162,10 @@ async function showOne(box, me, id) {
   const chooseLead = (uid) => (goal() ? fit(goal(), { lead: uid, helpers: helperIds().filter((x) => x !== uid) }) : act((d) => { d.lead = uid; }));
 
   function budgetBox(t) {
-    const { budget } = q.data;
+    const { budget } = q.data; // the most the client pays, whatever the hours come to
     const lead = leadId();
     const helpers = helperIds();
-    const over = budget ? t.price - budget : 0;
+    const over = budget ? t.full - budget : 0;
     return h('div', { class: 'quote-budget' },
       h('div', { class: 'quote-budget-row' },
         h('label', { class: 'quote-goal' }, h('span', { class: 'muted small' }, 'Client budget'),
@@ -184,7 +184,7 @@ async function showOne(box, me, id) {
           onclick: () => { if (goal()) fit(goal(), { roll: true }); else { toast('Type the client budget first.'); box.querySelector('[data-key="budget"]')?.focus(); } },
         }, icon('dice'))),
       h('div', { class: `small ${over > 0 ? 'danger-text' : 'muted'}` }, !budget ? 'Type what the client can pay and it fills in the hours. The cube gives another mix.'
-        : over > 0 ? `${money(over)} over the budget. Press the cube to fit it again.` : over ? `${money(-over)} under the budget.` : 'Exactly the budget.'));
+        : over > 0 ? `These hours cost ${money(over)} more than the client can pay.` : over ? `${money(-over)} under the budget.` : 'Exactly the budget.'));
   }
 
   const addExtra = async () => {
@@ -303,7 +303,7 @@ async function showOne(box, me, id) {
         !q.preset && h('aside', { class: 'quote-result' },
           sum('Work', t.work), t.rush > 0 && sum(`Rush ${percent(d.rush)}`, t.rush),
           t.extra > 0 && sum('Extra costs', t.extra),
-          sum('Client price', t.price, 'total'),
+          h('div', { class: 'quote-total' }, sum('Client price', t.price, 'total'), t.full > t.price && h('div', { class: 'muted' }, `(should cost ${money(t.full)})`)),
           paid && [
             sum('Studio pays people', t.people, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
             t.tax > 0 && sum(`Taxes ${percent(d.tax)}`, t.tax, 'muted'),
