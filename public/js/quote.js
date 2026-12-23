@@ -39,29 +39,30 @@ export function settleQuote(d, owners) {
   return { ...t, people: t.people - usual + cents, keep: t.keep + usual - cents, rest: { user_id: own.user_id, cents } };
 }
 
-// How many hours one helper gets on a project when the hours come from a budget.
+// How many hours one helper usually gets. The cube stays within this when the budget allows it.
 export const HELPER_HOURS = [9, 20];
 // Hours for a client's budget: as close to it as whole hours get, and never above it. Prices are what an hour costs the client.
 // helpers: { sell, hours }, with the hours wished for each. The one who does most of the work gets the rest.
-// Null when the budget is too small for that, so when a helper would have more hours than they do.
+// A small budget gives helpers fewer hours than wished, so that nobody has more than the one who does most.
+// Null when it doesn't even pay for one hour of everyone.
 export function fitBudget(d, budget, leadSell, helpers) {
   const [least, most] = HELPER_HOURS;
   const extra = d.extras.reduce((s, x) => s + x.cents, 0);
   const room = (budget - extra) / (1 + (d.rush_on ? d.rush / 100 : 0));
-  const within = (n) => Math.min(most, Math.max(least, Math.round(n)));
+  const within = (n, low = 1) => Math.min(most, Math.max(low, Math.round(n)));
   const rest = (hours) => room - hours.reduce((s, n, i) => s + n * helpers[i].sell, 0);
   const own = (hours) => Math.floor(rest(hours) / leadSell);
   const fits = (hours) => own(hours) >= Math.max(1, ...hours);
   const wish = helpers.map((p) => within(p.hours));
   while (!fits(wish)) { // too much help for this budget: take an hour from whoever has the most
     const top = Math.max(0, ...wish);
-    if (top <= least) return null;
+    if (top <= 1) return null;
     wish[wish.indexOf(top)]--;
   }
   // A few hours more or less for the first helper can bring the sum closer to the budget.
   let best = null;
   for (const by of helpers.length ? [0, 1, -1, 2, -2, 3, -3] : [0]) {
-    const hours = wish.map((n, i) => (i ? n : within(n + by)));
+    const hours = wish.map((n, i) => (i ? n : within(n + by, Math.min(least, n))));
     const over = rest(hours) - own(hours) * leadSell;
     if (fits(hours) && (!best || over < best.over)) best = { over, hours: [own(hours), ...hours] };
   }

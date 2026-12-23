@@ -675,13 +675,15 @@ test('hours from a budget come close to it and never above', () => {
           const p = price(x, sells, hours);
           assert.ok(p <= budget && budget - p < sells[0] * 1.25 + 1, `${budget} ${p}`);
           const [own, ...help] = hours;
-          assert.ok(help.every((n) => n >= 900 && n <= 2000 && n % 100 === 0 && n <= own));
+          assert.ok(help.every((n) => n >= (wish < 9 ? 100 : 900) && n <= 2000 && n % 100 === 0 && n <= own));
         }
       }
     }
   }
   assert.equal(fitBudget(d, 5000, 6000, []), null);
-  assert.equal(fitBudget(d, 60000, 6000, [{ sell: 2200, hours: 9 }]), null); // the helper would do more than half
+  // Too small for 9 hours each: fewer, and the helper never has more than the one who does most.
+  assert.deepEqual(fitBudget(d, 60000, 6000, [{ sell: 2200, hours: 9 }]), [700, 700]);
+  assert.deepEqual(fitBudget(d, 20000, 6000, [{ sell: 2200, hours: 15 }, { sell: 2200, hours: 12 }]), [200, 100, 200]);
   assert.equal(fitBudget({ ...d, extras: [{ cents: 90000 }] }, 50000, 6000, [{ sell: 2200, hours: 9 }]), null);
 });
 

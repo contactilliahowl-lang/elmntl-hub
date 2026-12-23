@@ -126,16 +126,18 @@ async function showOne(box, me, id) {
     const ids = [lead, ...helpers];
     const old = ids.map(hoursOf);
     const work = ids.reduce((s, uid, i) => s + old[i] * sellPrice(line(uid), q.data), 0) / 100;
-    const wish = (i) => {
-      if (roll) return between(...HELPER_HOURS);
-      return old.every(Boolean) ? ((old[i + 1] / 100) * budget) / work : between(...HELPER_HOURS, 0.5);
-    };
+    const fitted = (wished) => fitBudget(q.data, budget, sellPrice(line(lead), q.data), helpers.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), hours: wished(n) })));
+    // When the usual hours are too many for this budget: somewhat fewer than the most that fits, so the lead still does most.
+    const most = fitted(() => HELPER_HOURS[0])?.slice(1).map((n) => n / 100);
+    const small = most?.some((n) => n < HELPER_HOURS[0]);
+    const usual = (i, at) => (small ? most[i] * between(0.6, 1, at) : between(...HELPER_HOURS, at));
+    const wish = (i) => (!roll && old.every(Boolean) ? ((old[i + 1] / 100) * budget) / work : usual(i, roll ? Math.random() : 0.5));
     let hours;
     for (let i = 0; i < (roll ? 12 : 1); i++) { // a roll that gives the same hours again is no roll
-      hours = fitBudget(q.data, budget, sellPrice(line(lead), q.data), helpers.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), hours: wish(n) })));
+      hours = fitted(wish);
       if (hours?.some((n, k) => n !== old[k])) break;
     }
-    if (!hours) { toast(helpers.length ? `That budget is too small: a helper gets at least ${HELPER_HOURS[0]} hours. Try fewer helpers.` : 'That budget is too small.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
+    if (!hours) { toast('That budget is too small for one hour of everyone.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
     remember();
     picked = helpers;
     return act((d) => {
