@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { notesToBody } from './card.js';
-import { PRESETS } from './quotes.js';
+import { PRESETS, splitLines } from './quotes.js';
 
 // Money is stored in cents and hours in hundredths, so sums never drift.
 const SCHEMA = `
@@ -199,7 +199,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 19) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 20) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -364,6 +364,22 @@ export function openDb(file, { beforeUpgrade } = {}) {
       const put = db.prepare('INSERT INTO quotes (name, preset, data, created_at) VALUES (?,1,?,?)');
       for (const [name, data] of Object.entries(PRESETS)) put.run(name, JSON.stringify(data), new Date().toISOString());
       db.exec('PRAGMA user_version = 19; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  // Version 20: the calculator lists people and tasks apart, and people have a sell price. Older percentages mean nothing now, except rush.
+  if (version < 20) {
+    db.exec('BEGIN');
+    try {
+      for (const { id, data } of db.prepare('SELECT id, data FROM quotes').all()) {
+        db.prepare('UPDATE quotes SET data=? WHERE id=?').run(JSON.stringify(splitLines(JSON.parse(data))), id);
+      }
+      for (const { data } of db.prepare('SELECT data FROM quote_defaults').all()) {
+        db.prepare('UPDATE quote_defaults SET data=?').run(JSON.stringify({ rush: JSON.parse(data).rush }));
+      }
+      db.exec('PRAGMA user_version = 20; COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;

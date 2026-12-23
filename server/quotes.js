@@ -1,12 +1,16 @@
 // The price calculator: what is saved, and what a new calculation starts with.
 
-// hour: what an hour costs for leads, managers and owners, and where nobody is chosen yet. Only owners set it.
-export const FIRST_DEFAULTS = { hour: 0, buffer: 15, profit: 50, rush: 25, usage: 50, round: 10 };
-// The most each percentage can be. At 100% profit there would be no price at all.
-export const LIMITS = { buffer: 100, profit: 90, rush: 300, usage: 500, round: 100 };
+// hour: what clients pay for an hour of anyone without a sell price of their own. sells: those prices, by user id.
+// eu and usa: how many times more a client from there pays.
+export const FIRST_DEFAULTS = { hour: 3200, sells: {}, eu: 1.7, usa: 2.5, manager: 10, tax: 7, rush: 25 };
+export const MARKETS = ['UA', 'EU', 'USA'];
+// The most each percentage can be.
+export const LIMITS = { manager: 100, tax: 90, rush: 300 };
+export const MAX_COEF = 100;
 
-const preset = (lines, extras) => ({
-  lines: lines.map(([name, hours]) => ({ name, hours: hours * 100, user_id: null, rate: null })),
+const preset = (tasks, extras) => ({
+  tasks: tasks.map(([name, hours]) => ({ name, hours: hours * 100 })),
+  lines: [],
   extras: extras.map((name) => ({ name, cents: 0 })),
 });
 export const PRESETS = {
@@ -20,20 +24,38 @@ export const PRESETS = {
   ], ['Fonts', 'Stock and mockups']),
 };
 
-// Gives back only what belongs in a calculation, or null when something in it is wrong.
+// Calculations of V1.20.0 were lists of tasks, each with its person. Now people and tasks are apart.
+export function splitLines(old) {
+  if (old.tasks) return old;
+  const people = new Map();
+  for (const l of old.lines) if (l.user_id) people.set(l.user_id, (people.get(l.user_id) ?? 0) + l.hours);
+  return {
+    tasks: old.lines.map(({ name, hours }) => ({ name, hours })),
+    lines: [...people].map(([user_id, hours]) => ({ user_id, hours })),
+    extras: old.extras,
+    ...('rush' in old ? { rush: old.rush, rush_on: !!old.rush_on } : {}),
+  };
+}
+
+// Gives back only what belongs in a calculation, or null when something in it is wrong. rate is checked by who saves it.
 export function cleanQuote(d) {
   const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+  const upTo = (v, max) => typeof v === 'number' && v >= 0 && v <= max;
   const name = (v) => typeof v === 'string' && v.length <= 200;
   const list = (v) => Array.isArray(v) && v.length <= 100 && v.every((x) => x && typeof x === 'object');
-  if (!d || !list(d.lines) || !list(d.extras)) return null;
-  if (!d.lines.every((l) => name(l.name) && whole(l.hours, 1_000_000) && (l.rate === null || whole(l.rate, 100_000_000)) && (l.user_id === null || whole(l.user_id, 1e9)))) return null;
+  if (!d || !list(d.lines) || !list(d.tasks) || !list(d.extras)) return null;
+  // A sell price is the one before the market, so it can have a fraction of a cent.
+  if (!d.lines.every((l) => whole(l.user_id, 1e9) && whole(l.hours, 1_000_000) && upTo(l.sell, 100_000_000) && (l.rate === undefined || whole(l.rate, 100_000_000)))) return null;
+  if (new Set(d.lines.map((l) => l.user_id)).size < d.lines.length) return null;
+  if (!d.tasks.every((t) => name(t.name) && whole(t.hours, 1_000_000))) return null;
   if (!d.extras.every((x) => name(x.name) && whole(x.cents, 10_000_000_000))) return null;
-  if (!Object.entries(LIMITS).every(([k, max]) => typeof d[k] === 'number' && d[k] >= 0 && d[k] <= max)) return null;
-  if (typeof d.rush_on !== 'boolean' || typeof d.usage_on !== 'boolean' || !whole(d.rounds, 50)) return null;
+  if (!Object.entries(LIMITS).every(([k, max]) => upTo(d[k], max)) || !upTo(d.hour, 100_000_000)) return null;
+  if (!MARKETS.includes(d.market) || !upTo(d.coef, MAX_COEF) || !d.coef || typeof d.rush_on !== 'boolean') return null;
   return {
-    lines: d.lines.map((l) => ({ name: l.name.trim(), hours: l.hours, user_id: l.user_id, rate: l.rate })),
+    lines: d.lines.map((l) => ({ user_id: l.user_id, hours: l.hours, sell: l.sell, rate: l.rate })),
+    tasks: d.tasks.map((t) => ({ name: t.name.trim(), hours: t.hours })),
     extras: d.extras.map((x) => ({ name: x.name.trim(), cents: x.cents })),
     ...Object.fromEntries(Object.keys(LIMITS).map((k) => [k, Math.round(d[k] * 100) / 100])),
-    rush_on: d.rush_on, usage_on: d.usage_on, rounds: d.rounds,
+    hour: d.hour, market: d.market, coef: d.coef, rush_on: d.rush_on,
   };
 }

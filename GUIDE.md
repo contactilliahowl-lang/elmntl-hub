@@ -47,7 +47,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 - Marking a month as paid locks its hours, rate and payment method. An owner can unlock it.
 - A subscription counts once it has a start date. The studio's count in Earnings. The ones at **Personal subscriptions** are seen only by the person who added them and count nowhere.
 - A deleted project goes to the **Trash**, at the bottom of the timeline, and can be restored for 30 days. Until then it counts nowhere. Only owners can delete it for good sooner.
-- **Calculator** works out a client's price: hours x hour price, plus a buffer, divided by what is left after the profit share. Rush, ads use and extra revision rounds add a percentage of that. Extra costs are added as they are. Members' own rates are used. Everyone else, and tasks without a person, count with the standard hour price that an owner sets at **Defaults**, so nobody's rate shows.
+- **Calculator** works out a client's price: everyone's hours x their sell price. A client from the EU or USA pays that times the market's number. Rush, the manager's share and extra costs come on top. What is left after people, manager, extra costs and taxes is what the studio keeps. Hours of the tasks that nobody has yet count with the standard sell price, and with the team's average studio price. An owner sets sell prices and percentages at **Defaults**. What the studio pays people and keeps is shown only to owners.
 - Profit = budget - people - extra costs. A project counts in the period it ends.
 
 | | Member | Lead, Manager | Owner |

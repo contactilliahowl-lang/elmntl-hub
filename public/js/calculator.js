@@ -3,7 +3,7 @@ import { addDays, api, attempt, dialog, field, h, money, num, numberInput, parse
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
-import { lineCost, priceQuote } from './quote.js';
+import { lineCost, lineSell, priceQuote, sellPrice } from './quote.js';
 
 export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0]) : showList(box, me));
 const open = (id) => { location.hash = `#/calculator/${id}`; };
@@ -23,13 +23,12 @@ async function showList(box, me) {
   function draw() {
     swap(box,
       h('div', { class: 'report-head' }, h('h1', {}, 'Calculator'),
-        me.role === 'owner' && h('button', { class: 'btn', onclick: () => editDefaults(data.defaults, load) }, 'Defaults')),
-      h('p', { class: 'muted' }, 'Works out what to ask a client for: hours and costs first, then a buffer and your profit.'),
-      !data.defaults.hour && hourNote(me, data.defaults, load),
+        me.role === 'owner' && h('button', { class: 'btn', onclick: () => editDefaults(data, load) }, 'Defaults')),
+      h('p', { class: 'muted' }, 'Works out what to ask a client for: everyone\'s hours times the price you sell them for.'),
       h('div', { class: 'table-wrap' }, h('table', { class: 'months quotes' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Client price'), h('th', {}, 'Made by'), h('th', {}, 'Date'), h('th', {}, 'Project'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Client price'), me.role === 'owner' && h('th', { class: 'num' }, 'Studio keeps'), h('th', {}, 'Made by'), h('th', {}, 'Date'), h('th', {}, 'Project'))),
         h('tbody', {}, data.quotes.map((q) => row(q,
-          h('td', { class: 'num' }, money(q.price)), h('td', {}, q.by_name), h('td', {}, showDate(q.created_at.slice(0, 10))),
+          h('td', { class: 'num' }, money(q.price)), me.role === 'owner' && h('td', { class: 'num' }, money(q.keep)), h('td', {}, q.by_name), h('td', {}, showDate(q.created_at.slice(0, 10))),
           h('td', {}, q.project ? h('button', { class: 'month-name', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)) : h('span', { class: 'muted' }, '–')))))),
       ), h('button', { class: 'new-line', onclick: chooseStart }, icon('plus'), 'New calculation'),
       h('h2', { class: 'quote-part' }, 'Presets'),
@@ -42,25 +41,27 @@ async function showList(box, me) {
   return load;
 }
 
-const hourNote = (me, defaults, done) => h('div', { class: 'quote-note' },
-  h('span', { class: 'grow' }, 'There is no standard hour price yet. It is used for leads, managers and owners, and for tasks without a person.'),
-  me.role === 'owner' ? h('button', { class: 'btn', onclick: () => editDefaults(defaults, done) }, 'Set it') : h('span', { class: 'muted' }, 'An owner can set it.'));
-
-function editDefaults(now, done) {
-  const box = (key, label, value) => field(label, h('input', { name: key, inputMode: 'decimal', autocomplete: 'off', value: String(value), placeholder: '0' }));
+function editDefaults({ defaults: now, people }, done) {
+  const box = (key, label, value, placeholder = '0') => field(label, h('input', { name: key, inputMode: 'decimal', autocomplete: 'off', value: String(value), placeholder }));
   dialog({
     title: 'Defaults',
     text: 'New calculations start with these. The ones already made stay as they are.',
     fields: [
-      box('hour', 'Standard hour price, $. For leads, managers, owners and tasks without a person', now.hour ? now.hour / 100 : ''),
-      box('buffer', 'Buffer for surprises, %', now.buffer), box('profit', 'Profit, % of the price', now.profit), box('rush', 'Rush, %', now.rush),
-      box('usage', 'Ads or broadcast use, %', now.usage), box('round', 'Each extra revision round, %', now.round),
+      box('hour', 'Standard sell price per hour, $', now.hour / 100),
+      h('h3', { class: 'quote-part' }, 'Sell price per hour of each person, $'),
+      h('div', { class: 'quote-fields' }, people.map((u) => box(`sell-${u.id}`, u.name, now.sells[u.id] ? now.sells[u.id] / 100 : '', String(now.hour / 100)))),
+      h('h3', { class: 'quote-part' }, 'Everything else'),
+      h('div', { class: 'quote-fields' },
+        box('eu', 'EU clients, times', now.eu), box('usa', 'USA clients, times', now.usa),
+        box('manager', 'Manager, %', now.manager), box('tax', 'Taxes, %', now.tax), box('rush', 'Rush, %', now.rush)),
     ],
     action: 'Save',
     onsubmit: async (v) => {
       const next = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, parseNumber(x)]));
       if (Object.values(next).some(Number.isNaN)) throw new Error('Type only numbers.');
-      await api('PUT', '/quote-defaults', next);
+      const sells = Object.fromEntries(people.map((u) => [u.id, next[`sell-${u.id}`]]));
+      const { hour, eu, usa, manager, tax, rush } = next;
+      await api('PUT', '/quote-defaults', { hour, eu, usa, manager, tax, rush, sells });
       await attempt(done);
     },
   });
@@ -94,16 +95,18 @@ async function showOne(box, me, id) {
     return job.then(() => { if (!saving) draw(); return true; }, async (e) => { await attempt(load); throw e; });
   };
   const act = (change) => attempt(() => save(change));
+  const owner = me.role === 'owner';
   const person = (uid) => q.people.find((u) => u.id === uid);
-
-  const pickPerson = (e, l, i) => choosePill(e.currentTarget, {
-    list: [null, ...q.people.filter((u) => u.active || u.id === l.user_id).map((u) => u.id)], now: l.user_id, label: 'Who',
-    look: (uid) => (uid ? person(uid).name : 'Nobody yet'),
-    save: (uid) => save(({ lines }) => { lines[i].user_id = uid; lines[i].rate = q.preset ? null : (uid ? person(uid).rate : q.hour || null); }),
+  // Everyone is in the list. Someone joins the calculation with their first number.
+  const newLine = ({ id: user_id, sell, rate }) => ({ user_id, hours: 0, sell, ...(owner ? { rate } : {}) });
+  const setLine = (u, change) => save(({ lines }) => {
+    let l = lines.find((x) => x.user_id === u.id);
+    if (!l) lines.push(l = newLine(u));
+    change(l);
   });
-  const addLine = async () => {
-    await act(({ lines }) => lines.push({ name: '', hours: 0, user_id: null, rate: q.preset ? null : q.hour || null }));
-    box.querySelector(`[data-key="n${q.data.lines.length - 1}"]`)?.focus();
+  const addTask = async () => {
+    await act(({ tasks }) => tasks.push({ name: '', hours: 0 }));
+    box.querySelector(`[data-key="n${q.data.tasks.length - 1}"]`)?.focus();
   };
   const addExtra = async () => {
     await act(({ extras }) => extras.push({ name: '', cents: 0 }));
@@ -117,7 +120,7 @@ async function showOne(box, me, id) {
       onclick: () => {
         closePop();
         dialog({
-          title: 'Save as a preset', text: 'It keeps the tasks, hours, people and costs. Percentages come from the defaults.', action: 'Save',
+          title: 'Save as a preset', text: 'It keeps the people, tasks, hours and costs. Prices come from the defaults.', action: 'Save',
           fields: [field('Name', h('input', { name: 'name', required: true, maxLength: 200, value: q.name, autocomplete: 'off' }))],
           onsubmit: async ({ name }) => { await queue; await api('POST', '/quotes', { from: q.id, preset: true, name }); toast(`${name} is in the presets.`); },
         });
@@ -137,7 +140,7 @@ async function showOne(box, me, id) {
 
   const createProject = () => dialog({
     title: 'Create the project',
-    text: `The people here become its makers.${me.role === 'owner' ? ` Its budget will be ${money(priceQuote(q.data).price)}.` : ' An owner can then put the price into its budget.'}`,
+    text: `Everyone with hours here becomes its maker.${me.role === 'owner' ? ` Its budget will be ${money(priceQuote(q.data).price)}.` : ' An owner can then put the price into its budget.'}`,
     fields: [
       field('Start date', h('input', { type: 'date', name: 'start', required: true, value: today() })),
       field('End date', h('input', { type: 'date', name: 'end', required: true, value: addDays(today(), 29) })),
@@ -165,6 +168,26 @@ async function showOne(box, me, id) {
     const option = (label, hint, ...controls) => h('div', { class: 'quote-option' }, h('div', { class: 'grow' }, h('div', {}, label), h('div', { class: 'muted small' }, hint)), controls);
     const toggle = (key, label) => h('input', { type: 'checkbox', checked: d[key], 'aria-label': label, onchange: (e) => act((now) => { now[key] = e.target.checked; }) });
     const sum = (label, cents, kind = '') => h('div', { class: `quote-sum ${kind}` }, h('span', { class: 'grow' }, label), h('span', {}, money(cents)));
+    const cell = (...inside) => h('td', { class: 'num' }, ...inside);
+    const priced = !q.preset;
+    const paid = priced && owner; // what the studio pays is only for owners
+    const planned = d.tasks.reduce((s, x) => s + x.hours, 0);
+    const team = q.people.filter((u) => u.active || d.lines.some((l) => l.user_id === u.id && l.hours));
+    const pickMarket = (e) => choosePill(e.currentTarget, {
+      list: Object.keys(q.markets), now: d.market, label: 'Client from', look: (m) => `${m} × ${num(q.markets[m])}`,
+      save: (m) => save((now) => { now.market = m; now.coef = q.markets[m]; }),
+    });
+    const teamRow = (u) => {
+      const l = d.lines.find((x) => x.user_id === u.id) ?? newLine(u);
+      const loses = paid && l.hours > 0 && sellPrice(l.sell, d) < l.rate;
+      return h('tr', {},
+        h('td', {}, h('div', { class: 'cut' }, u.name)),
+        cell(numberInput({ value: l.hours / 100, key: `h${u.id}`, label: `Hours of ${u.name}`, save: (n) => setLine(u, (x) => { x.hours = Math.round(n * 100); }) })),
+        paid && cell(moneyCell({ cents: l.rate, key: `r${u.id}`, label: `Studio price of ${u.name}`, save: (n) => setLine(u, (x) => { x.rate = Math.round(n * 100) || u.rate; }) })),
+        priced && cell(moneyCell({ cents: sellPrice(l.sell, d), key: `s${u.id}`, label: `Sell price of ${u.name}`, save: (n) => setLine(u, (x) => { x.sell = n ? (n * 100) / q.data.coef : u.sell; }) })),
+        paid && cell(money(lineCost(l))),
+        priced && h('td', { class: `num ${loses ? 'danger-text' : ''}`, title: loses ? 'Sold for less than the studio pays' : null }, money(lineSell(l, d))));
+    };
 
     swap(box,
       h('a', { class: 'link quote-back', href: '#/calculator' }, '‹ Calculator'),
@@ -173,24 +196,24 @@ async function showOne(box, me, id) {
         q.preset && h('button', { class: 'btn', onclick: async () => { await queue; start(q.id); } }, 'Use this preset'),
         h('button', { class: 'tool', 'aria-label': 'More', title: 'More', onclick: more }, icon('more'))),
       q.preset && h('p', { class: 'muted' }, 'This is a preset. Changes here count for new calculations only.'),
-      !q.preset && t.unpriced > 0 && h('div', { class: 'quote-note' }, `${t.unpriced === 1 ? 'One task has' : `${t.unpriced} tasks have`} hours but no hour price, so the price below is too low.`),
       h('div', { class: `quote-split ${q.preset ? 'one' : ''}` },
         h('div', {},
-          h('div', { class: 'table-wrap' }, sizable(q.preset ? 'preset' : 'calculator', h('table', { class: `tasks quote-lines ${q.preset ? 'preset' : ''}` },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Task'), h('th', {}, 'Who'), h('th', { class: 'num' }, 'Hours'),
-          !q.preset && h('th', { class: 'num' }, 'Hour price'), !q.preset && h('th', { class: 'num' }, 'Cost'))),
-        h('tbody', {}, d.lines.map((l, i) => {
-          const label = l.name || 'this task';
-          return h('tr', {},
-            h('td', {}, h('div', { class: 'task-name' }, icon('todo'),
-              textCell({ value: l.name, key: `n${i}`, label: 'Task', placeholder: 'Task', maxLength: 200, save: (v) => save(({ lines }) => { lines[i].name = v; }) }), remove('lines', i, label))),
-            h('td', {}, h('button', { class: 'month-cell cut', 'aria-label': `Who does ${label}`, onclick: (e) => pickPerson(e, l, i) }, person(l.user_id)?.name ?? h('span', { class: 'muted' }, 'Choose'))),
-            h('td', { class: 'num' }, numberInput({ value: l.hours / 100, key: `h${i}`, label: `Hours for ${label}`, save: (n) => save(({ lines }) => { lines[i].hours = Math.round(n * 100); }) })),
-            !q.preset && h('td', { class: 'num' }, moneyCell({ cents: l.rate ?? 0, key: `r${i}`, label: `Hour price for ${label}`, save: (n) => save(({ lines }) => { lines[i].rate = Math.round(n * 100) || null; }) })),
-            !q.preset && h('td', { class: 'num' }, money(lineCost(l))));
-        })),
-        h('tfoot', {}, h('tr', {}, h('td', { colSpan: q.preset ? 3 : 5 }, h('button', { class: 'new-line', onclick: addLine }, icon('plus'), 'New task'))),
-          h('tr', { class: 'sums' }, h('td', { colSpan: 2 }), h('td', { class: 'num' }, num(t.hours / 100)), !q.preset && h('td', {}), !q.preset && h('td', { class: 'num' }, money(t.people))))), { fit: true })),
+          h('div', { class: 'table-wrap' }, sizable(q.preset ? 'preset-people' : paid ? 'quote-people' : 'quote-sells', h('table', { class: `tasks quote-lines ${paid ? 'paid' : ''} ${q.preset ? 'preset' : ''}` },
+            h('thead', {}, h('tr', {}, h('th', {}, 'Person'), h('th', { class: 'num' }, 'Hours'),
+              paid && h('th', { class: 'num', title: 'What the studio pays for an hour' }, 'Studio price'), priced && h('th', { class: 'num', title: 'What the client pays for an hour' }, 'Sell price'),
+              paid && h('th', { class: 'num' }, 'Studio pays'), priced && h('th', { class: 'num' }, 'Client pays'))),
+            h('tbody', {}, team.map(teamRow), t.rest > 0 && h('tr', { class: 'muted' },
+              h('td', {}, h('div', { class: 'cut' }, 'Not given to anyone yet')), cell(num(t.rest / 100)),
+              paid && h('td', { class: 'num', title: 'The average of your team' }, money(d.rest_rate)), priced && cell(money(sellPrice(d.hour, d))),
+              paid && cell(money(t.restCost)), priced && cell(money(t.restSell)))),
+            h('tfoot', {}, h('tr', { class: 'sums' }, h('td', {}), cell(num(t.hours / 100)), paid && h('td', {}), priced && h('td', {}), paid && cell(money(t.people)), priced && cell(money(t.work))))), { fit: true })),
+          h('h3', { class: 'quote-part' }, 'Tasks'),
+          h('p', { class: 'muted small' }, planned ? `${num(planned / 100)} hours in total. Give them to people above.` : 'Optional. Helps to guess the hours before you give them to people.'),
+          h('div', { class: 'quote-extras' }, d.tasks.map((x, i) => h('div', { class: 'quote-extra' },
+            textCell({ value: x.name, key: `n${i}`, label: 'Task', placeholder: 'Task', maxLength: 200, save: (v) => save(({ tasks }) => { tasks[i].name = v; }) }),
+            numberInput({ value: x.hours / 100, key: `t${i}`, label: `Hours for ${x.name || 'this task'}`, save: (n) => save(({ tasks }) => { tasks[i].hours = Math.round(n * 100); }) }),
+            remove('tasks', i, x.name || 'this task')))),
+          h('button', { class: 'new-line', onclick: addTask }, icon('plus'), 'New task'),
           h('h3', { class: 'quote-part' }, 'Extra costs'),
           h('div', { class: 'quote-extras' }, d.extras.map((x, i) => h('div', { class: 'quote-extra' },
             textCell({ value: x.name, key: `x${i}`, label: 'Extra cost', placeholder: 'Music, render farm, fonts', maxLength: 200, save: (v) => save(({ extras }) => { extras[i].name = v; }) }),
@@ -199,20 +222,21 @@ async function showOne(box, me, id) {
           h('button', { class: 'new-line', onclick: addExtra }, icon('plus'), 'New cost'),
           !q.preset && [
             h('h3', { class: 'quote-part' }, 'Price settings'),
-            option('Buffer', 'For surprises, on top of the hours', share('buffer', 'Buffer in percent')),
-            option('Profit', 'Share of the price that stays with the studio', share('profit', 'Profit in percent')),
+            option('Client from', 'Sell prices are multiplied by this', h('button', { class: 'btn', 'aria-label': 'Client from', onclick: pickMarket }, `${d.market} × ${num(d.coef)}`)),
+            option('Manager', 'Added on top, goes to the manager', share('manager', 'Manager in percent')),
+            owner && option('Taxes', 'Part of the client price that goes to taxes', share('tax', 'Taxes in percent')),
             option('Rush', 'The client needs it fast', toggle('rush_on', 'Rush'), share('rush', 'Rush in percent')),
-            option('Ads or broadcast use', 'Paid ads, TV, big screens', toggle('usage_on', 'Ads or broadcast use'), share('usage', 'Ads or broadcast use in percent')),
-            option('Extra revision rounds', `Each one adds ${percent(d.round)}`,
-              h('span', { class: 'percent' }, numberInput({ value: d.rounds, key: 'rounds', label: 'Extra revision rounds', save: (n) => save((now) => { now.rounds = Math.round(n); }) }), '×'), share('round', 'Each extra round in percent')),
           ]),
         !q.preset && h('aside', { class: 'quote-result' },
-          sum('Work', t.people), sum(`Buffer ${percent(d.buffer)}`, t.buffer), sum(`Profit ${percent(d.profit)}`, t.base - t.people - t.buffer),
-          t.rush > 0 && sum(`Rush ${percent(d.rush)}`, t.rush), t.usage > 0 && sum(`Ads or broadcast ${percent(d.usage)}`, t.usage),
-          t.revisions > 0 && sum(`${d.rounds} extra round${d.rounds > 1 ? 's' : ''}`, t.revisions), t.extra > 0 && sum('Extra costs', t.extra),
+          sum('Work', t.work), t.rush > 0 && sum(`Rush ${percent(d.rush)}`, t.rush),
+          t.manager > 0 && sum(`Manager ${percent(d.manager)}`, t.manager), t.extra > 0 && sum('Extra costs', t.extra),
           sum('Client price', t.price, 'total'),
-          sum('Lowest without losing money', t.least, 'muted'),
-          sum(`Studio keeps${t.price ? `, ${percent(Math.round((t.keep / t.price) * 100))}` : ''}`, t.keep, 'muted'),
+          paid && [
+            sum('Studio pays people', t.people, 'muted'), t.manager > 0 && sum('Manager', t.manager, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
+            t.tax > 0 && sum(`Taxes ${percent(d.tax)}`, t.tax, 'muted'),
+            sum(`Studio keeps${t.price ? `, ${percent(Math.round((t.keep / t.price) * 100))}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
+            sum('Lowest without losing money', t.least, 'muted'),
+          ],
           q.project ? [
             h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),
             me.role === 'owner' && (q.project.budget === t.price ? h('p', { class: 'muted small' }, 'Its budget is this price.') : h('button', { class: 'btn', onclick: putBudget }, 'Put the price in the budget')),

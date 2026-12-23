@@ -664,17 +664,16 @@ table.tasks.sized { min-width: 0; }
 .quotes tbody td { white-space: nowrap; }
 .quotes th:first-child { width: 40%; }
 .quote-part { margin-top: 32px; }
-.quote-note { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 8px 12px; border-radius: 8px; background: #3a2f1a; color: #e8cf9b; }
 .quote-back { display: inline-block; margin-bottom: 10px; color: var(--muted); }
 .report-head h1 > input { width: 100%; height: 38px; margin-left: -8px; padding: 0 8px; border-color: transparent; background: none; font-size: 26px; font-weight: 500; }
 .report-head h1 > input:hover { background: #ffffff0a; }
-.tasks.quote-lines { min-width: 560px; }
+.tasks.quote-lines { min-width: 440px; }
+.tasks.quote-lines.paid { min-width: 620px; }
 .tasks.quote-lines.preset { min-width: 0; }
-.tasks.quote-lines th:nth-child(2) { width: 130px; }
-.tasks.quote-lines th:nth-child(3) { width: 66px; }
-.tasks.quote-lines th:nth-child(4) { width: 92px; }
-.tasks.quote-lines th:nth-child(5) { width: 104px; }
-.quote-lines tbody .tool:last-child { right: 0; }
+.tasks.quote-lines th:nth-child(2) { width: 74px; }
+.tasks.quote-lines th:nth-child(n+3) { width: 104px; }
+.quote-lines .danger-text, .quote-sum.danger-text { color: var(--red); }
+.quote-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }
 .quote-split { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 36px; align-items: start; }
 .quote-split.one { grid-template-columns: minmax(0, 720px); }
 .quote-extra { display: flex; align-items: center; gap: 8px; min-height: 38px; border-bottom: 1px solid var(--line); }

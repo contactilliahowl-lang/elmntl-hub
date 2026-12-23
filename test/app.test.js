@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../server/db.js';
 import { priceQuote } from '../public/js/quote.js';
+import { splitLines } from '../server/quotes.js';
 
 let server, base, db;
 const filesDir = mkdtempSync(join(tmpdir(), 'hub-files-'));
@@ -417,42 +418,48 @@ test('deleted projects wait in the Trash, count nowhere, and come back whole', a
   assert.equal(db.get('SELECT COUNT(*) AS n FROM projects WHERE id IN (?,?,?)', p.id, sub.id, sub2.id).n, 0);
 });
 
-test('the calculator prices a project, and hides rates that are not for everyone', async () => {
+test('the calculator prices people, and shows what the studio pays only to owners', async () => {
+  const first = { hour: 0, eu: 1.7, usa: 2.5, manager: 10, tax: 7, rush: 25, sells: { [ids.mia]: 30 } };
   assert.equal((await as.mia('GET', '/api/quotes')).status, 403);
-  assert.equal((await as.manager('PUT', '/api/quote-defaults', { hour: 50, buffer: 15, profit: 50, rush: 25, usage: 50, round: 10 })).status, 403);
-  assert.equal((await as.owner('PUT', '/api/quote-defaults', { hour: 50, buffer: 15, profit: 100, rush: 25, usage: 50, round: 10 })).status, 400);
-  ok(await as.owner('PUT', '/api/quote-defaults', { hour: 50, buffer: 15, profit: 50, rush: 25, usage: 50, round: 10 }));
+  assert.equal(ok(await as.owner('GET', '/api/quotes')).defaults.hour, 3200);
+  assert.equal((await as.manager('PUT', '/api/quote-defaults', first)).status, 403);
+  for (const bad of [{ tax: 100 }, { eu: 0 }, { sells: null }]) assert.equal((await as.owner('PUT', '/api/quote-defaults', { ...first, ...bad })).status, 400);
+  assert.equal(ok(await as.owner('PUT', '/api/quote-defaults', first)).hour, 3200); // empty means the usual one
   const { presets } = ok(await as.manager('GET', '/api/quotes'));
-  assert.deepEqual(presets.map((p) => p.name), ['Cinematic', 'Branding']);
-  const cinematic = ok(await as.manager('GET', `/api/quotes/${presets[0].id}`));
+  assert.deepEqual(presets.map((p) => [p.name, p.hours]), [['Cinematic', 14800], ['Branding', 9400]]);
 
-  const { id } = ok(await as.manager('POST', '/api/quotes', { from: cinematic.id }));
-  const q = ok(await as.manager('GET', `/api/quotes/${id}`));
-  assert.equal(q.name, 'Cinematic');
-  assert.ok(q.data.lines.length > 5 && q.data.lines.every((l) => l.rate === 5000));
-  // The same standard price for whoever isn't a member, for every viewer.
-  const rates = (x) => [ids.mia, ids.manager, ids.owner].map((u) => x.people.find((p) => p.id === u).rate);
-  const now = new Date();
-  const hers = ok(await as.mia('GET', `/api/reports/${ids.mia}/${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)).rate;
-  assert.ok(hers > 0 && hers !== 5000);
-  assert.deepEqual(rates(q), [hers, 5000, 5000]);
-  assert.deepEqual(rates(ok(await as.owner('GET', `/api/quotes/${id}`))), [hers, 5000, 5000]);
+  // Hours nobody has yet have a price too.
+  const { id } = ok(await as.manager('POST', '/api/quotes', { from: presets[0].id }));
+  const get = async (who) => ok(await who('GET', `/api/quotes/${id}`));
+  const q = await get(as.manager);
+  assert.deepEqual([q.name, q.data.lines, priceQuote(q.data).work], ['Cinematic', [], 148 * 3200]);
+  const sell = (x, u) => x.people.find((p) => p.id === u).sell;
+  assert.deepEqual([sell(q, ids.mia), sell(q, ids.owner)], [3000, 3200]);
 
-  const line = (name, hours, user, rate) => ({ name, hours, user_id: user, rate });
-  const data = {
-    ...q.data, rush_on: true, rounds: 0,
-    lines: [line('Design', 4000, ids.mia, 1500), line('Direction', 500, ids.owner, 5000)], extras: [{ name: 'Fonts', cents: 5000 }],
-  };
+  // A manager saves without knowing what anyone costs, and can't set it either.
+  const data = { ...q.data, market: 'USA', coef: 2.5, tasks: [], extras: [], lines: [{ user_id: ids.mia, hours: 4000, sell: 3000 }, { user_id: ids.owner, hours: 1000, sell: 4000, rate: 1 }] };
   const put = (who, body) => who('PUT', `/api/quotes/${id}`, { rev: 0, name: 'Launch film', data, ...body });
-  for (const bad of [{ ...data, profit: 95 }, { ...data, rounds: 1.5 }, { ...data, lines: [line('x', -1, null, 1)] }, { ...data, extras: [{ name: 1, cents: 1 }] }, null]) assert.equal((await put(as.manager, { data: bad })).status, 400);
+  const twice = [data.lines[0], data.lines[0]];
+  for (const bad of [{ ...data, tax: 95 }, { ...data, coef: 0 }, { ...data, market: 'Mars' }, { ...data, lines: twice }, { ...data, lines: [{ ...data.lines[0], hours: -1 }] }, { ...data, extras: [{ name: 1, cents: 1 }] }, null]) assert.equal((await put(as.manager, { data: bad })).status, 400);
   assert.equal((await put(as.mia)).status, 403);
   ok(await put(as.manager));
   assert.equal((await put(as.owner)).status, 409); // someone else was faster
-  const priced = (d) => { const t = priceQuote(d); return [t.people, t.buffer, t.base, t.rush, t.price, t.least]; };
-  assert.deepEqual(priced(data), [85000, 12750, 195500, 48875, 249375, 102750]);
-  const more = priceQuote({ ...data, rush_on: false, usage_on: true, rounds: 2 });
-  assert.deepEqual([more.usage, more.revisions, more.price, more.least], [97750, 39100, 337350, 122300]);
-  assert.equal(ok(await as.owner('GET', '/api/quotes')).quotes.find((x) => x.id === id).price, 249375);
+  const seen = JSON.stringify([await get(as.manager), ok(await as.manager('GET', '/api/quotes'))]);
+  assert.ok(!/"(rate|rest_rate|keep)"/.test(seen));
+  const hers = (await get(as.owner)).people.find((p) => p.id === ids.mia).rate;
+  const rates = async () => (await get(as.owner)).data.lines.map((l) => l.rate);
+  assert.ok(hers > 0);
+  assert.equal((await rates())[0], hers);
+  assert.notEqual((await rates())[1], 1);
+
+  // An owner changes what someone costs here, and a manager's next save keeps it.
+  ok(await put(as.owner, { rev: 1, data: { ...data, lines: [{ ...data.lines[0], rate: 1500 }, { ...data.lines[1], rate: 4000 }] } }));
+  ok(await put(as.manager, { rev: 2, data: { ...data, extras: [{ name: 'Fonts', cents: 5000 }], rush_on: true } }));
+  assert.deepEqual(await rates(), [1500, 4000]);
+  const t = priceQuote((await get(as.owner)).data);
+  assert.deepEqual([t.work, t.rush, t.manager, t.price, t.tax, t.people], [400000, 100000, 50000, 555000, 38850, 100000]);
+  assert.equal(t.keep, 555000 - 100000 - 50000 - 5000 - 38850);
+  assert.equal(ok(await as.owner('GET', '/api/quotes')).quotes.find((x) => x.id === id).keep, t.keep);
 
   // A project from it. Its budget waits for an owner.
   const dates = { start: '2037-01-01', end: '2037-01-20' };
@@ -461,20 +468,30 @@ test('the calculator prices a project, and hides rates that are not for everyone
   assert.deepEqual([p.name, p.members.sort()], ['Launch film', [ids.owner, ids.mia].sort()]);
   const budget = async () => ok(await as.owner('GET', '/api/earnings/2037-01')).totals.budget;
   assert.equal(await budget(), 0);
-  assert.equal(ok(await as.manager('GET', `/api/quotes/${id}`)).project.budget, undefined);
+  assert.equal((await get(as.manager)).project.budget, undefined);
   assert.equal((await as.manager('POST', `/api/quotes/${id}/project`, dates)).status, 409);
   assert.equal((await as.manager('POST', `/api/quotes/${id}/budget`)).status, 403);
-  assert.equal(ok(await as.owner('POST', `/api/quotes/${id}/budget`)).project.budget, 249375);
-  assert.equal(await budget(), 249375);
+  assert.equal(ok(await as.owner('POST', `/api/quotes/${id}/budget`)).project.budget, 555000);
+  assert.equal(await budget(), 555000);
 
-  // A preset made of it holds no rates, and starts new ones with today's.
-  const own = ok(await as.manager('POST', '/api/quotes', { from: id, preset: true, name: 'Film' })).id;
-  assert.deepEqual(ok(await as.manager('GET', `/api/quotes/${own}`)).data.lines.map((l) => l.rate), [null, null]);
-  const again = ok(await as.manager('POST', '/api/quotes', { from: own })).id;
-  assert.deepEqual(ok(await as.manager('GET', `/api/quotes/${again}`)).data.lines.map((l) => l.rate), [hers, 5000]);
-  assert.equal((await as.manager('DELETE', `/api/quotes/${cinematic.id}`)).status, 403);
-  for (const x of [own, again, id]) ok(await as.manager('DELETE', `/api/quotes/${x}`));
+  // A preset made of it holds no prices, and starts new ones with today's.
+  const own = ok(await as.owner('POST', '/api/quotes', { from: id, preset: true, name: 'Film' })).id;
+  assert.deepEqual(JSON.parse(db.get('SELECT data FROM quotes WHERE id=?', own).data).lines, [{ user_id: ids.mia, hours: 4000 }, { user_id: ids.owner, hours: 1000 }]);
+  const again = ok(await as.owner('POST', '/api/quotes', { from: own })).id;
+  assert.deepEqual(ok(await as.owner('GET', `/api/quotes/${again}`)).data.lines.map((l) => l.sell), [3000, 3200]);
+  assert.equal((await as.manager('DELETE', `/api/quotes/${presets[0].id}`)).status, 403);
+  for (const x of [own, again, id]) ok(await as.owner('DELETE', `/api/quotes/${x}`));
   assert.equal(ok(await as.manager('GET', `/api/projects/${made}`)).name, 'Launch film');
+});
+
+test('a price comes out as in the studio sheet, and older calculations are carried over', () => {
+  const line = (hours, rate, sell) => ({ user_id: 1, hours, rate, sell });
+  const t = priceQuote({ lines: [line(4000, 4000, 4000), line(1000, 1500, 3000), line(4000, 1200, 3000)], tasks: [], extras: [], hour: 3200, coef: 2.5, manager: 10, tax: 7, rush: 25, rush_on: false });
+  assert.deepEqual([t.people, t.work, t.price, t.manager, t.tax, t.keep], [223000, 775000, 852500, 77500, 59675, 492325]);
+  const old = { lines: [{ name: 'A', hours: 100, user_id: 2, rate: 5 }, { name: 'B', hours: 200, user_id: 2, rate: null }, { name: 'C', hours: 300, user_id: null, rate: null }], extras: [], buffer: 15, usage: 50, rush: 20, rush_on: true };
+  const next = { tasks: [{ name: 'A', hours: 100 }, { name: 'B', hours: 200 }, { name: 'C', hours: 300 }], lines: [{ user_id: 2, hours: 300 }], extras: [], rush: 20, rush_on: true };
+  assert.deepEqual(splitLines(old), next);
+  assert.equal(splitLines(next), next);
 });
 
 test('archived projects keep everything, and sub-items go along', async () => {
