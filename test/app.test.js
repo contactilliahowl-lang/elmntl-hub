@@ -476,7 +476,7 @@ test('the calculator prices people, and shows what the studio pays only to owner
   assert.equal((await as.manager('POST', `/api/quotes/${id}/project`, dates)).status, 409);
   assert.equal((await as.manager('GET', `/api/quotes/${id}/link/${made}`)).status, 403);
   assert.deepEqual(ok(await as.owner('GET', `/api/quotes/${id}/link/${made}`)).budget, { from: 0, to: 505000, monthly: false, same: false });
-  assert.equal(ok(await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: made })).project.changes, false);
+  assert.equal(ok(await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: made, bind: true })).project.changes, false);
   assert.equal(await budget(), 505000);
 
   await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: null });
@@ -510,7 +510,7 @@ test('a calculation puts its numbers into reports and earnings', async () => {
     q = ok(await who('PUT', `/api/quotes/${id}`, { rev: q.rev, name: q.name, data: { ...q.data, ...change } }));
     return q;
   };
-  const link = (project_id, who = as.owner) => who('PUT', `/api/quotes/${id}/link`, { project_id });
+  const link = (project_id, who = as.owner) => who('PUT', `/api/quotes/${id}/link`, { project_id, bind: who === as.owner && !!project_id });
   const row = async (m = month, project = film) => ok(await as.owner('GET', `/api/reports/${ids.mia}/${m}`)).rows.find((r) => r.project_id === project);
   const earned = async (project = film, m = month) => {
     const p = ok(await as.owner('GET', `/api/earnings/${m}`)).projects.find((x) => x.id === project);
@@ -523,6 +523,9 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   // Looking changes nothing. A manager can choose the project, but only an owner puts the numbers in.
   const plan = ok(await as.owner('GET', `/api/quotes/${id}/link/${film}`));
   assert.deepEqual([plan.month, plan.hours.map((x) => [x.from, x.to]), plan.costs.length, plan.budget.to], [month, [[0, 2000]], 2, 107000]);
+  assert.equal((await as.manager('PUT', `/api/quotes/${id}/link`, { project_id: film, bind: true })).status, 403);
+  ok(await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: film })); // chosen, but not bound yet
+  assert.deepEqual([await row(), await earned()], [undefined, [0, 0, 0]]);
   ok(await link(film, as.manager));
   assert.deepEqual([await row(), await earned()], [undefined, [0, 0, 0]]);
   await save({ lines: [line(2100)] });

@@ -970,9 +970,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const { month, hours, costs, budget, paid } = planSend(db, q, projectFor(q, params.project), thisMonth());
     return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to }) => ({ name, from, to })), costs, budget: budget && !budget.same ? budget : null, paid };
   });
-  // Choose its project, or none. An owner's choice also puts the numbers there.
+  // Choose its project, or none. With bind, which only owners can, its numbers go there and follow from then on.
   route('PUT', '/api/quotes/:id/link', 'manager', ({ me, params, body }) => db.tx(() => {
     const q = findQuote(params.id);
+    need(!body.bind || me.role === 'owner', 403, 'Only an owner can put numbers into reports and Earnings.');
     const p = body.project_id === null ? null : projectFor(q, body.project_id);
     if (q.sent && q.project_id !== p?.id) {
       need(me.role === 'owner', 403, 'Its numbers are in reports and Earnings, so only an owner can change the project.');
@@ -980,7 +981,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       db.run('UPDATE quotes SET sent=NULL WHERE id=?', q.id);
     }
     db.run('UPDATE quotes SET project_id=?, name=?, rev=rev+1 WHERE id=?', p?.id ?? null, p && q.name === 'Untitled' ? p.name : q.name, q.id);
-    if (p && me.role === 'owner') send(db, findQuote(q.id), p, thisMonth());
+    if (p && body.bind) send(db, findQuote(q.id), p, thisMonth());
     return quoteCard(me, q.id);
   }));
 

@@ -249,9 +249,9 @@ async function showOne(box, me, id) {
     },
   });
   // ---------- its project ----------
-  const link = async (projectId) => {
+  const link = async (projectId, bind = false) => {
     await queue;
-    q = await api('PUT', `/quotes/${id}/link`, { project_id: projectId });
+    q = await api('PUT', `/quotes/${id}/link`, { project_id: projectId, bind });
     draw();
   };
   // Shows an owner what goes into reports and Earnings, before it does.
@@ -263,23 +263,24 @@ async function showOne(box, me, id) {
     const hrs = (n) => `${num(n / 100)} h`;
     const leaves = q.project?.on && q.project.id !== p.id;
     dialog({
-      title: `Put the numbers in ${p.name}?`,
-      text: `They go into reports and Earnings, ${monthName(plan.month)}. After that, what you change here changes there too.`,
+      title: `Bind calculations to ${p.name}?`,
+      text: `These numbers go into reports and Earnings, ${monthName(plan.month)}. After that, what you change here changes there too.`,
       fields: [
         h('div', { class: 'quote-plan' },
           plan.hours.map((x) => line(x.name, change(x.from, x.to, hrs))),
           plan.costs && line('Extra costs', money(plan.costs.reduce((s, x) => s + x.cents, 0))),
           plan.budget && line(`Budget${plan.budget.monthly ? ' a month' : ''}`, change(plan.budget.from, plan.budget.to, money)),
-          !plan.hours.length && !plan.costs && !plan.budget && h('p', { class: 'muted' }, 'Nothing changes yet.')),
+          !plan.hours.length && !plan.costs && !plan.budget && h('p', { class: 'muted' }, 'Nothing changes yet. The numbers go in as you write them.')),
         plan.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${plan.paid.join(', ')}.`),
         leaves && h('p', { class: 'muted small' }, `The hours and costs it put in ${q.project.name} are removed there. That budget stays.`),
       ].filter(Boolean),
-      action: 'Put in',
-      onsubmit: () => link(p.id),
+      action: 'Bind',
+      onsubmit: () => link(p.id, true),
     });
   };
   const loadProjects = async () => (await api('GET', '/projects')).filter((p) => !p.parent_id && !p.archived).reverse();
-  const pickProject = (p) => { if (p.id !== q.project?.id) attempt(() => (owner ? askLink(p) : link(p.id))); };
+  // Choosing only selects it: the button under the price binds. From a project that has the numbers they move, so that asks first.
+  const pickProject = (p) => { if (p.id !== q.project?.id) attempt(() => (owner && q.project?.on ? askLink(p) : link(p.id))); };
   // The name suggests projects while someone types it. Choosing one takes its name and connects it.
   function nameCell() {
     const cell = textCell({ value: q.name === 'Untitled' ? '' : q.name, key: 'name', label: 'Name', placeholder: q.preset ? 'Preset name' : 'Project or client', maxLength: 200, save: (v) => save(() => { q.name = v || 'Untitled'; }) });
@@ -426,10 +427,11 @@ async function showOne(box, me, id) {
           ],
           q.project ? [
             h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),
-            owner && (q.project.on && !q.project.changes
-              ? h('p', { class: 'muted small' }, t.hours ? `Its numbers are in reports and Earnings, ${monthName(q.project.month)}.` : 'Reports and Earnings keep the last numbers while nobody has hours here.')
-              : t.hours > 0 && h('button', { class: 'btn', onclick: () => attempt(() => askLink(q.project)) }, 'Put the numbers in reports')),
-            owner && q.project.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${q.project.paid.join(', ')}.`),
+            !owner ? h('p', { class: 'muted small' }, 'An owner can bind its numbers to this project.')
+              : !q.project.on ? h('button', { class: 'btn primary', onclick: () => attempt(() => askLink(q.project)) }, 'Bind calculations to this project')
+                : q.project.changes ? h('button', { class: 'btn', onclick: () => attempt(() => askLink(q.project)) }, 'Put the changes in reports')
+                  : h('p', { class: 'muted small' }, t.hours ? `Its numbers are in reports and Earnings, ${monthName(q.project.month)}.` : 'It is bound. Reports and Earnings change once someone has hours here.'),
+            owner && q.project.on && q.project.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${q.project.paid.join(', ')}.`),
           ] : h('button', { class: 'btn primary', onclick: createProject }, 'Create project'))));
   }
 
