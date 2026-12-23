@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../server/db.js';
+import { priceQuote } from '../public/js/quote.js';
 
 let server, base, db;
 const filesDir = mkdtempSync(join(tmpdir(), 'hub-files-'));
@@ -414,6 +415,66 @@ test('deleted projects wait in the Trash, count nowhere, and come back whole', a
   age(30.1);
   await server.emptyTrash();
   assert.equal(db.get('SELECT COUNT(*) AS n FROM projects WHERE id IN (?,?,?)', p.id, sub.id, sub2.id).n, 0);
+});
+
+test('the calculator prices a project, and hides rates that are not for everyone', async () => {
+  assert.equal((await as.mia('GET', '/api/quotes')).status, 403);
+  assert.equal((await as.manager('PUT', '/api/quote-defaults', { hour: 50, buffer: 15, profit: 50, rush: 25, usage: 50, round: 10 })).status, 403);
+  assert.equal((await as.owner('PUT', '/api/quote-defaults', { hour: 50, buffer: 15, profit: 100, rush: 25, usage: 50, round: 10 })).status, 400);
+  ok(await as.owner('PUT', '/api/quote-defaults', { hour: 50, buffer: 15, profit: 50, rush: 25, usage: 50, round: 10 }));
+  const { presets } = ok(await as.manager('GET', '/api/quotes'));
+  assert.deepEqual(presets.map((p) => p.name), ['Cinematic', 'Branding']);
+  const cinematic = ok(await as.manager('GET', `/api/quotes/${presets[0].id}`));
+
+  const { id } = ok(await as.manager('POST', '/api/quotes', { from: cinematic.id }));
+  const q = ok(await as.manager('GET', `/api/quotes/${id}`));
+  assert.equal(q.name, 'Cinematic');
+  assert.ok(q.data.lines.length > 5 && q.data.lines.every((l) => l.rate === 5000));
+  // The same standard price for whoever isn't a member, for every viewer.
+  const rates = (x) => [ids.mia, ids.manager, ids.owner].map((u) => x.people.find((p) => p.id === u).rate);
+  const now = new Date();
+  const hers = ok(await as.mia('GET', `/api/reports/${ids.mia}/${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)).rate;
+  assert.ok(hers > 0 && hers !== 5000);
+  assert.deepEqual(rates(q), [hers, 5000, 5000]);
+  assert.deepEqual(rates(ok(await as.owner('GET', `/api/quotes/${id}`))), [hers, 5000, 5000]);
+
+  const line = (name, hours, user, rate) => ({ name, hours, user_id: user, rate });
+  const data = {
+    ...q.data, rush_on: true, rounds: 0,
+    lines: [line('Design', 4000, ids.mia, 1500), line('Direction', 500, ids.owner, 5000)], extras: [{ name: 'Fonts', cents: 5000 }],
+  };
+  const put = (who, body) => who('PUT', `/api/quotes/${id}`, { rev: 0, name: 'Launch film', data, ...body });
+  for (const bad of [{ ...data, profit: 95 }, { ...data, rounds: 1.5 }, { ...data, lines: [line('x', -1, null, 1)] }, { ...data, extras: [{ name: 1, cents: 1 }] }, null]) assert.equal((await put(as.manager, { data: bad })).status, 400);
+  assert.equal((await put(as.mia)).status, 403);
+  ok(await put(as.manager));
+  assert.equal((await put(as.owner)).status, 409); // someone else was faster
+  const priced = (d) => { const t = priceQuote(d); return [t.people, t.buffer, t.base, t.rush, t.price, t.least]; };
+  assert.deepEqual(priced(data), [85000, 12750, 195500, 48875, 249375, 102750]);
+  const more = priceQuote({ ...data, rush_on: false, usage_on: true, rounds: 2 });
+  assert.deepEqual([more.usage, more.revisions, more.price, more.least], [97750, 39100, 337350, 122300]);
+  assert.equal(ok(await as.owner('GET', '/api/quotes')).quotes.find((x) => x.id === id).price, 249375);
+
+  // A project from it. Its budget waits for an owner.
+  const dates = { start: '2037-01-01', end: '2037-01-20' };
+  const { project: made } = ok(await as.manager('POST', `/api/quotes/${id}/project`, dates));
+  const p = ok(await as.manager('GET', `/api/projects/${made}`));
+  assert.deepEqual([p.name, p.members.sort()], ['Launch film', [ids.owner, ids.mia].sort()]);
+  const budget = async () => ok(await as.owner('GET', '/api/earnings/2037-01')).totals.budget;
+  assert.equal(await budget(), 0);
+  assert.equal(ok(await as.manager('GET', `/api/quotes/${id}`)).project.budget, undefined);
+  assert.equal((await as.manager('POST', `/api/quotes/${id}/project`, dates)).status, 409);
+  assert.equal((await as.manager('POST', `/api/quotes/${id}/budget`)).status, 403);
+  assert.equal(ok(await as.owner('POST', `/api/quotes/${id}/budget`)).project.budget, 249375);
+  assert.equal(await budget(), 249375);
+
+  // A preset made of it holds no rates, and starts new ones with today's.
+  const own = ok(await as.manager('POST', '/api/quotes', { from: id, preset: true, name: 'Film' })).id;
+  assert.deepEqual(ok(await as.manager('GET', `/api/quotes/${own}`)).data.lines.map((l) => l.rate), [null, null]);
+  const again = ok(await as.manager('POST', '/api/quotes', { from: own })).id;
+  assert.deepEqual(ok(await as.manager('GET', `/api/quotes/${again}`)).data.lines.map((l) => l.rate), [hers, 5000]);
+  assert.equal((await as.manager('DELETE', `/api/quotes/${cinematic.id}`)).status, 403);
+  for (const x of [own, again, id]) ok(await as.manager('DELETE', `/api/quotes/${x}`));
+  assert.equal(ok(await as.manager('GET', `/api/projects/${made}`)).name, 'Launch film');
 });
 
 test('archived projects keep everything, and sub-items go along', async () => {

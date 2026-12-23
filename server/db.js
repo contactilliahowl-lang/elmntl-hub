@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { notesToBody } from './card.js';
+import { PRESETS } from './quotes.js';
 
 // Money is stored in cents and hours in hundredths, so sums never drift.
 const SCHEMA = `
@@ -198,7 +199,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 18) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 19) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -343,6 +344,30 @@ export function openDb(file, { beforeUpgrade } = {}) {
       ALTER TABLE projects ADD COLUMN trashed TEXT;
       ALTER TABLE projects ADD COLUMN trashed_by INTEGER REFERENCES users(id);
       PRAGMA user_version = 18; COMMIT;`);
+  }
+  // Version 19: the price calculator. data is a calculation as in quotes.js. A preset is one that new ones are copied from.
+  if (version < 19) {
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE quotes (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          preset INTEGER NOT NULL DEFAULT 0,
+          data TEXT NOT NULL,
+          rev INTEGER NOT NULL DEFAULT 0,
+          project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+          by_id INTEGER REFERENCES users(id),
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE quote_defaults (id INTEGER PRIMARY KEY CHECK (id=1), data TEXT NOT NULL);`);
+      const put = db.prepare('INSERT INTO quotes (name, preset, data, created_at) VALUES (?,1,?,?)');
+      for (const [name, data] of Object.entries(PRESETS)) put.run(name, JSON.stringify(data), new Date().toISOString());
+      db.exec('PRAGMA user_version = 19; COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
   }
   // Everything except what is in the Trash. A sub-item is there too when its project is. Read projects from here.
   db.exec(`CREATE TEMP VIEW live_projects AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL

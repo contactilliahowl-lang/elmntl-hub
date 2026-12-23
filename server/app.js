@@ -7,7 +7,10 @@ import {
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
-import { buildEarnings, buildReport, earningMonths, listSubscriptions, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
+import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
+
+import { cleanQuote, FIRST_DEFAULTS, LIMITS } from './quotes.js';
+import { priceQuote } from '../public/js/quote.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -837,6 +840,113 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     forgetComment(`report_comments ${c.id}`);
     return report(me, findUser(c.report_user), c.month);
   });
+
+  // ---------- price calculator ----------
+  // Leads and managers use it too, but may not know each other's or an owner's rate. For those people it always
+  // takes the hour price an owner set, also when an owner looks, so a price is the same for everyone.
+  const quoteDefaults = () => ({ ...FIRST_DEFAULTS, ...JSON.parse(db.get('SELECT data FROM quote_defaults')?.data ?? '{}') });
+  const hourOf = (u, hour) => (u.role === 'member' ? rateFor(db, u.id, thisMonth()) : hour) || null;
+  const findQuote = (id) => {
+    const q = db.get('SELECT * FROM quotes WHERE id=?', Number(id) || 0);
+    need(q, 404, 'That calculation was not found.');
+    // A preset has no percentages of its own: they come from the defaults.
+    const { hour: _, ...percents } = quoteDefaults();
+    return { ...q, preset: !!q.preset, data: { ...percents, rush_on: false, usage_on: false, rounds: 0, ...JSON.parse(q.data) } };
+  };
+  const quoteProject = (q) => (q.project_id && db.get('SELECT * FROM live_projects WHERE id=?', q.project_id)) || null;
+  const canDeleteQuote = (me, q) => me.role === 'owner' || q.by_id === me.id;
+  const quoteCard = (me, id) => {
+    const { by_id: _, project_id: __, ...q } = findQuote(id);
+    const p = quoteProject(findQuote(id));
+    const { hour } = quoteDefaults();
+    return {
+      ...q, hour, can_delete: canDeleteQuote(me, findQuote(id)),
+      project: p && { id: p.id, name: p.name, icon: p.icon, ...(me.role === 'owner' ? { budget: isMonthly(p.id) ? null : p.budget } : {}) },
+      people: db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE').map((u) => ({ id: u.id, name: u.name, active: !!u.active, rate: hourOf(u, hour) })),
+    };
+  };
+  const setBudget = (q, p) => {
+    const { price } = priceQuote(q.data);
+    if (!isMonthly(p.id)) { db.run('UPDATE projects SET budget=? WHERE id=?', price, p.id); return; }
+    const [first, last] = [p.start.slice(0, 7), p.end.slice(0, 7)];
+    const now = thisMonth();
+    setMonthlyBudget(db, p, now < first ? first : now > last ? last : now, price);
+  };
+
+  route('GET', '/api/quotes', 'manager', () => {
+    const all = db.all('SELECT q.id, u.name AS by_name FROM quotes q LEFT JOIN users u ON u.id=q.by_id ORDER BY q.id DESC').map(({ id, by_name }) => {
+      const q = findQuote(id);
+      const p = quoteProject(q);
+      const { price, hours } = priceQuote(q.data);
+      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, hours, price, project: p && { id: p.id, name: p.name, icon: p.icon } };
+    });
+    return {
+      quotes: all.filter((q) => !q.preset), defaults: quoteDefaults(),
+      presets: all.filter((q) => q.preset).map(({ price: _, ...q }) => q).reverse(),
+    };
+  });
+  route('GET', '/api/quotes/:id', 'manager', ({ me, params }) => quoteCard(me, params.id));
+  // from: a preset to start with. With preset: a calculation to make a preset of.
+  route('POST', '/api/quotes', 'manager', ({ me, body }) => {
+    const { hour, ...percents } = quoteDefaults();
+    let name = 'Untitled';
+    let data = { lines: [{ name: '', hours: 0, user_id: null, rate: hour || null }], extras: [], ...percents, rush_on: false, usage_on: false, rounds: 0 };
+    if (body.from) {
+      const from = findQuote(body.from);
+      need(from.preset !== !!body.preset, 400, 'Choose a preset to start with.');
+      name = body.preset ? text(body.name, 'Name') : from.name;
+      const { lines, extras } = from.data;
+      if (body.preset) data = { lines: lines.map((l) => ({ ...l, rate: l.user_id || l.rate === hour ? null : l.rate })), extras };
+      else {
+        const rate = (l) => { const u = l.user_id && db.get('SELECT * FROM users WHERE id=?', l.user_id); return l.rate ?? (u ? hourOf(u, hour) : hour || null); };
+        data = { ...from.data, lines: lines.map((l) => ({ ...l, rate: rate(l) })) };
+      }
+    } else need(!body.preset, 400, 'Choose what to make a preset of.');
+    return { id: Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at) VALUES (?,?,?,?,?)',
+      name, Number(!!body.preset), JSON.stringify(data), me.id, new Date().toISOString()).lastInsertRowid) };
+  });
+  route('PUT', '/api/quotes/:id', 'manager', ({ me, params, body }) => {
+    const q = findQuote(params.id);
+    need(body.rev === q.rev, 409, 'Someone else just changed this. It shows the newest numbers now, so please make your change again.');
+    const clean = cleanQuote(body.data);
+    need(clean, 400, 'One of the numbers is not valid.');
+    for (const l of clean.lines) if (l.user_id) findUser(l.user_id);
+    const { lines, extras } = clean;
+    db.run('UPDATE quotes SET name=?, data=?, rev=rev+1 WHERE id=?', freeText(body.name, 'Name', 200).trim() || 'Untitled', JSON.stringify(q.preset ? { lines, extras } : clean), q.id);
+    return quoteCard(me, q.id);
+  });
+  route('DELETE', '/api/quotes/:id', 'manager', ({ me, params }) => {
+    const q = findQuote(params.id);
+    need(canDeleteQuote(me, q), 403, 'Only an owner or the person who made it can delete it.');
+    db.run('DELETE FROM quotes WHERE id=?', q.id);
+    return { ok: true };
+  });
+  route('PUT', '/api/quote-defaults', 'owner', ({ body }) => {
+    const next = { hour: money(body.hour, 'Hour price') };
+    for (const [k, max] of Object.entries(LIMITS)) next[k] = toHundredths(body[k], 'Each percentage', max) / 100;
+    db.run('INSERT INTO quote_defaults VALUES (1,?) ON CONFLICT (id) DO UPDATE SET data=excluded.data', JSON.stringify(next));
+    return next;
+  });
+  // The people in the calculation become its makers. Only an owner's click sets the budget.
+  route('POST', '/api/quotes/:id/project', 'manager', ({ me, params, body }) => db.tx(() => {
+    const q = findQuote(params.id);
+    need(!q.preset, 400, 'Start a calculation from this preset first.');
+    need(!quoteProject(q), 409, 'This calculation already has a project.');
+    const [start, end] = [day(body.start, 'Start date'), day(body.end, 'End date')];
+    need(end >= start, 400, 'The end date is before the start date.');
+    const id = Number(db.run("INSERT INTO projects (name, stage, start, end) VALUES (?,'not_started',?,?)", q.name, start, end).lastInsertRowid);
+    saveMembers(id, q.data.lines.map((l) => l.user_id).filter((u) => u && findUser(u).active));
+    db.run('UPDATE quotes SET project_id=? WHERE id=?', id, q.id);
+    if (me.role === 'owner') setBudget(q, findProject(id));
+    return { project: id };
+  }));
+  route('POST', '/api/quotes/:id/budget', 'owner', ({ me, params }) => db.tx(() => {
+    const q = findQuote(params.id);
+    const p = quoteProject(q);
+    need(p, 409, 'This calculation has no project yet.');
+    setBudget(q, p);
+    return quoteCard(me, q.id);
+  }));
 
   // ---------- earnings ----------
   route('GET', '/api/earnings/months', 'owner', () => earningMonths(db));

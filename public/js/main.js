@@ -3,6 +3,7 @@ import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
 import { showMySubs, showSubs } from './subs.js';
+import { showCalculator } from './calculator.js';
 import { openSettings } from './settings.js';
 import { showMentions } from './mentions.js';
 import { spotlight } from './tags.js';
@@ -18,6 +19,7 @@ const PAGES = {
   subscriptions: { label: 'Studio subscriptions', group: 'Studio', roles: ['owner'], show: showSubs },
   reports: { label: 'Reports', group: 'Studio', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
   earnings: { label: 'Earnings', group: 'Studio', roles: ['owner'], show: showEarnings },
+  calculator: { label: 'Calculator', group: 'Studio', roles: ['lead', 'manager', 'owner'], show: showCalculator },
   'my-subscriptions': { label: 'Personal subscriptions', group: 'Personal', roles: ['member', 'lead', 'manager', 'owner'], show: showMySubs },
 };
 
