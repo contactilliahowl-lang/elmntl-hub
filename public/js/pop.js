@@ -58,11 +58,12 @@ const OLD = {
   '🤖': 'bot:blue', '💀': 'skull:grey', '👑': 'crown:yellow', '🏆': 'cup:yellow', '⚡': 'bolt:yellow', '🌊': 'water:blue', '🍩': 'donut:pink', '🧩': 'puzzle:green',
   '📦': 'box:brown', '💵': 'cash:green', '🛒': 'cart:grey', '👕': 'shirt:blue', '🎤': 'microphone:grey', '📱': 'phone:grey', '💻': 'laptop:grey', '🌐': 'globe:blue',
 };
+// Nothing where no icon was picked.
 export function pageIcon(value) {
   if (value.startsWith('f:')) return h('img', { class: 'solar own', src: photoUrl(value.slice(2)), alt: '', draggable: false }); // a picture of their own
   const [name, color] = (value.startsWith('e:') ? OLD[value.slice(2)] || '' : value.slice(2)).split(':');
   if (Object.hasOwn(SOLAR, name) && COLORS[color]) return svg(SOLAR[name], 24, `class="solar" color="${COLORS[color]}"`);
-  return icon('file');
+  return null;
 }
 
 // Puts a pop-up under (or, without room, over) a place on the screen.

@@ -488,7 +488,7 @@ export async function showTimeline(box, { me, args }) {
     r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${up && !p.parent_id ? 'of-client' : ''} ${depth > 1 ? 'deep' : ''} ${archived ? 'archived' : ''}`, data: { depth: String(depth) }, oncontextmenu: (e) => rightClick(e, p) },
       h('div', { class: `tl-name s-${p.stage}`, onpointerdown: canMove && ((e) => startLift(e, p, r)) },
         canMove && h('i', { class: 'row-grip', title: 'Drag to move', 'aria-hidden': 'true' }, icon('grip')), toggle,
-        h('span', { class: 'row-icon' }, client ? clientMark(p) : pageIcon(p.icon)),
+        (client || p.icon) && h('span', { class: 'row-icon' }, client ? clientMark(p) : pageIcon(p.icon)),
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
         p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments)),
         canEdit && !p.parent_id && !client && h('button', {

@@ -344,9 +344,9 @@ a.hub-title:hover { color: var(--accent); }
 .hub-table td input.num:hover { background: #ffffff0a; }
 .hub-table td input.num:focus { border-color: var(--accent); background: var(--bg); outline: 0; }
 .hub-table tfoot td { height: 34px; border: 0; }
-.value input.num { width: 90px; height: 26px; border-color: transparent; background: none; padding: 0 4px; margin-left: -4px; text-align: left; }
-.value input.num:hover { background: #ffffff0e; }
-.value input.num:focus { border-color: var(--accent); outline: 0; }
+.value > input.num { width: 90px; height: 26px; border-color: transparent; background: none; padding: 0 4px; margin-left: -4px; text-align: left; }
+.value > input.num:hover { background: #ffffff0e; }
+.value > input.num:focus { border-color: var(--accent); outline: 0; }
 .work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 30px; }
 .work-title { margin: 0; font-size: 20px; font-weight: 500; line-height: 26px; }
 .work-head { display: flex; align-items: center; gap: 9px; min-height: 30px; color: inherit; font-weight: 500; }
@@ -1139,7 +1139,6 @@ dialog > * + * { margin-top: 12px; }
 }
 @media (max-width: 760px) {
   :root { --name-w: 150px; }
-  .row-icon:has(.ico) { display: none; }
   .row-icon { margin: 0 2px 0 0; }
   .to-archive { display: none; }
   .shell { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0; }

@@ -122,7 +122,7 @@ async function showOne(box, me, id, month) {
           h('td', {}, h('button', {
             class: 'month-name', 'aria-expanded': String(m.month === month), title: monthName(m.month), data: { key: m.month },
             onclick: (e) => { e.stopPropagation(); open(m.month); },
-          }, icon('file'), h('span', { class: 'grow' }, reportName(m.month)),
+          }, h('span', { class: 'grow' }, reportName(m.month)),
           h('span', { class: 'open-tag', 'aria-hidden': 'true' }, m.month === month ? 'CLOSE' : 'OPEN'))),
           h('td', {}, paidPill(m.paid)),
           h('td', { class: 'num' }, m.total ? money(m.total) : h('span', { class: 'muted' }, '–')))))),

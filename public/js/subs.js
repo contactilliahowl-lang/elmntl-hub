@@ -89,7 +89,7 @@ async function subsPage(box, { url, title, table, about, gone }) {
       h('div', { class: 'subs-wrap' }, sizable(table, h('table', { class: 'tasks subs' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Every'), h('th', {}, 'Start date'), h('th', {}, 'Renews'), h('th', {}, 'Last month'))),
         h('tbody', {}, list.map((s) => h('tr', { class: counts(s) ? '' : 'later', oncontextmenu: (e) => rightClick(e, s) },
-          h('td', {}, h('div', { class: 'task-name' }, icon('file'),
+          h('td', {}, h('div', { class: 'task-name' },
             textCell({ value: s.name, key: `n${s.id}`, label: 'Subscription name', placeholder: 'Name', maxLength: 200, save: (v) => change('PATCH', `/${s.id}`, { name: v }) }),
             h('button', { class: 'tool', title: 'Delete', 'aria-label': `Delete ${label(s)}`, onclick: () => remove(s) }, icon('trash')))),
           h('td', { class: 'num', title: 'A new price counts from this month on' }, moneyCell({

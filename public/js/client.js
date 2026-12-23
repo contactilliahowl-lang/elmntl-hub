@@ -180,7 +180,7 @@ export async function showClient(box, { me, args }) {
     const seen = (m) => h('button', { class: 'month-name', 'aria-label': `Report text of ${monthName(m.month)}`, onclick: (e) => { e.stopPropagation(); openReport(m.month); } },
       icon('note'), !m.id || (!m.first && m.team_only) ? h('span', { class: 'muted' }, canEdit ? 'Write' : 'Not written yet') : m.team_only ? 'Team only' : 'Client sees it');
     const monthRow = (m) => h('tr', { onclick: () => openMonth(m.month) },
-      h('td', {}, h('button', { class: 'month-name', data: { key: m.month } }, icon('file'), h('span', {}, monthName(m.month)), m.first && h('span', { class: 'cut muted' }, m.first))),
+      h('td', {}, h('button', { class: 'month-name', data: { key: m.month } }, h('span', {}, monthName(m.month)), m.first && h('span', { class: 'cut muted' }, m.first))),
       h('td', { class: 'hub-extra' }, seen(m)), h('td', { class: 'num' }, hours(m.hours)), h('td', { class: 'num hub-extra' }, hours(m.meetings)),
       owner && [h('td', { class: 'num' }, cents(m.money.budget)), h('td', { class: 'num' }, cents(m.money.profit))]);
     const reports = () => [
