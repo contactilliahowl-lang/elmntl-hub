@@ -586,41 +586,44 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   });
 
   // ---------- subscriptions ----------
-  route('GET', '/api/subscriptions', 'owner', () => listSubscriptions(db, thisMonth()));
-  route('POST', '/api/subscriptions', 'owner', () => (
-    { id: Number(db.run('INSERT INTO subscriptions (start) VALUES (?)', thisMonth()).lastInsertRowid) }));
-  route('PATCH', '/api/subscriptions/:id', 'owner', ({ params, body }) => db.tx(() => {
-    const s = db.get('SELECT * FROM subscriptions WHERE id=?', Number(params.id) || 0);
-    need(s, 404, 'That subscription was not found.');
-    if ('name' in body) s.name = freeText(body.name, 'Name', 200).trim();
-    if ('start' in body) { // a date, or only a month when the day isn't known
-      const exact = String(body.start).length > 7;
-      s.start = exact ? day(body.start, 'Start date').slice(0, 7) : month(body.start);
-      s.day = exact ? Number(body.start.slice(8)) : null;
-    }
-    if ('every' in body) s.every = oneOf(body.every, [1, 3, 4, 6, 12], 'renewal');
-    if ('end' in body) s.end = body.end === null ? null : month(body.end);
-    need(/^20/.test(s.start), 400, 'That month is not valid.');
-    need(!s.end || s.end >= s.start, 400, 'The last month is before the first month.');
-    db.run('UPDATE subscriptions SET name=?, start=?, day=?, every=?, end=? WHERE id=?', s.name, s.start, s.day, s.every, s.end, s.id);
-    if ('start' in body) db.run('DELETE FROM subscription_renewals WHERE subscription_id=? AND date<?', s.id, body.start);
-    if ('renews' in body) { // null: count from the start date again
-      if (body.renews === null) db.run('DELETE FROM subscription_renewals WHERE subscription_id=?', s.id);
-      else {
-        const date = day(body.renews, 'Renewal date');
-        need(date >= todayHere(), 400, 'Choose today or a later day.');
-        need(date.slice(0, 7) >= s.start && (!s.day || date >= `${s.start}-${String(s.day).padStart(2, '0')}`), 400, 'It cannot renew before its start date.');
-        need(!s.end || date.slice(0, 7) <= s.end, 400, 'That is after its last month.');
-        db.run('INSERT OR REPLACE INTO subscription_renewals VALUES (?,?,?)', s.id, todayHere(), date);
+  // The studio's are for owners. Everyone also has a list of their own that nobody else can open.
+  for (const [url, access, whose, kind] of [['/api/subscriptions', 'owner', () => null], ['/api/my/subscriptions', 'member', (me) => me.id, 'quiet']]) {
+    route('GET', url, access, ({ me }) => listSubscriptions(db, thisMonth(), whose(me)));
+    route('POST', url, access, ({ me }) => (
+      { id: Number(db.run('INSERT INTO subscriptions (start, user_id) VALUES (?,?)', thisMonth(), whose(me)).lastInsertRowid) }), kind);
+    route('PATCH', `${url}/:id`, access, ({ me, params, body }) => db.tx(() => {
+      const s = db.get('SELECT * FROM subscriptions WHERE id=? AND user_id IS ?', Number(params.id) || 0, whose(me));
+      need(s, 404, 'That subscription was not found.');
+      if ('name' in body) s.name = freeText(body.name, 'Name', 200).trim();
+      if ('start' in body) { // a date, or only a month when the day isn't known
+        const exact = String(body.start).length > 7;
+        s.start = exact ? day(body.start, 'Start date').slice(0, 7) : month(body.start);
+        s.day = exact ? Number(body.start.slice(8)) : null;
       }
-    }
-    if ('price' in body) setSubscriptionPrice(db, s, thisMonth(), money(body.price, 'Price'));
-    return { ok: true };
-  }));
-  route('DELETE', '/api/subscriptions/:id', 'owner', ({ params }) => {
-    need(db.run('DELETE FROM subscriptions WHERE id=?', Number(params.id) || 0).changes, 404, 'That subscription was not found.');
-    return { ok: true };
-  });
+      if ('every' in body) s.every = oneOf(body.every, [1, 3, 4, 6, 12], 'renewal');
+      if ('end' in body) s.end = body.end === null ? null : month(body.end);
+      need(/^20/.test(s.start), 400, 'That month is not valid.');
+      need(!s.end || s.end >= s.start, 400, 'The last month is before the first month.');
+      db.run('UPDATE subscriptions SET name=?, start=?, day=?, every=?, end=? WHERE id=?', s.name, s.start, s.day, s.every, s.end, s.id);
+      if ('start' in body) db.run('DELETE FROM subscription_renewals WHERE subscription_id=? AND date<?', s.id, body.start);
+      if ('renews' in body) { // null: count from the start date again
+        if (body.renews === null) db.run('DELETE FROM subscription_renewals WHERE subscription_id=?', s.id);
+        else {
+          const date = day(body.renews, 'Renewal date');
+          need(date >= todayHere(), 400, 'Choose today or a later day.');
+          need(date.slice(0, 7) >= s.start && (!s.day || date >= `${s.start}-${String(s.day).padStart(2, '0')}`), 400, 'It cannot renew before its start date.');
+          need(!s.end || date.slice(0, 7) <= s.end, 400, 'That is after its last month.');
+          db.run('INSERT OR REPLACE INTO subscription_renewals VALUES (?,?,?)', s.id, todayHere(), date);
+        }
+      }
+      if ('price' in body) setSubscriptionPrice(db, s, thisMonth(), money(body.price, 'Price'));
+      return { ok: true };
+    }), kind);
+    route('DELETE', `${url}/:id`, access, ({ me, params }) => {
+      need(db.run('DELETE FROM subscriptions WHERE id=? AND user_id IS ?', Number(params.id) || 0, whose(me)).changes, 404, 'That subscription was not found.');
+      return { ok: true };
+    }, kind);
+  }
 
   // ---------- reports ----------
   route('GET', '/api/payroll/:month', 'member', ({ me, params }) =>

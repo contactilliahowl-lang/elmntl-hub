@@ -174,10 +174,11 @@ const studioCosts = (db) => db.all(`SELECT c.*, u.name AS user_name FROM costs c
   WHERE c.cents>0 AND c.project_id IS NULL ORDER BY c.month DESC, c.id DESC`);
 
 // ---------- subscriptions ----------
-function subscriptionsWithPrices(db) {
+// Without a userId these are the studio's. People's own never count in any report or in Earnings.
+function subscriptionsWithPrices(db, userId = null) {
   const prices = Map.groupBy(db.all('SELECT * FROM subscription_prices ORDER BY from_month'), (p) => p.subscription_id);
   const renewals = Map.groupBy(db.all('SELECT * FROM subscription_renewals ORDER BY set_on'), (r) => r.subscription_id);
-  return db.all('SELECT * FROM subscriptions ORDER BY id').map((s) => {
+  return db.all('SELECT * FROM subscriptions WHERE user_id IS ? ORDER BY id', userId).map(({ user_id: _, ...s }) => {
     const own = prices.get(s.id) || [];
     return { ...s, renewals: renewals.get(s.id) || [], priceIn: (month) => own.findLast((p) => p.from_month <= month)?.cents ?? 0 };
   });
@@ -188,11 +189,11 @@ const onDay = (month, day) => {
   const [y, m] = month.split('-').map(Number);
   return `${month}-${String(Math.min(day, new Date(Date.UTC(y, m, 0)).getUTCDate())).padStart(2, '0')}`;
 };
-// It is paid in its first month and then every so many months, each time in full. A renewal date someone
+// It counts once it has a start date. It is paid in its first month and then every so many months, each time in full. A renewal date someone
 // chose starts the counting anew. What was paid before the day it was chosen stays as it was.
 const paidIn = (s, month) => {
-  if (month < s.start || (s.end && month > s.end)) return false;
-  const turns = [{ month: s.start, day: s.day ?? 1 }, ...s.renewals.map((r) => ({ month: r.date.slice(0, 7), day: Number(r.date.slice(8)) }))];
+  if (!s.day || month < s.start || (s.end && month > s.end)) return false;
+  const turns = [{ month: s.start, day: s.day }, ...s.renewals.map((r) => ({ month: r.date.slice(0, 7), day: Number(r.date.slice(8)) }))];
   return turns.some((t, i) => {
     if (month < t.month || (monthCount(month) - monthCount(t.month)) % s.every) return false;
     const next = s.renewals[i];
@@ -203,7 +204,7 @@ const subscriptionsIn = (subs, month) => subs.filter((s) => paidIn(s, month)).re
 // The month whose price is shown and changed: this one, or the nearest in which it is paid.
 const priceMonth = (s, now) => (now < s.start ? s.start : s.end && now > s.end ? s.end : now);
 
-export const listSubscriptions = (db, now) => subscriptionsWithPrices(db)
+export const listSubscriptions = (db, now, userId = null) => subscriptionsWithPrices(db, userId)
   .map(({ priceIn, renewals, ...s }) => ({ ...s, renews: renewals.at(-1)?.date ?? null, paid: paidIn({ ...s, renewals }, now), cents: priceIn(priceMonth(s, now)) }))
   .sort((a, b) => Number(!!a.end && a.end < now) - Number(!!b.end && b.end < now));
 

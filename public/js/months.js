@@ -135,15 +135,17 @@ export function chooseMonth(anchor, { months, name, pick, extra, hint }) {
 
 // Lets people drag the column edges of a table. The widths are kept in this browser under name.
 // A double click on an edge puts all columns back.
+// fit: the table is always as wide as its place, so a column takes its width from the next one.
 const NARROWEST = 50;
 const onScreen = new Map(); // name -> sets the widths of the table that is on the page now
-export function sizable(name, table) {
+export function sizable(name, table, { fit } = {}) {
   const key = `columns:${name}`;
   const heads = [...table.tHead.rows[0].cells];
   const use = (widths) => {
     table.classList.toggle('sized', !!widths);
-    heads.forEach((th, i) => { th.style.width = widths ? `${widths[i]}px` : ''; });
-    table.style.width = widths ? `${widths.reduce((sum, w) => sum + w, 0)}px` : '';
+    const all = widths?.reduce((sum, w) => sum + w, 0);
+    heads.forEach((th, i) => { th.style.width = !widths ? '' : fit ? `${widths[i] / all * 100}%` : `${widths[i]}px`; });
+    table.style.width = widths && !fit ? `${all}px` : '';
   };
   onScreen.set(name, use);
   // The page can be drawn again in the middle of a drag, so this never holds on to one table.
@@ -154,6 +156,7 @@ export function sizable(name, table) {
     if (Array.isArray(saved) && saved.length === heads.length && saved.every((w) => w >= NARROWEST && w < 5000)) use(saved);
   } catch { /* nothing usable was kept */ }
   heads.forEach((th, i) => {
+    if (fit && i === heads.length - 1) return; // nothing after it to take from
     const edge = h('span', { class: 'col-edge', title: 'Drag to change the width. Double-click to reset.' });
     edge.addEventListener('dblclick', () => { show(null); keep(null); });
     edge.addEventListener('pointerdown', (e) => {
@@ -162,9 +165,10 @@ export function sizable(name, table) {
       const start = heads.map((x) => Math.max(NARROWEST, Math.round(x.getBoundingClientRect().width)));
       let widths = null;
       const move = (ev) => {
-        const by = Math.round(ev.clientX - e.clientX);
+        let by = Math.round(ev.clientX - e.clientX);
         if (!widths && Math.abs(by) < 3) return; // only a click
-        widths = start.map((w, n) => (n === i ? Math.min(4000, Math.max(NARROWEST, w + by)) : w));
+        if (fit) by = Math.max(NARROWEST - start[i], Math.min(start[i + 1] - NARROWEST, by));
+        widths = start.map((w, n) => (fit && n === i + 1 ? w - by : n === i ? Math.min(4000, Math.max(NARROWEST, w + by)) : w));
         show(widths);
       };
       const stop = () => {

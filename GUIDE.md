@@ -45,12 +45,14 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 - A tagged project appears in a person's report in every month it runs. Being tagged on a subtask counts too.
 - Price = hours x that month's rate. A new rate applies from the month you set it, onward.
 - Marking a month as paid locks its hours, rate and payment method. An owner can unlock it.
+- A subscription counts once it has a start date. The studio's count in Earnings. The ones at **My subscriptions** are seen only by the person who added them and count nowhere.
 - Profit = budget - people - extra costs. A project counts in the period it ends.
 
 | | Member | Lead, Manager | Owner |
 |---|---|---|---|
 | See the timeline and own report | yes | yes | yes |
 | Edit projects | | yes | yes |
+| Keep a private list of own subscriptions | yes | yes | yes |
 | Comment on projects, tag people, tick to-dos | yes | yes | yes |
 | See and set budgets | | | yes |
 | Edit members' hours, rates, extras | | yes | yes |

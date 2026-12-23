@@ -2,7 +2,7 @@ import { PAGE, api, attempt, avatar, dialog, field, h, thisMonth, toast } from '
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
-import { showSubs } from './subs.js';
+import { showMySubs, showSubs } from './subs.js';
 import { showTeam } from './team.js';
 import { showMentions } from './mentions.js';
 import { spotlight } from './tags.js';
@@ -17,6 +17,7 @@ const PAGES = {
   reports: { label: 'Reports', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
   earnings: { label: 'Earnings', roles: ['owner'], show: showEarnings },
   subscriptions: { label: 'Subscriptions', roles: ['owner'], show: showSubs },
+  'my-subscriptions': { label: 'My subscriptions', roles: ['member', 'lead', 'manager', 'owner'], show: showMySubs },
   team: { label: 'Team', roles: ['owner'], show: showTeam },
 };
 
