@@ -8,8 +8,8 @@ export const BLOCKS = [
 ];
 export const LISTS = ['ul', 'ol', 'todo'];
 export const DEEPEST = 4;
-// Lines that are one piece and hold no letters: a row of photos, a divider.
-export const solid = (b) => !!b?.p || b?.t === 'hr';
+// Lines that are one piece and hold no letters: a row of photos, a divider, a page.
+export const solid = (b) => !!b?.p || b?.t === 'hr' || b?.t === 'page';
 export const COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 export const MARKS = ['b', 'i', 'u', 's', 'c', 'a', 'o', 'k', 'g', 'm'];
 const KEYS = MARKS;

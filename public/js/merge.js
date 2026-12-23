@@ -5,7 +5,7 @@ import { MARKS, lengthOf, solid, textOf } from './text.js';
 const MAX_STEPS = 800; // past this many differences, the changed part is taken as rewritten
 
 // A row of photos is one piece that is only ever kept, added or taken out whole. It holds no letters.
-const rowId = (type) => (type.p ? `photos ${type.p.map((x) => x.f).join(' ')}` : type.t === 'hr' ? 'divider' : null);
+const rowId = (type) => (type.p ? `photos ${type.p.map((x) => x.f).join(' ')}` : type.t === 'hr' ? 'divider' : type.t === 'page' ? `page ${type.id}` : null);
 
 const whole = (blocks) => (blocks.length ? blocks : [{ t: 'p', s: [] }]);
 function toTokens(blocks) {

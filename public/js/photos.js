@@ -1,12 +1,9 @@
 // Photos in the page text. A row is a block { t: 'photos', s: [], p: [{ f: file, w, h }] } with up to three side by side.
-import { PAGE, fadeOut, h } from './util.js';
+import { PAGE, fadeOut, h, photoUrl } from './util.js';
 import { icon } from './pop.js';
 
 export const IN_ROW = 3;
 const GAP = 8;
-let source = '/api/photos/';
-export const photosFrom = (path) => { source = path; }; // a client's link has its own
-const address = (photo) => source + photo.f;
 
 export const isPhoto = (file) => file.type.startsWith('image/') && !file.type.includes('svg');
 export const readRow = (json) => {
@@ -36,7 +33,7 @@ export function drawRow(b, edit) {
   return h('div', { class: 'b b-photos', data: { t: 'photos', p: JSON.stringify(b.p), ...(b.f ? { f: '1' } : {}) } },
     h('div', { class: 'photo-row', contentEditable: 'false', style: { maxWidth: `${Math.round(most)}px` } },
       b.p.map((x) => h('div', { class: 'photo', draggable: !!edit, style: { flex: `${x.w / x.h} 1 0`, aspectRatio: `${x.w} / ${x.h}` } },
-        h('img', { src: address(x), alt: 'Photo' }),
+        h('img', { src: photoUrl(x.f), alt: 'Photo' }),
         edit && h('button', { type: 'button', class: 'photo-tool', title: 'Remove', 'aria-label': 'Remove photo', data: { act: 'remove' } }, icon('close')))),
       edit && b.p.length < IN_ROW && h('button', { type: 'button', class: 'photo-tool photo-add', title: 'Add a photo next to it', 'aria-label': 'Add a photo to this row', data: { act: 'add' } }, icon('plus'))));
 }

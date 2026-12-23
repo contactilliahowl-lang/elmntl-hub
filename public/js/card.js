@@ -1,41 +1,61 @@
-// The project card: opens over the page, like a page in Notion.
-import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fadeOut, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
+// The project card: opens over the page, like a page in Notion. A client's main page and the pages inside it are drawn by the same code,
+// but in the page itself (into) instead of over it.
+import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, fadeOut, fromDayNumber, h, num, numberInput, photoUrl, showDate, stagePill, swap, toast, today } from './util.js';
 import { closePop, icon, pageIcon, pickIcon, pop, popIsOpen } from './pop.js';
-import { asLink, createAssets, shortLink } from './assets.js';
-import { clientMark } from './client.js';
+import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
+import { clientColor, clientMark } from './client.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
 import { createTalk } from './talk.js';
 import { isPhoto, savePhoto } from './photos.js';
-import { askDelete, copyLink, offerUndo, replaced } from './project.js';
+import { addressOf, askDelete, copyLink, offerUndo, replaced } from './project.js';
+import { makePage, newPageRow, pageHash, pageRows, pathTo, quickBox, quickRow } from './pages.js';
+import { createWork } from './work.js';
 
-let current = null;
+let current = null; // the open card
+let below = null; // the page in the main area, when it is one of these
+const front = () => current ?? below;
 export const closeCard = () => current?.close();
-export const refreshCard = () => current?.refresh();
+export const closePage = () => below?.close() ?? true;
+export const refreshCard = async () => { await below?.refresh(); await current?.refresh(); };
 export const openCardId = () => current?.id ?? null;
-onLive((e) => current?.hear(e));
+onLive((e) => { below?.hear(e); current?.hear(e); });
+window.addEventListener('pages', () => below?.pages());
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   if (popIsOpen()) closePop(); else closeCard();
 });
-window.addEventListener('beforeunload', (e) => { if (current?.unsaved()) { current.save(); e.preventDefault(); } });
+window.addEventListener('beforeunload', (e) => { for (const it of [below, current]) if (it?.unsaved()) { it.save(); e.preventDefault(); } });
 
 // fresh: just made with "New". It goes away again if it's closed without being touched.
-export async function openCard(id, { me, onChange, fresh = false }) {
-  if (current && !(await current.close())) return;
+// into: the part of the page to draw in, with home: { buttons, rows } for a client's main page.
+export async function openCard(id, { me, onChange, fresh = false, into = null, home = null }) {
+  if (!into && current && !(await current.close())) return;
   const loaded = await attempt(() => Promise.all([api('GET', `/projects/${id}`), api('GET', '/projects'), api('GET', '/users'), api('GET', '/clients')]));
   // The address names the open card, so refreshing the page opens it again. Closing puts back what was there.
-  const hub = /^#\/client\/\d+\/\w+/.exec(location.hash)?.[0]; // in a client's place it stays there
-  const here = hub ? `${hub}/${id}` : `#/project/${id}`;
-  const back = hub || (/^#\/project\//.test(location.hash) ? '#/timeline' : location.hash || '#/timeline');
+  // In a client's place it stays there. Its pages have an address of their own already.
+  const hub = /^#\/client\/\d+\/\w+/.exec(location.hash)?.[0];
+  const own = into || /^#\/client\/\d+(\/(overview|page\b.*))?$/.test(location.hash);
+  const here = own ? location.hash : hub ? `${hub}/${id}` : `#/project/${id}`;
+  const back = own ? here : hub || (/^#\/project\//.test(location.hash) ? '#/timeline' : location.hash || '#/timeline');
   const leave = () => { if (location.hash === here) history.replaceState(null, '', back); };
   if (!loaded) leave();
-  if (!loaded || current) return;
-  history.replaceState(null, '', here);
+  if (!loaded || (!into && current)) return;
   let [p, projects, userList, clients] = loaded;
   const isMeeting = p.kind === 'meeting';
+  const isReport = p.kind === 'report';
+  const isHome = p.kind === 'client';
+  const isPage = p.kind === 'page' || isHome;
+  const isProject = p.kind === 'project';
+  if (isPage && !into) { // someone followed a tag into a page
+    const there = `#/${addressOf(p)}`;
+    if (location.hash !== there) location.hash = there;
+    return;
+  }
+  history.replaceState(null, '', here);
+  const word = isProject ? 'project' : isHome ? 'client' : p.kind;
   let users = new Map(userList.map((u) => [u.id, u]));
   const canEdit = p.can_edit;
   let touched = !fresh;
@@ -140,7 +160,24 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     }, { label: 'Dates', onClose: send });
   };
 
-  const chooseIcon = (e) => pickIcon(e.currentTarget, p.icon, (icon) => save({ icon }));
+  // A picture of one's own, as the icon or across the top.
+  const choosePicture = (key) => h('input', {
+    type: 'file', accept: 'image/*',
+    onchange: async (e) => {
+      const [file] = e.target.files;
+      if (!file) return;
+      const saved = await attempt(() => savePhoto(p.id, file, (n) => showSaved(`Adding the picture ${n}%`)));
+      showSaved('');
+      if (saved) await save({ [key]: key === 'icon' ? `f:${saved.f}` : saved.f });
+    },
+  }).click();
+  const chooseIcon = (e) => pickIcon(e.currentTarget, p.icon, (icon) => save({ icon }), isPage && (() => choosePicture('icon')));
+  const chooseCover = (e) => {
+    if (!p.cover) { choosePicture('cover'); return; }
+    pop(e.currentTarget, () => h('div', { class: 'pop-list' },
+      h('button', { class: 'pop-item', onclick: () => { closePop(); choosePicture('cover'); } }, icon('photos'), 'Another picture'),
+      h('button', { class: 'pop-item', onclick: () => { closePop(); save({ cover: '' }); } }, icon('trash'), 'Remove')), { label: 'Cover' });
+  };
 
   const pickClient = (e) => {
     const set = (client_id) => { closePop(); if (client_id !== p.client_id) save({ client_id }); };
@@ -153,16 +190,21 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   };
   const more = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
     h('button', { class: 'pop-item', onclick: () => { closePop(); copyLink(me, p); } }, icon('link'), 'Copy link'),
-    canEdit && !p.parent_id && !isMeeting && h('button', {
+    isPage && !isHome && canEdit && [
+      h('button', { class: 'pop-item', onclick: () => { closePop(); save({ team_only: !p.team_only }); } }, icon('people'), p.team_only ? 'Show to the client' : 'Hide from the client'),
+      h('button', { class: 'pop-item', onclick: () => { closePop(); assets.input.click(); } }, icon('file'), 'Add files')],
+    canEdit && !p.parent_id && isProject && h('button', {
       class: 'pop-item', onclick: () => { closePop(); save({ archived: !p.archived }); },
     }, icon(p.archived ? 'restore' : 'archive'), p.archived ? 'Restore from archive' : 'Archive'),
     canEdit && h('button', {
       class: 'pop-item danger-text',
       onclick: () => {
         closePop();
+        if (isHome) { askDelete(p, 'Its pages, links, files, meetings and reports go along. Its projects stay on the timeline.', () => { remove(); location.hash = '#/timeline'; window.dispatchEvent(new Event('favorites')); }, async () => { window.dispatchEvent(new Event('favorites')); location.hash = here; }); return; }
+        if (isPage) { askDelete(p, 'The pages inside it go along.', () => { const up = p.parent_id; remove(); location.hash = up ? pageHash(p.client_id, up) : `#/client/${p.client_id}/overview`; }, async () => { location.hash = here; }); return; }
         askDelete(p, projects.some((x) => x.parent_id === p.id) && 'Its sub-items go along.', async () => { remove(); await attempt(async () => onChange?.()); }, showAgain);
       },
-    }, icon('trash'), 'Delete')), { label: 'More' });
+    }, icon('trash'), isHome ? 'Delete client' : 'Delete')), { label: 'More' });
 
   // ---------- parts of the page ----------
   const person = (uid) => { const u = users.get(uid); return u && h('span', { class: 'who' }, avatar(u), u.name); };
@@ -179,6 +221,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
 
   const top = h('div', { class: 'peek-top' });
   const head = h('div');
+  const coverBox = h('div');
+  const linksBox = h('div', { class: 'quick-box' });
   const propsBox = h('div');
   const assetsBox = h('section', { class: 'peek-part' });
   const masterBox = h('section', { class: 'peek-part' });
@@ -199,13 +243,13 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     nameBusy = attempt(() => api('PATCH', `/projects/${p.id}`, { name: sent }));
     const answer = await nameBusy;
     nameBusy = null;
-    if (answer) { p.name = answer.name; nameBase = sent; }
+    if (answer) { p.name = answer.name; nameBase = sent; if (into) onChange?.(); }
   };
   const nameLater = () => { nameTimer ||= setTimeout(sendName, 350); };
   const hearName = (name) => {
     p.name = name;
     const now = shownName(name);
-    if (!canEdit) { title.textContent = name; drawCursors(); return; }
+    if (!canEdit || isReport) { title.textContent = name; drawCursors(); return; }
     if (now === nameBase.trim()) return;
     const own = nameDirty || !!nameBusy;
     const { text, mine } = mergeLine(nameBase, title.value, now);
@@ -219,9 +263,9 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     if (own) { nameDirty = true; nameLater(); }
     drawCursors();
   };
-  const title = canEdit
+  const title = canEdit && !isReport
     ? h('textarea', {
-      class: 'peek-title', rows: 1, maxLength: 200, 'aria-label': 'Project name', placeholder: isMeeting ? 'What was it about?' : 'New page', value: shownName(p.name),
+      class: 'peek-title', rows: 1, maxLength: 200, 'aria-label': isProject ? 'Project name' : 'Name', placeholder: isMeeting ? 'What was it about?' : 'New page', value: shownName(p.name),
       oninput: () => { touched = true; nameDirty = true; fit(title); nameLater(); tellCaret(); drawCursors(); },
       onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); if (editor) editor.focus(); } },
       onblur: () => { sendName(); tellCaret(); },
@@ -235,13 +279,19 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const fit = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
 
   function draw() {
+    const client = clients.find((c) => c.id === (isHome ? p.id : p.client_id));
+    const crumb = (href, picture, name) => h('a', { class: 'crumb', href }, picture, h('span', { class: 'cut' }, name));
     top.replaceChildren(
-      h('button', { class: 'tool', title: 'Full page', 'aria-label': 'Full page', onclick: () => { wrap.classList.toggle('full'); fit(title); } }, icon('expand')),
+      into ? h('nav', { class: 'crumbs', 'aria-label': 'Where this page is' }, client && crumb(`#/client/${client.id}/overview`, clientMark(client), client.name),
+        !isHome && pathTo(p.id).map((x) => [h('span', { class: 'muted' }, '/'), crumb(pageHash(p.client_id, x.id), pageIcon(x.icon), x.name)]))
+        : h('button', { class: 'tool', title: 'Full page', 'aria-label': 'Full page', onclick: () => { wrap.classList.toggle('full'); fit(title); } }, icon('expand')),
       h('span', { class: 'grow' }),
+      isPage && p.team_only ? teamOnly() : '',
       h('span', { class: 'muted small saved' }, savedText),
       hereBox,
-      h('button', { class: 'tool', title: 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p) }, icon('link')),
-      !isMeeting && h('button', {
+      home?.buttons?.() ?? '',
+      h('button', { class: 'tool', title: isHome ? 'Copy link for the team' : 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p) }, icon('link')),
+      isProject && h('button', {
         class: `tool ${p.favorite ? 'starred' : ''}`, title: p.favorite ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite', 'aria-pressed': String(p.favorite),
         onclick: async () => {
           if (!(await attempt(() => api('PUT', `/projects/${p.id}/favorite`, { on: !p.favorite })))) return;
@@ -251,16 +301,32 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         },
       }, icon('star')) || '',
       h('button', { class: 'tool', title: 'More', 'aria-label': 'More', onclick: more }, icon('more')),
-      h('button', { class: 'tool close-card', title: 'Close', 'aria-label': 'Close', onclick: () => closeCard() }, icon('close')));
+      into ? '' : h('button', { class: 'tool close-card', title: 'Close', 'aria-label': 'Close', onclick: () => closeCard() }, icon('close')));
+
+    if (isPage) {
+      const shown = p.cover || isHome;
+      coverBox.className = shown ? 'cover' : '';
+      if (isHome) coverBox.style.setProperty('--tint', clientColor(p));
+      coverBox.replaceChildren(...[p.cover && h('img', { src: photoUrl(p.cover), alt: '' }),
+        shown && canEdit && h('button', { class: 'cover-tool', onclick: chooseCover }, icon('photos'), p.cover ? 'Change cover' : 'Add a cover')].filter(Boolean));
+    }
 
     head.replaceChildren(...[p.archived && h('div', { class: 'archived-note' }, icon('archive'), h('span', { class: 'grow' }, 'This project is in the archive.'),
-      canEdit && h('button', { class: 'btn', onclick: () => save({ archived: false }) }, 'Restore')), p.icon
-      ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': 'Icon', onclick: canEdit && chooseIcon }, pageIcon(p.icon))
-      : canEdit && h('button', { class: 'add-icon', onclick: chooseIcon }, icon('smile'), 'Add icon')].filter(Boolean));
+      canEdit && h('button', { class: 'btn', onclick: () => save({ archived: false }) }, 'Restore')), p.icon || isHome
+      ? h(canEdit ? 'button' : 'div', { class: 'page-icon', 'aria-label': 'Icon', onclick: canEdit && chooseIcon }, isHome ? clientMark(p) : pageIcon(p.icon))
+      : canEdit && h('button', { class: 'add-icon', onclick: chooseIcon }, icon('smile'), 'Add icon'),
+      canEdit && isPage && !isHome && !p.cover && h('button', { class: 'add-icon add-cover', onclick: chooseCover }, icon('photos'), 'Add cover')].filter(Boolean));
+    page.classList.toggle('with-cover', isPage && !!(p.cover || isHome));
+    page.classList.toggle('with-icon', !!(p.icon || isHome));
 
     const lead = p.lead_id && person(p.lead_id);
-    const client = clients.find((c) => c.id === p.client_id);
-    const rows = isMeeting ? [
+    const LINK = ['Hidden, only for the team', 'The text', 'The text and the hours'];
+    const seen = p.team_only ? 0 : isReport && p.hours_shared ? 2 : 1;
+    const pickLink = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' }, LINK.map((label, n) => h('button', {
+      class: 'pop-item', 'aria-current': String(n === seen), onclick: () => { closePop(); save({ team_only: n === 0, hours_shared: n === 2 }); },
+    }, label)), h('p', { class: 'muted small pop-note' }, 'What people cost and what the client pays is never shown.')), { label: 'What the client sees' });
+    const rows = isReport ? [['Client sees', [LINK[seen]], pickLink, 'link']] : isMeeting ? [
+      ['Time, h', [canEdit ? numberInput({ value: p.time, key: 'time', label: 'Hours it took', save: (time) => save({ time }) }) : p.time ? num(p.time) : null], null, 'status'],
       ['People', p.members.map(person), (e) => pickPeople(e.currentTarget, 'People', (u) => p.members.includes(u), (u) => save({ members: flip(p.members, u) }))],
       ['Client link', [p.team_only ? 'Hidden, only for the team' : 'Visible to the client'], () => save({ team_only: !p.team_only }), 'link'],
     ] : [
@@ -268,26 +334,42 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       ['Makers', p.members.map(person), (e) => pickPeople(e.currentTarget, 'Makers', (u) => p.members.includes(u), (u) => save({ members: flip(p.members, u) }))],
       ...(!p.parent_id && (canEdit || client) ? [['Client', [client && h('span', { class: 'who' }, clientMark(client), client.name)], pickClient, 'star']] : []),
     ];
-    propsBox.replaceChildren(
-      h('div', { class: 'peek-main' },
+    if (!isPage) swap(propsBox,
+      !isReport && h('div', { class: 'peek-main' },
         !isMeeting && h('div', {}, h('div', { class: 'prop-top' }, icon('status'), 'Status'),
           h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickStage, 'aria-label': 'Status' }, stagePill(p.stage))),
         h('div', {}, h('div', { class: 'prop-top' }, icon('date'), isMeeting ? 'Date' : 'Start date'),
           h(canEdit ? 'button' : 'div', { class: 'main-value', onclick: canEdit && pickDates, 'aria-label': 'Dates' }, isMeeting ? showDate(p.start) : `${showDate(p.start)} → ${showDate(p.end)}`)),
         p.monthly !== undefined && h('div', {}, h('div', { class: 'prop-top' }, 'Client pays'), payChoice())),
-      h('div', { class: 'peek-part' }, h('div', { class: 'part-name' }, 'Properties'),
+      h('div', { class: 'peek-part' }, isProject && h('div', { class: 'part-name' }, 'Properties'),
         rows.map(([label, content, edit, picture = 'people']) => h('div', { class: 'peek-prop' },
           h('div', { class: 'prop-label' }, icon(picture), label), value(content, edit, label)))));
 
+    // A client's links and files have pages of their own, and other pages show theirs once there are any.
+    assetsBox.hidden = isHome || (!isProject && !isMeeting && !p.assets.length && !assets.uploads.length);
     assetsBox.replaceChildren(...[
-      h('div', { class: 'part-name' }, icon('assets'), 'Assets'),
+      h('div', { class: 'part-name' }, icon('assets'), isPage ? 'Files' : 'Assets'),
       p.assets.length || assets.uploads.length
         ? h('div', { class: 'assets' }, p.assets.map(assets.card), assets.waiting(),
           canEdit && h('button', { class: 'asset asset-add', onclick: assets.add, 'aria-label': 'Add a file or link', title: 'Add a file or link' }, icon('plus')))
         : canEdit ? h('button', { class: 'empty-button', onclick: assets.add }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
-    if (!isMeeting) drawMaster();
+    if (isProject) drawMaster();
+    drawPages();
 
     talk.draw(p.comments, `project/${p.id}`);
+  }
+  // The pages inside this one. A page that is a line in the text is not listed again, and comes back here when the line is deleted.
+  let placed = '';
+  const inText = () => new Set((editor ? editor.get() : base).filter((b) => b.t === 'page').map((b) => b.id));
+  function drawPages() {
+    if (!isPage) return;
+    const skip = inText();
+    placed = [...skip].join();
+    const parent = isHome ? null : p.id;
+    const list = pageRows({ parent, skip, canEdit });
+    const add = canEdit && newPageRow(isHome ? p.id : p.client_id, parent);
+    linksBox.replaceChildren(...[isHome ? quickBox('Quick Links', [[...list, add].filter(Boolean), home?.rows?.().map(([href, picture, name]) => quickRow(href, picture, name))])
+      : list.length ? quickBox('Pages', [[...list, add].filter(Boolean)]) : add].filter(Boolean));
   }
 
   // ---------- assets ----------
@@ -347,12 +429,13 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const saved = (rev) => { if (sending && rev === p.rev + 1) newBase(rev, sending); };
   const hearText = (rev, body) => {
     if (rev <= p.rev) return;
-    if (!editor) { newBase(rev, body); redrawText(textEl, body); return; }
+    if (!editor) { newBase(rev, body); redrawText(textEl, body); drawPages(); return; }
     if (editor.composing()) { waiting = { rev, body }; return; }
     waiting = null;
     editor.join(base, body, dirty || !!busy, unsure);
     unsure = false;
     newBase(rev, body);
+    if (isPage && [...inText()].join() !== placed) drawPages();
     tellCaret();
   };
   const saveLater = (ms = Math.max(250, JSON.stringify(base).length / 200)) => { timer ||= setTimeout(saveText, ms); };
@@ -391,7 +474,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     blocks: p.body,
     me,
     name: String(p.id),
-    label: 'Project text',
+    label: isProject ? 'Project text' : 'Text',
+    makePage: isPage && (async () => (await makePage(isHome ? p.id : p.client_id, isHome ? null : p.id))?.id),
     savePhoto: (file, progress) => savePhoto(p.id, file, progress),
     onUpload: (t) => { touched = true; showSaved(t); },
     onChange: () => {
@@ -400,6 +484,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       if (waiting) hearText(waiting.rev, waiting.body);
       saveLater();
       drawCursors();
+      if (isPage && [...inText()].join() !== placed) drawPages();
     },
     onCaret: () => tellCaret(),
   });
@@ -431,7 +516,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       const inText = at('text');
       const move = inText.length && editor && (dirty || busy) ? follow(base, editor.get()) : (x) => x;
       textCursors.draw(inText.map((o) => ({ ...o, from: move(o.from), to: move(o.to) })));
-      mirrorLine.textContent = canEdit ? title.value : p.name;
+      mirrorLine.textContent = title.value ?? p.name;
       nameCursors.draw(at('name'));
     });
   }
@@ -462,20 +547,25 @@ export async function openCard(id, { me, onChange, fresh = false }) {
   const tellHere = async () => {
     lastCaret = JSON.stringify(myCaret());
     const r = await api('POST', '/live/here', { project: p.id, caret: JSON.parse(lastCaret) }).catch(() => null);
-    if (r?.rev > p.rev && !busy && current?.id === p.id) await attempt(current.refresh);
+    if (r?.rev > p.rev && !busy && alive) await attempt(self.refresh);
   };
   function tellCaret() {
     caretTimer ||= setTimeout(() => {
       caretTimer = 0;
-      if (current?.id !== p.id || JSON.stringify(myCaret()) === lastCaret) return;
+      if (front() !== self || JSON.stringify(myCaret()) === lastCaret) return;
       if (dirty || busy) tellCaret(); else tellHere();
     }, 120);
   }
 
   // ---------- putting it together ----------
-  const page = h('div', { class: 'peek-page' }, head, h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el), propsBox, assetsBox, !isMeeting && masterBox, talk.el, h('hr'), textBox);
+  const work = isReport && createWork({ client: p.client_id, month: p.start.slice(0, 7), onChange });
+  let alive = true;
+  const nameBox = h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el);
+  const page = h('div', { class: `peek-page of-${p.kind}` }, head, nameBox, isPage ? [textBox, linksBox, assetsBox, !isHome && h('section', { class: 'page-talk' }, talk.el)]
+    : isReport ? [propsBox, h('hr'), textBox, work.el, assetsBox, talk.el]
+      : [propsBox, assetsBox, isProject && masterBox, talk.el, h('hr'), textBox]);
   const card = h('article', {
-    class: 'peek', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.name, tabIndex: -1,
+    class: into ? 'peek inline' : 'peek', ...(into ? {} : { role: 'dialog', 'aria-modal': 'true' }), 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
     ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); assets.uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
     onpaste: (e) => { // with nothing being written, a pasted photo goes to the end of the text
@@ -484,24 +574,31 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       e.preventDefault();
       editor.addPhotos(photos);
     },
-  }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, page), assets.input);
-  const wrap = h('div', { class: 'peek-wrap', onpointerdown: (e) => { if (e.target === wrap && !popIsOpen()) closeCard(); } }, card, editor && editor.popups);
+  }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, isPage && coverBox, page), assets.input);
+  const wrap = into ? h('div', { class: 'page-wrap' }, card, editor && editor.popups)
+    : h('div', { class: 'peek-wrap', onpointerdown: (e) => { if (e.target === wrap && !popIsOpen()) closeCard(); } }, card, editor && editor.popups);
 
   const remove = () => {
+    if (!alive) return;
+    alive = false;
     closePop();
     for (const t of [timer, nameTimer, caretTimer]) clearTimeout(t);
     cancelAnimationFrame(frame);
     sizes.disconnect();
     window.removeEventListener('folded', drawCursors);
-    api('POST', '/live/here', { project: null }).catch(() => {});
+    if (!current || !below) api('POST', '/live/here', { project: null }).catch(() => {});
     editor?.destroy?.();
+    if (into) { below = null; wrap.inert = true; return; } // it stays to be seen until the next page is there
     fadeOut(wrap);
     current = null;
+    below?.here();
     leave();
     window.dispatchEvent(new Event('card'));
     if (before?.isConnected) before.focus({ preventScroll: true });
   };
-  current = {
+  const self = {
+    pages: () => { if (alive && isPage) { editor?.pages(); if (!editor) redrawText(textEl, base); draw(); } },
+    here: () => tellHere(),
     unsaved: () => editor?.uploading?.() || dirty || !!busy || nameDirty,
     save: () => { sendName(); saveText(); },
     // Answers false when the text could not be saved, and then the card stays.
@@ -509,24 +606,27 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       closePop();
       if (card.contains(document.activeElement)) document.activeElement.blur(); // leaving the name saves it
       if (canEdit) { await sendName(); await editor.settled(); await saveText(); }
-      if (dirty) { toast('The text is not saved yet, so the card stays open.', 'error'); return false; }
-      if (current?.id !== p.id) return true;
+      if (dirty) { toast(`The text is not saved yet, so the ${into ? 'page' : 'card'} stays open.`, 'error'); return false; }
+      if (!alive) return true;
       const unused = !touched && !assets.uploads.length;
       remove();
       if (unused) { await attempt(() => api('DELETE', `/projects/${p.id}`)); await attempt(async () => onChange?.()); }
       return true;
     },
     async refresh() {
+      if (!alive) return;
       let news;
       try { news = await Promise.all([api('GET', `/projects/${p.id}`), api('GET', '/projects'), api('GET', '/users')]); } catch (e) {
-        if (e.status !== 404 || current?.id !== p.id) throw e;
+        if (e.status !== 404 || !alive) throw e;
         dirty = false;
         remove();
-        toast(`This ${isMeeting ? 'meeting' : 'project'} was deleted.`);
+        toast(`This ${word} was deleted.`);
+        if (into) location.hash = isHome ? '#/timeline' : `#/client/${p.client_id}/overview`;
         return;
       }
       const [now, list, people] = news;
-      if (current?.id !== p.id) return;
+      if (!alive) return;
+      if (work) attempt(work.load);
       [projects, users] = [list, new Map(people.map((u) => [u.id, u]))];
       const { rev, body, name, ...rest } = now;
       Object.assign(p, rest);
@@ -536,7 +636,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       drawSoon();
     },
     hear(e) {
-      if (e.type === 'open') { tellHere(); refreshSoon(); }
+      if (e.type === 'open') { if (front() === self) tellHere(); refreshSoon(); }
+      if (work && e.type === 'change' && e.by !== PAGE) workSoon(); // hours, costs and budgets are changed in other places
       if (e.project !== p.id) return;
       if (e.type === 'here') setOthers(e.people);
       if (e.type === 'text') {
@@ -550,15 +651,26 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     },
     id: p.id,
   };
+  if (into) below = self; else current = self;
+  let workTimer = 0;
+  const workSoon = () => { workTimer ||= setTimeout(() => { workTimer = 0; if (alive) attempt(work.load); }, 500); };
   // Several changes in a row are fetched once, and an open menu is left alone until it closes.
   let refreshTimer = 0;
-  const refreshSoon = () => { refreshTimer ||= setTimeout(() => { refreshTimer = 0; if (current?.id === p.id) attempt(current.refresh); }, 300); };
-  const drawSoon = () => { if (current?.id !== p.id) return; if (popIsOpen()) setTimeout(drawSoon, 400); else draw(); };
+  const refreshSoon = () => { refreshTimer ||= setTimeout(() => { refreshTimer = 0; if (alive) attempt(self.refresh); }, 300); };
+  const drawSoon = () => { if (!alive) return; if (popIsOpen()) setTimeout(drawSoon, 400); else draw(); };
+  if (work) await attempt(work.load);
+  if (!alive) return; // closed again already
   draw();
+  if (into) {
+    into.classList.add('full');
+    into.append(wrap);
+    into.addEventListener('shown', () => { if (canEdit) { fit(title); if (p.name === 'Untitled' && p.can_edit && !p.body.length) title.focus(); } tellHere(); }, { once: true });
+    return self.refresh;
+  }
   document.body.append(wrap);
   window.dispatchEvent(new Event('card'));
   if (canEdit) fit(title);
-  if (fresh && canEdit) title.focus(); else card.focus({ preventScroll: true });
+  if (fresh && canEdit && !isReport) title.focus(); else card.focus({ preventScroll: true });
   tellHere();
 }
 

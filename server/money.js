@@ -163,6 +163,67 @@ function projectMoney(db) {
   return out;
 }
 
+// ---------- a client, month by month ----------
+const OWN = '(SELECT id FROM live_projects WHERE client_id=? AND parent_id IS NULL)';
+const sumBy = (list, key, value) => {
+  const out = new Map();
+  for (const x of list) out.set(x[key], (out.get(x[key]) || 0) + x[value]);
+  return out;
+};
+const meetingTime = (db, client) => new Map(db.all(`SELECT substr(start, 1, 7) AS month, SUM(time) AS n FROM live_pages
+  WHERE kind='meeting' AND client_id=? GROUP BY 1`, client).map((r) => [r.month, r.n]));
+
+// Every month up to now in which something was done for a client, the newest first. sees(user id): whose hours may be counted.
+export function clientMonths(db, client, now, sees) {
+  const hours = db.all(`SELECT month, user_id, hundredths FROM hours WHERE project_id IN ${OWN}`, client);
+  const meetings = meetingTime(db, client);
+  const ids = new Set(db.all('SELECT id FROM live_projects WHERE client_id=? AND parent_id IS NULL', client).map((p) => p.id));
+  const months = new Set([now, ...hours.map((h) => h.month), ...meetings.keys()]);
+  for (const r of db.all("SELECT start FROM live_pages WHERE kind='report' AND client_id=?", client)) months.add(r.start.slice(0, 7));
+  for (const table of ['costs', 'report_lines']) for (const r of db.all(`SELECT DISTINCT month FROM ${table} WHERE project_id IN ${OWN}`, client)) months.add(r.month);
+  for (const p of db.all('SELECT start, end FROM live_projects WHERE client_id=?', client)) for (const m of monthsBetween(p.start, p.end)) if (m <= now) months.add(m);
+  const byMonth = sumBy(hours.filter((h) => sees(h.user_id)), 'month', 'hundredths');
+  const earned = new Map();
+  for (const p of projectMoney(db)) {
+    if (!ids.has(p.id)) continue;
+    const row = earned.get(p.month) ?? { budget: 0, people: 0, tax: 0, extra: 0, profit: 0 };
+    for (const key of Object.keys(row)) row[key] += p[key];
+    earned.set(p.month, row);
+  }
+  return [...months].sort().reverse().map((month) => ({
+    month, hours: (byMonth.get(month) || 0) / 100, meetings: (meetings.get(month) || 0) / 100,
+    money: earned.get(month) ?? { budget: 0, people: 0, tax: 0, extra: 0, profit: 0 },
+  }));
+}
+
+// What was done in one month, project by project. users: those whose reports may be seen, and money only for owners.
+// Someone's hours and pay are the ones in their own report, and the money is what Earnings counts in this month.
+export function clientMonth(db, client, month, users) {
+  const reports = users.map((u) => [u, buildReport(db, u, month)]);
+  const earned = projectMoney(db);
+  const costs = db.all(`SELECT c.id, c.project_id, c.user_id, c.label, c.cents FROM costs c WHERE c.month=? AND c.project_id IN ${OWN} ORDER BY c.id`, month, client);
+  const names = new Map(users.map((u) => [u.id, u.name]));
+  const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.team_only, p.budget, COALESCE(m.monthly,0) AS monthly FROM live_projects p
+    LEFT JOIN project_money m ON m.project_id=p.id WHERE p.client_id=? AND p.parent_id IS NULL ORDER BY p.start, p.id`, client).map(({ start, end, team_only, monthly, budget, ...p }) => {
+    const people = reports.flatMap(([u, r]) => {
+      const row = r.rows.find((x) => x.project_id === p.id) ?? (r.running.some((x) => x.id === p.id) && { hours: 0, price: 0 });
+      return row && (u.active || row.hours || row.price) ? [{ id: u.id, name: u.name, hours: row.hours, price: row.price, paid: r.paid }] : [];
+    });
+    const own = costs.filter((c) => c.project_id === p.id && (c.user_id === null || names.has(c.user_id)));
+    const money = earned.find((x) => x.id === p.id && x.month === month);
+    const runs = start <= `${month}-31` && end >= `${month}-01`;
+    return {
+      ...p, team_only: !!team_only, monthly: !!monthly, people,
+      hours: people.reduce((s, x) => s + Math.round(x.hours * 100), 0) / 100,
+      costs: own.map(({ id, label, cents, user_id }) => ({ id, label, cents, by: names.get(user_id) ?? null })),
+      money: money ? { budget: money.budget, people: money.people, tax: money.tax, extra: money.extra, profit: money.profit, status: money.status } : null,
+      counts: money ? null : { month: monthly ? null : end.slice(0, 7), budget },
+      here: runs || !!money || own.length > 0 || people.some((x) => x.hours || x.price),
+    };
+  });
+  return { month, projects: projects.filter((p) => p.here).map(({ here: _, ...p }) => p), meetings: (meetingTime(db, client).get(month) || 0) / 100 };
+}
+
 // What a client who pays monthly pays from this month on. The first amount covers the earlier months too.
 export function setMonthlyBudget(db, project, month, cents) {
   const first = month <= project.start.slice(0, 7);

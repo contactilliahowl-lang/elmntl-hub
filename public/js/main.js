@@ -8,7 +8,8 @@ import { openSettings } from './settings.js';
 import { showMentions } from './mentions.js';
 import { TABS, clientColor, clientMark, showClient } from './client.js';
 import { spotlight } from './tags.js';
-import { closeCard, openCard, openCardId, refreshCard } from './card.js';
+import { closeCard, closePage, openCard, openCardId, refreshCard } from './card.js';
+import { loadPages, makePage, openPage, pageHash, pageMenu, pagesIn, pathTo } from './pages.js';
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { onLive, startLive } from './live.js';
 
@@ -212,7 +213,7 @@ async function start() {
   const space = h('button', { class: 'space', 'aria-haspopup': 'dialog', title: 'Studio and clients' });
   const side = h('nav', { class: 'side', 'aria-label': 'Main' });
   const newClient = () => dialog({
-    title: 'New client', text: 'A place for its links, meetings, projects and files.',
+    title: 'New client', text: 'A main page, meeting notes, monthly reports, projects, links and files.',
     fields: [field('Name', h('input', { name: 'name', required: true, maxLength: 200, autocomplete: 'off' }))], action: 'Add client',
     onsubmit: async ({ name }) => { const { id } = await api('POST', '/clients', { name }); await loadClients(); location.hash = `#/client/${id}/overview`; },
   });
@@ -242,7 +243,40 @@ async function start() {
     }
     for (const a of clientLinks.children) if (a.dataset.tab === (tab ?? 'overview')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
-  const loadClients = async () => { clients = await api('GET', '/clients'); drawSpace(); };
+  // The pages of the client, each with the ones inside it. Which ones are open is kept in this browser.
+  const tree = h('div', { class: 'page-tree' });
+  const OPENED = 'opened-pages';
+  const opened = new Set(JSON.parse(localStorage.getItem(OPENED) || '[]'));
+  const keepOpened = () => localStorage.setItem(OPENED, JSON.stringify([...opened]));
+  const pageInHash = () => Number(/^#\/client\/\d+\/page\/(\d+)/.exec(location.hash)?.[1]) || null;
+  const drawTree = () => {
+    const client = inClient();
+    const canEdit = me.role !== 'member';
+    if (!client) { tree.replaceChildren(); return; }
+    const row = (p, deep) => {
+      const kids = pagesIn(p.id);
+      const on = opened.has(p.id);
+      return [h('div', { class: 'tree-row', style: { paddingLeft: `${deep * 14}px` } },
+        kids.length ? h('button', {
+          class: `tree-fold ${on ? 'on' : ''}`, 'aria-label': `Pages in ${p.name}`, 'aria-expanded': String(on), onclick: () => { if (!opened.delete(p.id)) opened.add(p.id); keepOpened(); drawTree(); },
+        }, icon('right')) : h('span', { class: 'tree-fold' }),
+        h('a', { href: pageHash(client, p.id), title: p.name, 'aria-current': p.id === pageInHash() ? 'page' : undefined, oncontextmenu: canEdit && ((e) => pageMenu(e, p)) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name))),
+      on && kids.map((k) => row(k, deep + 1))];
+    };
+    const list = pagesIn(null);
+    tree.replaceChildren(...(list.length || canEdit ? [h('div', { class: 'links-group' }, 'Pages', canEdit && h('button', {
+      class: 'tree-new', title: 'New page', 'aria-label': 'New page', onclick: async () => { const made = await makePage(client, null); if (made) openPage(made.id); },
+    }, icon('plus')))] : []), ...list.flatMap((p) => row(p, 0)).flat(Infinity).filter(Boolean));
+  };
+  // The way to the page you are on is always open.
+  const showInTree = () => { for (const p of pathTo(pageInHash()).slice(0, -1)) opened.add(p.id); keepOpened(); drawTree(); };
+  window.addEventListener('pages', drawTree);
+  const loadClients = async () => {
+    clients = await api('GET', '/clients');
+    drawSpace();
+    const now = inClient();
+    if (now && clients.some((c) => c.id === now)) await loadPages(now);
+  };
   const drawSide = () => { attempt(drawFavorites); attempt(drawPeople); attempt(loadClients); };
   window.addEventListener('favorites', drawSide);
   // A project was opened or closed. Its name or sub-items may have changed meanwhile.
@@ -252,7 +286,7 @@ async function start() {
   drawSide();
   side.append(
       h('div', { class: 'brand' }, space, dev && h('span', { class: 'dev-tag' }, 'DEV'), bell),
-      h('div', { class: 'side-main' }, studioLinks, clientLinks),
+      h('div', { class: 'side-main' }, studioLinks, h('div', { class: 'client-side' }, clientLinks, tree)),
       account);
   studioLinks.append(...links.flatMap((a, i) => {
         const group = PAGES[a.dataset.page].group;
@@ -261,7 +295,11 @@ async function start() {
   app.replaceChildren(h('div', { class: 'shell' }, side, page));
 
   let run = 0;
+  let shownAt = location.hash;
   const go = async () => {
+    // Writing that can't be saved right now is not left behind.
+    if (!(await closePage())) { history.replaceState(null, '', shownAt); return; }
+    shownAt = location.hash;
     let [, key = 'timeline', ...rest] = location.hash.split('/');
     if (key === 'team') { history.replaceState(null, '', '#/timeline'); setTimeout(() => settings('team')); } // where it used to be
     if (key === 'project') key = 'timeline'; else if (key === 'timeline') rest = []; // #/project/12 opens that card
@@ -270,6 +308,8 @@ async function start() {
     const client = clients.find((c) => c.id === clientId);
     if (clientId && !client) { toast('That client is not here anymore.', 'error'); location.hash = '#/timeline'; return; }
     drawSpace();
+    if (client) await attempt(() => loadPages(clientId));
+    showInTree();
     const def = client ? { label: client.name, show: showClient } : PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
     for (const a of [bell, ...links]) {
       if (PAGES[a.dataset.page] === def) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -309,14 +349,14 @@ let soon = 0;
 const catchUp = async () => {
   soon = 0;
   const busy = document.querySelector('dialog[open]')
-    || (!document.querySelector('.tl') && document.activeElement?.matches('#page :is(input, textarea)'));
+    || (!document.querySelector('.tl') && document.activeElement?.matches('#page :is(input, textarea):not(.peek-title)'));
   await knowPeople;
   if (busy) { soon = setTimeout(catchUp, 2000); return; }
   if (refresh) await attempt(refresh);
   window.dispatchEvent(new Event('favorites'));
 };
 onLive((e) => {
-  const behindCard = document.querySelector('.tl, .report-split, .hub'); // (the card saves small changes without asking these to refresh)
+  const behindCard = document.querySelector('.tl, .report-split, .hub, .page-wrap'); // (the card saves small changes without asking these to refresh)
   if (e.type === 'open' || (e.type === 'change' && (e.by !== PAGE || behindCard))) soon ||= setTimeout(catchUp, 300);
 });
 

@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 25; // the newest one below
+const VERSION = 26; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -421,10 +421,28 @@ export function openDb(file, { beforeUpgrade } = {}) {
       ALTER TABLE assets ADD COLUMN team_only INTEGER NOT NULL DEFAULT 0;
       PRAGMA user_version = 25; COMMIT;`);
   }
-  // Everything except what is in the Trash. A sub-item is there too when its project is, and a meeting when its client is.
+  // Version 26: pages inside a client and inside each other (parent_id), and a report for each month. The list of kinds can't be changed
+  // in place, so the column is made anew. cover is a photo, time a meeting's hundredths of an hour, and hours_shared shows
+  // a month's hours behind the client's link.
+  if (version < 26) {
+    db.exec(`BEGIN;
+      ALTER TABLE projects ADD COLUMN kind_new TEXT NOT NULL DEFAULT 'project' CHECK (kind_new IN ('project','client','meeting','page','report'));
+      UPDATE projects SET kind_new = kind;
+      ALTER TABLE projects DROP COLUMN kind;
+      ALTER TABLE projects RENAME COLUMN kind_new TO kind;
+      ALTER TABLE projects ADD COLUMN cover TEXT NOT NULL DEFAULT '';
+      ALTER TABLE projects ADD COLUMN time INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE projects ADD COLUMN hours_shared INTEGER NOT NULL DEFAULT 0;
+      PRAGMA user_version = 26; COMMIT;`);
+  }
+  // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
+  // a page with every page it is in, and what a client has with the client.
   // Read projects from live_projects: the other pages have nothing to do with time and money.
   db.exec(`CREATE TEMP VIEW live_pages AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL
-    AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.trashed IS NOT NULL AND (t.id = p.parent_id OR (p.kind = 'meeting' AND t.id = p.client_id)));
+    AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.trashed IS NOT NULL AND (t.id = p.parent_id OR (p.kind NOT IN ('project','client') AND t.id = p.client_id)))
+    AND (p.kind <> 'page' OR p.parent_id IS NULL OR NOT EXISTS (
+      WITH RECURSIVE up(id) AS (SELECT p.parent_id UNION SELECT q.parent_id FROM main.projects AS q JOIN up ON q.id = up.id WHERE q.parent_id IS NOT NULL)
+      SELECT 1 FROM up JOIN main.projects AS t ON t.id = up.id WHERE t.trashed IS NOT NULL));
     CREATE TEMP VIEW live_projects AS SELECT * FROM live_pages WHERE kind = 'project'`);
   const cache = new Map();
   const stmt = (sql) => {

@@ -1,5 +1,5 @@
 import { SOLAR } from './solar.js';
-import { fadeOut, h } from './util.js';
+import { fadeOut, h, photoUrl } from './util.js';
 
 // Line icons, 16 by 16. Fixed drawings only, never anything a person typed.
 const LINES = {
@@ -44,6 +44,7 @@ const svg = (inside, size, attrs) => {
 };
 export function icon(name) {
   if (name === 'p') return icon('text');
+  if (name === 'page') return icon('file');
   if (/^h[1-4]$/.test(name)) return h('span', { class: 'ico-h', 'aria-hidden': 'true' }, 'H', h('sub', {}, name[1]));
   return svg(LINES[name], 16, 'class="ico" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"');
 }
@@ -58,6 +59,7 @@ const OLD = {
   '📦': 'box:brown', '💵': 'cash:green', '🛒': 'cart:grey', '👕': 'shirt:blue', '🎤': 'microphone:grey', '📱': 'phone:grey', '💻': 'laptop:grey', '🌐': 'globe:blue',
 };
 export function pageIcon(value) {
+  if (value.startsWith('f:')) return h('img', { class: 'solar own', src: photoUrl(value.slice(2)), alt: '', draggable: false }); // a picture of their own
   const [name, color] = (value.startsWith('e:') ? OLD[value.slice(2)] || '' : value.slice(2)).split(':');
   if (Object.hasOwn(SOLAR, name) && COLORS[color]) return svg(SOLAR[name], 24, `class="solar" color="${COLORS[color]}"`);
   return icon('file');
@@ -100,9 +102,9 @@ export function pop(anchor, fill, { onClose, label, still } = {}) {
   draw();
   if (!still) box.querySelector('input, button')?.focus();
 }
-// Choosing a page's icon and its color. set gets the new one, or '' for none.
+// Choosing a page's icon and its color. set gets the new one, or '' for none. upload: for pages that can have a picture of their own.
 let iconColor = 'blue';
-export function pickIcon(anchor, now, set) {
+export function pickIcon(anchor, now, set, upload) {
   if (now.startsWith('i:')) iconColor = now.split(':')[2];
   const choose = (v) => { closePop(); set(v); };
   pop(anchor, (redraw) => h('div', { class: 'icons' },
@@ -110,6 +112,7 @@ export function pickIcon(anchor, now, set) {
       class: 'swatch', style: { background: c }, title: name, 'aria-label': name, 'aria-pressed': String(name === iconColor), onclick: () => { iconColor = name; redraw(); },
     }))),
     h('div', { class: 'icon-grid' }, ICON_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => choose(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`)))),
+    upload && h('button', { class: 'pop-item', onclick: () => { closePop(); upload(); } }, icon('photos'), 'Use a picture'),
     now && h('button', { class: 'pop-item', onclick: () => choose('') }, icon('trash'), 'Remove icon')), { label: 'Icon' });
 }
 document.addEventListener('pointerdown', (e) => {

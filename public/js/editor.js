@@ -4,6 +4,7 @@ import { locate as locateIn } from './live.js';
 import { toTodos } from './lists.js';
 import { follow, merge } from './merge.js';
 import { IN_ROW, drawRow, isPhoto, readRow, rowsOf, viewPhoto } from './photos.js';
+import { openPage, pageLine, pageNow, refreshLines } from './pages.js';
 import { createTagMenu, drawTag, openTag, tagQuery } from './tags.js';
 import { createFolds, sectionEnd, settleSections } from './fold.js';
 import { BLOCKS, COLORS, as, DEEPEST, LISTS, SHORTCUTS, insert, lengthOf, linkify, restyle, slice, solid, tagAt, tagOf, textOf, tidy, typedStyle } from './text.js';
@@ -30,6 +31,7 @@ function drawSpans(spans) {
 const blockClass = (b) => `b b-${b.t}${b.d ? ' done' : ''}${b.n ? ` n${b.n}` : ''}${b.s.length ? '' : ' empty'}`;
 const drawBlock = (b, edit) => {
   if (b.p) return drawRow(b, edit);
+  if (b.t === 'page') return pageLine(b);
   if (b.t === 'hr') return h('div', { class: 'b b-hr', data: { t: 'hr', ...(b.f ? { f: '1' } : {}) } }, h('div', { class: 'rule', contentEditable: 'false' }));
   return h('div', { class: blockClass(b), data: { t: b.t, ...(b.n ? { n: String(b.n) } : {}), ...(b.f ? { f: '1' } : {}) } }, drawSpans(b.s));
 };
@@ -58,6 +60,8 @@ export function showText(blocks, { name, onTick } = {}) {
   el.addEventListener('click', (e) => {
     const img = e.target.closest('.photo')?.querySelector('img');
     if (img) { viewPhoto(img, el); return; }
+    const page = e.target.closest('.b-page');
+    if (page) { openPage(Number(page.dataset.page)); return; }
     if (openTag(e)) return;
     const { blocks: now, folds } = shown.get(el);
     const line = e.target.closest('.b');
@@ -101,6 +105,8 @@ function readHtml(html) {
     if (node.nodeType !== Node.ELEMENT_NODE || SKIP.includes(node.nodeName)) return;
     const row = node.dataset?.photos && readRow(node.dataset.photos);
     if (row) { out.push({ t: 'photos', s: [], p: row, ...(node.dataset.f ? { f: 1 } : {}) }); cur = null; return; }
+    const page = Number(node.dataset?.page);
+    if (page && pageNow(page)) { out.push({ t: 'page', s: [], id: page, ...(node.dataset.f ? { f: 1 } : {}) }); cur = null; return; }
     const tag = node.nodeName;
     if (tag === 'HR') { out.push({ t: 'hr', s: [], ...(node.dataset.f ? { f: 1 } : {}) }); cur = null; return; }
     if (tag === 'BR') { if (cur?.s.length) cur.s.push({ ...style, x: '\n' }); return; }
@@ -153,6 +159,7 @@ function toHtml(blocks) {
     const f = b.f ? { f: '1' } : {};
     if (!isList(b)) lists = [];
     if (b.t === 'hr') box.append(h('hr', { data: f }));
+    else if (b.t === 'page') box.append(h('p', { data: { page: String(b.id), ...f } }, pageNow(b.id)?.name ?? ''));
     else if (b.p) {
       box.append(h('div', { data: { photos: JSON.stringify(b.p), ...f } }, b.p.map((x) => h('img', { src: `${location.origin}/api/photos/${x.f}`, width: 300 }))));
     } else if (isList(b)) {
@@ -177,7 +184,8 @@ function toHtml(blocks) {
 
 // ---------- the editor ----------
 // name is what folded sections are remembered under.
-export function createEditor({ blocks: start, onChange, onCaret, label, savePhoto, onUpload, me, name }) {
+// makePage: for texts that can hold pages. It answers the number of a new one.
+export function createEditor({ blocks: start, onChange, onCaret, label, savePhoto, onUpload, me, name, makePage }) {
   const folds = createFolds(name);
   const fresh = (list) => (list.length ? structuredClone(list) : [{ t: 'p', s: [] }]);
   let blocks = fresh(start);
@@ -203,7 +211,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     const r = document.createRange();
     r.setStart(el, 0);
     r.setEnd(node, offset);
-    return { i: [...root.childNodes].indexOf(el), o: r.toString().length };
+    const i = [...root.childNodes].indexOf(el);
+    return { i, o: solid(blocks[i]) ? 0 : r.toString().length };
   };
   const selection = () => {
     const s = getSelection();
@@ -811,7 +820,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
   const readBack = (typed) => {
     const good = root.childNodes.length === blocks.length && [...root.childNodes].every((n) => n.classList?.contains('b'));
     if (!good) {
-      blocks = fresh([...root.childNodes].map((n) => (n.dataset?.p ? { ...rowsOf(readRow(n.dataset.p))[0], ...(n.dataset.f ? { f: 1 } : {}) } : { t: n.dataset?.t || 'p', ...(n.dataset?.n ? { n: Number(n.dataset.n) } : {}), ...(n.dataset?.f ? { f: 1 } : {}), s: linkify(readSpans(n.nodeType === Node.TEXT_NODE ? h('p', {}, n.cloneNode()) : n)) })));
+      blocks = fresh([...root.childNodes].map((n) => (n.dataset?.p ? { ...rowsOf(readRow(n.dataset.p))[0], ...(n.dataset.f ? { f: 1 } : {}) } : n.dataset?.page ? { t: 'page', s: [], id: Number(n.dataset.page), ...(n.dataset.f ? { f: 1 } : {}) } : { t: n.dataset?.t || 'p', ...(n.dataset?.n ? { n: Number(n.dataset.n) } : {}), ...(n.dataset?.f ? { f: 1 } : {}), s: linkify(readSpans(n.nodeType === Node.TEXT_NODE ? h('p', {}, n.cloneNode()) : n)) })));
       redraw({ i: blocks.length - 1, o: lengthOf(blocks.at(-1).s) });
       changed();
       return;
@@ -865,7 +874,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     if (!sel || (sel.empty && !solid(blocks[sel.from.i]))) return null;
     const part = picked(sel);
     e.preventDefault();
-    e.clipboardData.setData('text/plain', part.map((b) => (b.t === 'hr' ? '---' : textOf(b.s))).join('\n'));
+    e.clipboardData.setData('text/plain', part.map((b) => (b.t === 'hr' ? '---' : b.t === 'page' ? pageNow(b.id)?.name ?? '' : textOf(b.s))).join('\n'));
     e.clipboardData.setData('text/html', part.length === 1 && !solid(part[0]) ? h('div', {}, h('span', {}, drawSpans(part[0].s))).innerHTML : toHtml(part));
     return sel;
   };
@@ -907,6 +916,8 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     }
     const rule = e.target.closest('.b-hr');
     if (rule) { root.focus({ preventScroll: true }); select({ i: indexOf(rule), o: 0 }); return; }
+    const page = e.target.closest('.b-page');
+    if (page) { if (e.target.closest('.page-line')) openPage(Number(page.dataset.page)); return; }
     if (getSelection().isCollapsed && openTag(e)) return;
     const head = e.target.closest('.b-fold');
     if (head && boxHit(e, head)) {
@@ -982,7 +993,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
 
   // ---------- the / menu ----------
   // The last word of each is only for finding it.
-  const MORE = [['hr', 'Divider', 'line'], ['date', 'Today’s date', "today's"], ['photos', 'Photos', 'images']];
+  const MORE = [['hr', 'Divider', 'line'], ['date', 'Today’s date', "today's"], ['photos', 'Photos', 'images'], ...(makePage ? [['page', 'Page', 'new sub-page inside']] : [])];
   const ALSO = { note: 'callout', fold: 'toggle', todo: 'checklist tasks', p: 'text' };
   const slash = h('div', { class: 'pop pop-list', hidden: true, role: 'listbox', 'aria-label': 'Turn into' });
   let slashAt = 0;
@@ -1009,10 +1020,27 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
       if (blocks[i].s.length) { blocks.splice(i + 1, 0, as({ ...blocks[i], s: [] }, 'p')); putRule(i + 1); } else putRule(i);
       return;
     }
+    if (t === 'page') { finish(at); putPage(i); return; }
     if (t !== 'photos') { finish(at); setTypeAt(i, t); redraw(at); changed(); return; }
     if (!blocks[i].s.length) blocks[i] = as(blocks[i], 'p');
     finish(at);
     choosePhotos({ i, o: at.o });
+  };
+  // A new page as a line of its own, and then straight into it.
+  const putPage = async (line) => {
+    const was = structuredClone(blocks);
+    const id = await makePage();
+    if (!id) return;
+    if (gone) { openPage(id); return; }
+    const { i } = follow(was, blocks)({ i: line, o: 0 });
+    const b = blocks[i];
+    const full = solid(b) || b.s.length > 0;
+    remember('page');
+    blocks.splice(full ? i + 1 : i, full ? 0 : 1, { t: 'page', s: [], id, ...(b.f ? { f: 1 } : {}) });
+    const put = full ? i + 1 : i;
+    if (!blocks[put + 1]) blocks.push({ t: 'p', s: [] });
+    finish({ i: put, o: 0 });
+    openPage(id);
   };
   const setTypeAt = (i, t) => { blocks[i] = as(blocks[i], t); settle(); };
   const drawSlash = (sel) => {
@@ -1108,7 +1136,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     const on = !!sel && !sel.empty && !mouseDown;
     if (!on) { tools.hidden = true; typeList.hidden = true; colorRows.hidden = true; return; }
     const { t } = blocks[sel.from.i];
-    typeName.textContent = BLOCKS.find(([k]) => k === t)?.[1] ?? (t === 'hr' ? 'Divider' : 'Photos');
+    typeName.textContent = BLOCKS.find(([k]) => k === t)?.[1] ?? (t === 'hr' ? 'Divider' : t === 'page' ? 'Page' : 'Photos');
     const now = slice(blocks[sel.from.i].s, sel.from.o, sel.from.o + 1)[0] ?? {};
     for (const b of colorRows.querySelectorAll('.swatch')) b.setAttribute('aria-pressed', String((now[b.dataset.k] ?? '') === b.dataset.c));
     // Highlights show their letter in the text's own color, as a preview.
@@ -1193,6 +1221,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     addPhotos: (list) => addFiles(list, { i: blocks.length - 1, where: blocks.at(-1).p ? 'row' : 'bottom' }),
     uploading: () => !!lastJob?.busy,
     settled: () => lastJob?.run,
+    pages: () => refreshLines(root),
     get: () => (blocks.length === 1 && !blocks[0].s.length && blocks[0].t === 'p' ? [] : structuredClone(blocks)),
     join: join3,
     // Half-written letters (phone keyboards, accents) must not be disturbed.

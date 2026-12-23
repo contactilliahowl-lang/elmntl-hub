@@ -6,8 +6,8 @@ import { chooseMonth, choosePill, moneyCell, showSide, sideLayout, sizable } fro
 
 const BALANCE_FROM = 2027; // the studio's balance adds up profits from this year on
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
-const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
-const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
+export const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
+export const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
 const METHODS = { Crypto: 'm-orange', FOP: 'm-purple', 'USD cash': 's-done', 'UAH cash': 's-done', PayPal: 's-in_progress' };
 const methodPill = (m) => h('span', { class: `pill plain ${METHODS[m] || 's-not_started'}` }, h('span', { class: 'cut' }, m));
 

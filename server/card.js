@@ -32,6 +32,11 @@ export function cleanBody(v) {
       out.push({ t: 'photos', s: [], p: block.p.map(({ f, w, h }) => ({ f, w, h })), ...(block.f ? { f: 1 } : {}) });
       continue;
     }
+    if (block?.t === 'page') { // a page inside this one
+      if (!Number.isInteger(block.id) || block.id < 1) return null;
+      out.push({ t: 'page', s: [], id: block.id, ...(block.f ? { f: 1 } : {}) });
+      continue;
+    }
     if (!block || !BLOCKS.includes(block.t) || !Array.isArray(block.s)) return null;
     const spans = [];
     for (const span of block.s) {

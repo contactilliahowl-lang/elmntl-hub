@@ -41,6 +41,11 @@ export async function api(method, path, body) {
   return data;
 }
 
+// Where photos come from. A client's link has its own place.
+let photoPlace = '/api/photos/';
+export const photosFrom = (path) => { photoPlace = path; };
+export const photoUrl = (file) => photoPlace + file;
+
 // How long things take to appear and go, the same as --t in style.css.
 export const motion = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350);
 

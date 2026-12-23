@@ -164,6 +164,109 @@ test('the link of a client shows only what is meant for the client', async () =>
   for (const x of [id, other.id]) ok(await as.owner('DELETE', `/api/trash/${x}`)); // with every file they had
 });
 
+test('pages can hold pages, move, and go to the Trash with what is inside them', async () => {
+  const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Paged' }));
+  const other = ok(await as.manager('POST', '/api/clients', { name: 'Not here' }));
+  const add = async (name, parent_id = null, to = id) => ok(await as.manager('POST', `/api/clients/${to}/pages`, { name, parent_id })).id;
+  const [a, b] = [await add('A'), await add('B')];
+  const a1 = await add('A1', a);
+  const a2 = await add('A2', a1);
+  const list = async () => ok(await as.mia('GET', `/api/clients/${id}/pages`)).map((p) => `${p.name}<${p.parent_id ?? ''}`);
+  assert.deepEqual((await list()).sort(), ['A<', `A1<${a}`, `A2<${a1}`, 'B<'].sort());
+
+  // Members read, and only leads and up change things.
+  assert.equal(ok(await as.mia('GET', `/api/projects/${a1}`)).kind, 'page');
+  assert.equal((await as.mia('POST', `/api/clients/${id}/pages`, {})).status, 403);
+  assert.equal((await as.mia('PUT', `/api/pages/${a}/place`, { parent_id: b })).status, 403);
+  assert.equal((await as.mia('PATCH', `/api/projects/${a}`, { name: 'x' })).status, 403);
+
+  // A page can't go inside itself, or to another client.
+  const foreign = await add('F', null, other.id);
+  for (const parent_id of [a, a1, a2, foreign, id]) assert.notEqual((await as.manager('PUT', `/api/pages/${a}/place`, { parent_id })).status, 200, String(parent_id));
+  ok(await as.manager('PUT', `/api/pages/${b}/place`, { parent_id: null, before: a }));
+  assert.deepEqual((await list()).filter((x) => x.endsWith('<')), ['B<', 'A<']);
+  ok(await as.manager('PUT', `/api/pages/${a}/place`, { parent_id: b }));
+
+  // A page line in a text keeps its place.
+  ok(await as.manager('PUT', `/api/projects/${id}/body`, { rev: 0, body: [{ t: 'page', id: a, s: [{ x: 'junk' }] }] }));
+  assert.deepEqual(ok(await as.mia('GET', `/api/projects/${id}`)).body.filter((x) => x.t === 'page').map((x) => [x.id, x.s]), [[a, []]]);
+
+  // They are not projects: not on the timeline, not in reports or Earnings.
+  for (const path of ['/api/projects', '/api/earnings/all', '/api/earnings/months']) assert.ok(!JSON.stringify(ok(await as.owner('GET', path))).includes('"A1"'), path);
+
+  // The Trash takes and gives back the whole branch.
+  ok(await as.manager('DELETE', `/api/projects/${a}`));
+  assert.deepEqual(await list(), ['B<']);
+  assert.equal((await as.mia('GET', `/api/projects/${a2}`)).status, 404);
+  ok(await as.manager('POST', `/api/projects/${a}/restore`));
+  assert.equal((await list()).length, 4);
+  ok(await as.manager('DELETE', `/api/projects/${id}`));
+  assert.equal((await as.mia('GET', `/api/projects/${a2}`)).status, 404);
+  ok(await as.manager('POST', `/api/projects/${id}/restore`));
+  assert.equal((await list()).length, 4);
+  for (const x of [id, other.id]) { ok(await as.manager('DELETE', `/api/projects/${x}`)); ok(await as.owner('DELETE', `/api/trash/${x}`)); }
+  assert.equal(db.get("SELECT COUNT(*) n FROM projects WHERE kind='page'").n, 0);
+});
+
+test('a monthly report of a client is the same numbers as reports and Earnings', async () => {
+  const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Monthly' }));
+  const p = await project({ name: 'Monthly film', start: '2016-03-01', end: '2016-03-20', client_id: id, members: [ids.mia], budget: 5000 });
+  await project({ name: 'Someone else', start: '2016-03-01', end: '2016-03-20', members: [ids.mia], budget: 100 });
+  const m = ok(await as.manager('POST', `/api/clients/${id}/meetings`, { day: '2016-03-05' }));
+  assert.equal(ok(await as.manager('PATCH', `/api/projects/${m.id}`, { time: 1.5 })).time, 1.5);
+  for (const time of [-1, 25, 'x']) assert.equal((await as.manager('PATCH', `/api/projects/${m.id}`, { time })).status, 400);
+  assert.equal(ok(await as.mia('GET', `/api/clients/${id}`)).meetings[0].time, 1.5);
+  ok(await as.manager('PUT', `/api/reports/${ids.mia}/2016-03/hours`, { project_id: p.id, hours: 10 }));
+  const report = ok(await as.owner('GET', `/api/reports/${ids.mia}/2016-03`)).rows.find((r) => r.id === p.id || r.project_id === p.id);
+
+  const at = `/api/clients/${id}/months/2016-03`;
+  const month = ok(await as.owner('GET', at));
+  assert.deepEqual([month.projects.map((x) => x.name), month.meetings, month.projects[0].hours], [['Monthly film'], 1.5, 10]);
+  assert.deepEqual([month.projects[0].people[0].hours, month.projects[0].people[0].price], [10, report.price]);
+  const { money } = month.projects[0];
+  assert.deepEqual([money.budget, money.people, money.profit], [500000, report.price, 500000 - report.price]);
+  const row = ok(await as.owner('GET', `/api/clients/${id}/months`)).find((x) => x.month === '2016-03');
+  assert.deepEqual([row.hours, row.meetings, row.money.budget, row.money.profit], [10, 1.5, 500000, 500000 - report.price]);
+
+  // Budgets and profit are for the owner. A member sees their own hours and nobody's money but theirs.
+  for (const who of [as.manager, as.mia]) {
+    for (const path of [at, `/api/clients/${id}/months`]) assert.ok(!/500000|"profit"|"budget":\d/.test(JSON.stringify(ok(await who('GET', path)))), path);
+  }
+  for (const path of [`/api/clients/${id}/months/2016-13`, `/api/clients/${id}/months/x`]) assert.notEqual((await as.owner('GET', path)).status, 200);
+
+  // The page of a month: one each, made by leads and up, hidden from the client at first.
+  assert.equal((await as.mia('POST', `/api/clients/${id}/months`, { month: '2016-03' })).status, 403);
+  const page = ok(await as.manager('POST', `/api/clients/${id}/months`, { month: '2016-03' }));
+  assert.equal(ok(await as.owner('POST', `/api/clients/${id}/months`, { month: '2016-03' })).id, page.id);
+  assert.deepEqual([page.kind, page.team_only, page.hours_shared], ['report', true, false]);
+  ok(await as.manager('PUT', `/api/projects/${page.id}/body`, { rev: 0, body: [{ t: 'p', s: [{ x: 'We drew a lot' }] }] }));
+
+  // The client's link: hidden, then the text, then the hours too. Never money or people.
+  const { share } = ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: true }));
+  const seen = async () => { const r = await (await fetch(`${base}/api/share/${share}`)).text(); assert.ok(!/500000|Mia|price|budget|profit|cents/i.test(r), r); return JSON.parse(r).reports; };
+  assert.deepEqual(await seen(), []);
+  ok(await as.manager('PATCH', `/api/projects/${page.id}`, { team_only: false }));
+  assert.deepEqual((await seen()).map((r) => [r.body[0].s[0].x, r.work ?? null]), [['We drew a lot', null]]);
+  ok(await as.manager('PATCH', `/api/projects/${page.id}`, { hours_shared: true }));
+  assert.deepEqual((await seen())[0].work, { projects: [{ name: 'Monthly film', icon: '', hours: 10 }], meetings: 1.5 });
+
+  // Pages on the link: a hidden one takes the ones inside it along.
+  const add = async (name, parent_id) => ok(await as.manager('POST', `/api/clients/${id}/pages`, { name, parent_id })).id;
+  const open = await add('Open page');
+  await add('Inside open', open);
+  const shut = await add('SECRET page');
+  await add('SECRET inside', shut);
+  ok(await as.manager('PATCH', `/api/projects/${shut}`, { team_only: true }));
+  ok(await as.manager('PUT', `/api/projects/${open}/body`, { rev: 0, body: [{ t: 'page', id: shut, s: [] }] }));
+  const text = await (await fetch(`${base}/api/share/${share}`)).text();
+  assert.ok(!/SECRET/.test(text), text);
+  assert.deepEqual(JSON.parse(text).pages.map((x) => x.name).sort(), ['Inside open', 'Open page']);
+
+  ok(await as.manager('DELETE', `/api/projects/${id}`));
+  ok(await as.owner('DELETE', `/api/trash/${id}`));
+  assert.equal(db.get("SELECT COUNT(*) n FROM projects WHERE kind='report'").n, 0);
+});
+
 test('a report shows the icon chosen for a project', async () => {
   const p = await project({ name: 'Iconic', start: '2018-05-01', end: '2018-05-20', icon: 'i:target:red', members: [ids.mia] });
   const path = `/api/reports/${ids.mia}/2018-05`;
