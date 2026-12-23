@@ -29,6 +29,7 @@ const LINES = {
   hr: '<path d="M2 8h12"/><path d="M4 4.500h8M4 11.500h8" opacity=".4"/>', note: '<rect x="2" y="3" width="12" height="10" rx="1.600"/><path d="M4.800 6v4M7.500 6.500h4M7.500 9.500h2.500"/>',
   fold: '<path d="M3 5.500l2.500 2.500L3 10.500M8 4.500h6M8 8h6M8 11.500h4"/>', color: '<path d="M4.500 10.500L8 2.500l3.500 8M5.700 7.800h4.600"/><path d="M3 13.500h10" stroke-width="2"/>',
   grip: '<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.200"/>',
+  settings: '<path d="M2 4.500h6.500M12.500 4.500H14M2 11.500h1.500M7.500 11.500H14"/><circle cx="10.500" cy="4.500" r="2"/><circle cx="5.500" cy="11.500" r="2"/>',
   todo: '<rect x="2.500" y="2.500" width="11" height="11" rx="1.500"/><path d="M5.200 8.200l2 2 3.700-4.200"/>', quote: '<path d="M3 3v10M6.500 4.500h7M6.500 8h7M6.500 11.500h4"/>',
 };
 const svg = (inside, size, attrs) => {

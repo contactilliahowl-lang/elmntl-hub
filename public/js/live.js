@@ -1,5 +1,5 @@
 // Hears from the app what others change, and shows where they are writing.
-import { PAGE, h, initials } from './util.js';
+import { PAGE, avatar, colorOf, h, paint } from './util.js';
 
 const listeners = new Set();
 export const onLive = (fn) => { listeners.add(fn); };
@@ -26,11 +26,6 @@ export function startLive() {
   });
   connect();
 }
-
-// ---------- people ----------
-const COLORS = ['#e5484d', '#3e8ef7', '#30a46c', '#f76b15', '#ab4aba', '#12a594', '#d6409f', '#c99a00', '#6e6ade', '#5a9a1f'];
-export const colorOf = (id) => COLORS[id % COLORS.length];
-export const face = (p) => h('span', { class: 'avatar', title: p.name, style: { background: colorOf(p.id) } }, initials(p.name));
 
 // ---------- places in the text ----------
 // Turns { i: block, o: letters into it } into a spot on the page. Each child of root is a block.
@@ -76,7 +71,7 @@ export function createCursors(root) {
       for (const p of list) {
         let s = shown.get(p.page);
         if (!s) {
-          s = { el: h('div', { class: 'cursor', style: { background: colorOf(p.id) } }, h('div', { class: 'cursor-who' }, face(p), h('span', { class: 'cursor-name', style: { background: colorOf(p.id) } }, p.name))) };
+          s = { el: h('div', { class: 'cursor', style: { background: colorOf(p.id) } }, h('div', { class: 'cursor-who' }, avatar(p), h('span', { class: 'cursor-name', style: paint(p.id) }, p.name))) };
           shown.set(p.page, s);
           layer.append(s.el);
         }

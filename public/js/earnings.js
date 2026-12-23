@@ -56,7 +56,7 @@ export async function showEarnings(box, { me, args }) {
     const cells = (m, bold) => ['budget', 'people', 'extra', 'profit'].map((k) => h('td', { class: `num c-${k}${bold ? ' strong' : ''}` },
       m[k] ? signed(m[k]) : h('span', { class: 'muted' }, '–')));
     swap(left,
-      h('div', { class: 'report-head' }, h('h1', {}, 'Studio Monthly Earnings'), h('button', { class: 'btn primary', onclick: pickMonth }, 'New')),
+      h('div', { class: 'report-head' }, h('h1', {}, 'Studio Monthly Earnings')),
       h('div', { class: 'table-wrap' }, h('table', { class: 'months' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Month'), h('th', { class: 'num c-budget' }, 'Total budget'), h('th', { class: 'num c-people' }, 'Total cost'),
           h('th', { class: 'num c-extra' }, 'Total extra costs'), h('th', { class: 'num c-profit' }, 'Total profit'))),

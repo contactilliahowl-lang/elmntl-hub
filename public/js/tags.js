@@ -1,6 +1,5 @@
 // Tagging people and projects: the menu that opens after @, and tags in comments.
-import { api, avatar, h } from './util.js';
-import { colorOf } from './live.js';
+import { api, avatar, colorOf, h } from './util.js';
 import { pageIcon, place } from './pop.js';
 import { linkify } from './text.js';
 

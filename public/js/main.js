@@ -1,13 +1,13 @@
-import { PAGE, api, attempt, avatar, dialog, field, h, thisMonth, toast } from './util.js';
+import { PAGE, api, attempt, field, h, setPeople, thisMonth, toast } from './util.js';
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
 import { showMySubs, showSubs } from './subs.js';
-import { showTeam } from './team.js';
+import { openSettings } from './settings.js';
 import { showMentions } from './mentions.js';
 import { spotlight } from './tags.js';
 import { closeCard, openCard, refreshCard } from './card.js';
-import { pageIcon } from './pop.js';
+import { icon, pageIcon } from './pop.js';
 import { onLive, startLive } from './live.js';
 
 const app = document.getElementById('app');
@@ -18,23 +18,22 @@ const PAGES = {
   subscriptions: { label: 'Studio subscriptions', group: 'Studio', roles: ['owner'], show: showSubs },
   reports: { label: 'Reports', group: 'Studio', roles: ['member', 'lead', 'manager', 'owner'], show: showReports },
   earnings: { label: 'Earnings', group: 'Studio', roles: ['owner'], show: showEarnings },
-  team: { label: 'Team', group: 'Studio', roles: ['owner'], show: showTeam },
   'my-subscriptions': { label: 'Personal subscriptions', group: 'Personal', roles: ['member', 'lead', 'manager', 'owner'], show: showMySubs },
 };
 
 // The browser says when the Hub can be installed as an app. On the PC with the server, the server window does that.
 let install = null;
-const installLink = h('button', {
-  class: 'link', hidden: true,
-  onclick: async () => { const ask = install; install = null; installLink.hidden = true; await ask?.prompt(); },
-}, 'Install app');
+const installRow = h('div', { class: 'settings-row', hidden: true }, h('span', {}, 'App for this PC'), h('button', {
+  class: 'btn',
+  onclick: async () => { const ask = install; install = null; installRow.hidden = true; await ask?.prompt(); },
+}, 'Install app'));
 window.addEventListener('beforeinstallprompt', (e) => {
   if (['localhost', '127.0.0.1'].includes(location.hostname)) return;
   e.preventDefault();
   install = e;
-  installLink.hidden = false;
+  installRow.hidden = false;
 });
-window.addEventListener('appinstalled', () => { installLink.hidden = true; });
+window.addEventListener('appinstalled', () => { installRow.hidden = true; });
 
 function authScreen({ title, text, fields, action, submit }) {
   const error = h('p', { class: 'form-error', role: 'alert' });
@@ -81,29 +80,36 @@ function showSetup() {
   }
   authScreen({
     title: 'Set up your studio',
-    text: 'This creates the owner account. You add everyone else from Team.',
+    text: 'This creates the owner account. You add everyone else in Settings, under Team.',
     fields: [field('Your name', h('input', { name: 'name', required: true, maxLength: 80, autocomplete: 'name' })), loginField(), newPassword()],
     action: 'Create studio',
     submit: (v) => api('POST', '/setup', { ...v, code }),
   });
 }
 
-const changePassword = () => dialog({
-  title: 'Change password',
-  fields: [
-    field('Current password', h('input', { name: 'current', type: 'password', required: true, autocomplete: 'current-password' })),
-    newPassword('New password, 8 characters or more'),
-  ],
-  action: 'Change password',
-  onsubmit: async (v) => { await api('POST', '/password', v); toast('Password changed.'); },
-});
-
 let refresh = null;
+let knowPeople = Promise.resolve(); // done once everyone's color is known
 async function start() {
   const { needs_setup: needsSetup, me, dev, address } = await api('GET', '/me');
   if (me) me.address = address; // where the team opens it, for copied links
   if (needsSetup) return showSetup();
   if (!me) return showLogin();
+  // ---------- people ----------
+  const myName = h('span', { class: 'account-name' }, me.name);
+  const loadPeople = () => {
+    knowPeople = api('GET', '/users').then((users) => {
+      setPeople(users);
+      me.name = users.find((u) => u.id === me.id).name;
+      myName.textContent = me.name;
+    }).catch(() => {});
+    return knowPeople;
+  };
+  onLive((e) => { if (e.people || e.type === 'open') loadPeople(); });
+  await loadPeople();
+  const settings = (tab) => openSettings({
+    me, tab, install: installRow, changed: () => { myName.textContent = me.name; },
+    onClose: () => { if (refresh) attempt(refresh); attempt(async () => refreshCard()); window.dispatchEvent(new Event('favorites')); },
+  });
 
   const page = h('main', { id: 'page' });
   const links = Object.entries(PAGES).filter(([, p]) => p.roles.includes(me.role))
@@ -169,19 +175,13 @@ async function start() {
         return [group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
       }).filter(Boolean)),
       favorites,
-      h('div', { class: 'account' }, avatar(me),
-        h('div', {}, h('div', { class: 'account-name' }, me.name), h('div', { class: 'muted small' }, me.role)),
-        installLink,
-        h('button', { class: 'link', onclick: changePassword }, 'Password'),
-        h('button', {
-          class: 'link',
-          onclick: () => attempt(async () => { await api('POST', '/logout'); location.hash = ''; location.reload(); }),
-        }, 'Sign out'))),
+      h('div', { class: 'account' }, myName, h('button', { class: 'tool', 'aria-label': 'Settings', title: 'Settings', onclick: () => settings() }, icon('settings')))),
     page));
 
   let run = 0;
   const go = async () => {
     let [, key = 'timeline', ...rest] = location.hash.split('/');
+    if (key === 'team') { history.replaceState(null, '', '#/timeline'); setTimeout(() => settings('team')); } // where it used to be
     if (key === 'project') key = 'timeline'; else if (key === 'timeline') rest = []; // #/project/12 opens that card
     const def = PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
     for (const a of links) {
@@ -223,6 +223,7 @@ const catchUp = async () => {
   soon = 0;
   const busy = document.querySelector('dialog[open]')
     || (!document.querySelector('.tl') && document.activeElement?.matches('#page :is(input, textarea)'));
+  await knowPeople;
   if (busy) { soon = setTimeout(catchUp, 2000); return; }
   if (refresh) await attempt(refresh);
   window.dispatchEvent(new Event('favorites'));

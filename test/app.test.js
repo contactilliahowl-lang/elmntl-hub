@@ -165,7 +165,9 @@ test('roles only reach what they should', async () => {
   await expect('manager', 'PUT', `/api/reports/${ids.manager}/${m}/rate`, 403, { rate: 999 });
   await expect('manager', 'GET', `/api/reports/${ids.owner}/${m}`, 403);
   await expect('manager', 'GET', '/api/earnings/all', 403);
-  await expect('manager', 'POST', '/api/users', 403, {});
+  await expect('mia', 'POST', '/api/users', 403, {});
+  for (const role of ['lead', 'manager', 'owner']) await expect('manager', 'POST', '/api/users', 403, { name: 'x', login: 'x', password: PW, role });
+  await expect('manager', 'PATCH', `/api/users/${ids.mia}`, 403, { password: PW });
   await expect('manager', 'PATCH', `/api/users/${ids.manager}`, 403, { role: 'owner' });
   await expect('manager', 'POST', '/api/costs', 403, { label: 'rent', amount: 1, month: m });
   await expect('owner', 'PATCH', `/api/users/${ids.owner}`, 409, { role: 'member' });
@@ -321,6 +323,24 @@ test('everyone has subscriptions of their own that nobody else sees or pays for'
   assert.equal((await as.mia('GET', '/api/subscriptions')).status, 403);
   ok(await as.mia('DELETE', url, {}));
   assert.deepEqual(await mine(as.mia), []);
+});
+
+test('people choose their own name and color, and managers can add members', async () => {
+  const me = async (who) => ok(await who('GET', '/api/me')).me;
+  const before = await me(as.mia);
+  assert.equal(before.color, '');
+  ok(await as.mia('PATCH', '/api/me', { color: '#12A594' }));
+  ok(await as.mia('PATCH', '/api/me', { name: ' Mia B ', role: 'owner', active: false }));
+  const now = await me(as.mia);
+  assert.deepEqual([now.name, now.color, now.role, now.active], ['Mia B', '#12a594', 'member', true]);
+  assert.equal(ok(await as.manager('GET', '/api/users')).find((u) => u.id === ids.mia).color, '#12a594');
+  for (const bad of [{ color: 'red' }, { color: '#12a59' }, { color: 'url(x)' }, { color: null }, { name: ' ' }]) assert.equal((await as.mia('PATCH', '/api/me', bad)).status, 400);
+  assert.equal((await client()('PATCH', '/api/me', { name: 'x' })).status, 401);
+  ok(await as.mia('PATCH', '/api/me', { name: before.name }));
+  const { id, role } = ok(await as.manager('POST', '/api/users', { name: 'New', login: 'new', password: PW, role: 'member', rate: 12 }));
+  assert.equal(role, 'member');
+  ok(await client()('POST', '/api/login', { login: 'new', password: PW }));
+  ok(await as.owner('PATCH', `/api/users/${id}`, { active: false }));
 });
 
 test('archived projects keep everything, and sub-items go along', async () => {

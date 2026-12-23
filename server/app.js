@@ -157,7 +157,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     if (users.length) live.mentions(users);
   };
 
-  const publicUser = (u) => ({ id: u.id, name: u.name, role: u.role, active: !!u.active });
+  const publicUser = (u) => ({ id: u.id, name: u.name, role: u.role, active: !!u.active, color: u.color });
 
   const session = (req, res, userId) => {
     const secure = secureCookies || visitor(req).https;
@@ -219,16 +219,27 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { ok: true };
   });
 
+  // Your own name and color.
+  route('PATCH', '/api/me', 'member', ({ me, body }) => {
+    const name = 'name' in body ? text(body.name, 'Name', 80) : me.name;
+    const color = 'color' in body ? String(body.color).toLowerCase() : me.color;
+    need(color === me.color || /^#[0-9a-f]{6}$/.test(color), 400, 'That color is not valid.');
+    db.run('UPDATE users SET name=?, color=? WHERE id=?', name, color, me.id);
+    return publicUser(findUser(me.id));
+  });
+
   // ---------- team ----------
   route('GET', '/api/users', 'member', ({ me }) =>
     db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE').map((u) => ({
       ...publicUser(u), ...(me.role === 'owner' ? { login: u.login } : {}),
     })));
 
-  route('POST', '/api/users', 'owner', async ({ body }) => {
+  // Leads and managers can add members. Everything else about the team is for owners.
+  route('POST', '/api/users', 'manager', async ({ me, body }) => {
     const name = text(body.name, 'Name', 80);
     const login = text(body.login, 'Login', 80);
     const role = oneOf(body.role, ROLES, 'role');
+    need(me.role === 'owner' || role === 'member', 403, 'Only owners can add leads, managers and owners.');
     const rate = money(body.rate ?? 0, 'Rate');
     const payment = freeText(body.payment ?? '', 'Payment method', 2000);
     const hash = await hashPassword(password(body.password));
@@ -459,7 +470,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
 
   // ---------- where you were tagged ----------
   route('GET', '/api/mentions', 'member', ({ me }) =>
-    db.all(`SELECT m.id, m.place, m.source, m.text, m.created_at, m.seen, b.name AS by_name, p.name AS project, p.icon, p.body
+    db.all(`SELECT m.id, m.place, m.source, m.text, m.created_at, m.seen, b.id AS by_id, b.name AS by_name, p.name AS project, p.icon, p.body
       FROM mentions m JOIN users b ON b.id=m.by_id LEFT JOIN projects p ON p.id=m.project_id
       WHERE m.user_id=? ORDER BY m.id DESC LIMIT 200`, me.id)
       .filter((m) => mayOpen(me, m.place))
@@ -876,7 +887,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     if (req.method !== 'GET' && hit.r.kind !== 'quiet') {
       const project = /^\/api\/(projects|comments|assets)\b/.test(path) ? answer.id ?? Number(params.id) : null;
       const name = /^\/api\/projects\/\d+$/.test(path) && 'name' in body ? { name: answer.name } : {};
-      live.changed({ project, by: pageOf(req), ...name });
+      live.changed({ project, by: pageOf(req), ...name, ...(/^\/api\/(users|me)\b/.test(path) ? { people: true } : {}) });
     }
     return answer;
   }

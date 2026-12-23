@@ -84,7 +84,7 @@ async function subsPage(box, { url, title, table, about, gone }) {
     const counts = (s) => s.day && s.start <= now && (!s.end || s.end >= now);
     const label = (s) => s.name || 'this subscription';
     swap(box,
-      h('div', { class: 'report-head' }, h('h1', {}, title), h('button', { class: 'btn primary', onclick: add }, 'New')),
+      h('div', { class: 'report-head' }, h('h1', {}, title)),
       h('p', { class: 'muted' }, `${about} One without a start date isn't counted. Right-click a line to change how often it renews.`),
       h('div', { class: 'subs-wrap' }, sizable(table, h('table', { class: 'tasks subs' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Every'), h('th', {}, 'Start date'), h('th', {}, 'Renews'), h('th', {}, 'Last month'))),

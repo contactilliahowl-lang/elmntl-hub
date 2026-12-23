@@ -16,7 +16,12 @@ export function createLive(whoIs) {
 
   // Asked before everything that is sent, so someone who was removed gets nothing more.
   const allowed = (page) => {
-    try { return whoIs(page.req)?.id === page.user.id; } catch { return false; } // (the app is closing)
+    try {
+      const user = whoIs(page.req);
+      if (user?.id !== page.user.id) return false;
+      page.user = user; // they may have a new name
+      return true;
+    } catch { return false; } // (the app is closing)
   };
   const drop = (page) => {
     if (pages.get(page.id) !== page) return;

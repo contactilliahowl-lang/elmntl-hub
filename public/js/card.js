@@ -2,7 +2,7 @@
 import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fadeOut, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
 import { COLORS, EMOJI, SHAPE_NAMES, atMouse, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
 import { createEditor, redrawText, showText } from './editor.js';
-import { createCursors, face, onLive } from './live.js';
+import { createCursors, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
 import { createTalk } from './talk.js';
 import { isPhoto, savePhoto } from './photos.js';
@@ -544,7 +544,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       return { ...o, told, caret: old?.told === told ? old.caret : o.caret };
     });
     const faces = new Map(others.filter((o) => o.id !== me.id).map((o) => [o.id, o]));
-    hereBox.replaceChildren(...[...faces.values()].map(face));
+    hereBox.replaceChildren(...[...faces.values()].map((p) => avatar(p)));
     drawCursors();
   };
   // Unsent writing takes the cursor along with it, so it is only sent by itself when all is saved.

@@ -29,7 +29,7 @@ It uses [Tailscale](https://tailscale.com) Funnel, which is free. Only the PC wi
 
 The PC has to be on and awake. Anyone with the address can open the sign-in page, so use strong passwords. Wrong passwords are limited.
 
-Teammates can press **Install app** at the bottom of the menu (Chrome, Edge and similar browsers). The Hub then opens in its own window and is in their Windows search too.
+Teammates can press **Install app** in Settings (Chrome, Edge and similar browsers). The Hub then opens in its own window and is in their Windows search too.
 
 ## Your data
 
@@ -57,7 +57,10 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 | See and set budgets | | | yes |
 | Edit members' hours, rates, extras | | yes | yes |
 | Edit managers' and owners' reports | | | yes |
-| Mark as paid, earnings, team | | | yes |
+| Add members to the team | | yes | yes |
+| Mark as paid, earnings, change roles and passwords | | | yes |
+
+**Settings**, at the bottom of the menu, has your name, your color and your password. The team is there too, for leads, managers and owners.
 
 ## Writing in projects
 

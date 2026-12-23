@@ -56,7 +56,13 @@ export function fadeOut(el) {
 
 export function toast(message, kind = 'info') {
   const el = h('div', { class: `toast ${kind}` }, message);
-  document.getElementById('toasts').append(el);
+  const box = document.getElementById('toasts');
+  box.append(el);
+  if (box.showPopover) { // over an open window too
+    box.popover = 'manual';
+    if (box.matches(':popover-open')) box.hidePopover();
+    box.showPopover();
+  }
   setTimeout(() => fadeOut(el), kind === 'error' ? 7000 : 3000);
 }
 
@@ -99,7 +105,18 @@ export const monthName = (m) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 
 
 export const stagePill = (s) => h('span', { class: `pill s-${s}` }, stageName(s));
 export const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase();
-export const avatar = (user) => h('span', { class: 'avatar', title: user.name }, initials(user.name));
+// Everyone has a color: the one they chose, or else one that goes with their number.
+export const PEOPLE_COLORS = ['#e5484d', '#3e8ef7', '#30a46c', '#f76b15', '#ab4aba', '#12a594', '#d6409f', '#c99a00', '#6e6ade', '#5a9a1f'];
+const chosen = new Map(); // user id -> color
+export const setPeople = (users) => { for (const u of users) chosen.set(u.id, u.color); };
+export const colorOf = (id) => chosen.get(id) || PEOPLE_COLORS[id % PEOPLE_COLORS.length];
+// The color as a background, with letters that can be read on it.
+export function paint(id) {
+  const color = colorOf(id);
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return { background: color, color: r * 0.299 + g * 0.587 + b * 0.114 > 170 ? '#1b1b1d' : '#fff' };
+}
+export const avatar = (user) => h('span', { class: 'avatar', title: user.name, style: user.id ? paint(user.id) : {} }, initials(user.name));
 export const options = (list, value) =>
   list.map(([k, label]) => h('option', { value: k, selected: k === value }, label));
 

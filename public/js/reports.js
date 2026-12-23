@@ -115,8 +115,7 @@ async function showOne(box, me, id, month) {
   function drawList() {
     const canAdd = me.role === 'owner' || (me.role !== 'member' && who.role === 'member');
     swap(left,
-      h('div', { class: 'report-head' }, h('h1', {}, h('span', { class: 'emoji' }, '💵'), ` ${who.name} | report`),
-        canAdd && h('button', { class: 'btn primary', onclick: pickMonth }, 'New')),
+      h('div', { class: 'report-head' }, h('h1', {}, h('span', { class: 'emoji' }, '💵'), ` ${who.name} | report`)),
       h('table', { class: 'months' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'))),
         h('tbody', {}, months.map((m) => h('tr', { class: m.month === month ? 'on' : '', onclick: () => open(m.month) },

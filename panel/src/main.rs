@@ -505,7 +505,7 @@ impl App {
         } else {
             area("members").show(ui, |ui| {
                 if new {
-                    ui.label(text("Nobody yet. Create the owner account first, then add people in Hub under Team.", 14.0, WHITE));
+                    ui.label(text("Nobody yet. Create the owner account first, then add people in Hub, in Settings under Team.", 14.0, WHITE));
                 }
                 for m in self.status.members.clone() {
                     self.draw_member(ui, &m, up);

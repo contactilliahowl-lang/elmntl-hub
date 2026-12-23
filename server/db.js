@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 16) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 17) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -335,6 +335,8 @@ export function openDb(file, { beforeUpgrade } = {}) {
   }
   // Version 16: people's own subscriptions. user_id is whose it is, NULL for the studio's.
   if (version < 16) db.exec('BEGIN; ALTER TABLE subscriptions ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE; PRAGMA user_version = 16; COMMIT;');
+  // Version 17: the color a person chose for themselves, like #3e8ef7. Empty until then.
+  if (version < 17) db.exec("BEGIN; ALTER TABLE users ADD COLUMN color TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 17; COMMIT;");
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, db.prepare(sql));

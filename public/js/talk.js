@@ -52,7 +52,7 @@ export function createTalk({ me, post, remove, canSee }) {
     if (place && place !== seen) { seen = place; api('POST', '/mentions/seen', { place }).catch(() => {}); }
     drawList(comments);
   };
-  const drawList = (comments) => list.replaceChildren(...comments.map((c) => h('div', { class: 'comment', data: { comment: String(c.id) } }, avatar({ name: c.user_name }),
+  const drawList = (comments) => list.replaceChildren(...comments.map((c) => h('div', { class: 'comment', data: { comment: String(c.id) } }, avatar({ id: c.user_id, name: c.user_name }),
     h('div', { class: 'grow' }, h('div', { class: 'comment-top' }, h('b', {}, c.user_name), h('span', { class: 'muted small' }, when(c.created_at)),
       (c.user_id === me.id || me.role === 'owner') && h('button', {
         class: 'tool', 'aria-label': 'Delete comment', title: 'Delete',

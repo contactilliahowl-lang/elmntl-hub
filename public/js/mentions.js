@@ -11,7 +11,7 @@ export async function showMentions(box, { openMention }) {
     const found = await api('GET', '/mentions');
     all.hidden = !found.some((m) => !m.seen);
     list.replaceChildren(...(found.length ? found.map((m) => h('button', { class: `mention ${m.seen ? '' : 'new'}`, onclick: () => openMention(m) },
-      avatar({ name: m.by_name }),
+      avatar({ id: m.by_id, name: m.by_name }),
       h('span', { class: 'mention-what' },
         h('span', { class: 'mention-top' }, h('b', {}, m.by_name), h('span', { class: 'muted' }, m.source === 'text' ? 'tagged you in' : 'tagged you in a comment in'),
           m.icon ? pageIcon(m.icon) : icon('list'), h('span', { class: 'cut' }, m.title)),
