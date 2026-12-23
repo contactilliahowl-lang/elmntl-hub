@@ -162,9 +162,9 @@ export async function openCard(id, { me, onChange, fresh = false }) {
         closePop();
         const kids = projects.some((x) => x.parent_id === p.id);
         dialog({
-          title: `Delete ${p.name}?`,
-          text: `This also deletes its text, comments and uploaded files${kids ? ', and its sub-items' : ''}. It cannot be undone.`,
-          action: 'Delete',
+          title: `Move ${p.name} to the Trash?`,
+          text: `${kids ? 'Its sub-items go along. ' : ''}You can restore it for 30 days from the Trash, at the bottom of the timeline.`,
+          action: 'Move to Trash',
           danger: true,
           onsubmit: async () => { await api('DELETE', `/projects/${p.id}`); remove(); await attempt(async () => onChange?.()); },
         });

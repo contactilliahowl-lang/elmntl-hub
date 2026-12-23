@@ -229,6 +229,13 @@ select.pill option { background: var(--raised); }
 .archive-tab:hover { background: #2a2b31; color: #d6d3ce; }
 .archive-tab .ico:last-child { transition: rotate var(--t) var(--ease); }
 .archive-tab[aria-expanded=true] .ico:last-child { rotate: 180deg; }
+dialog.trash { width: min(560px, calc(100vw - 32px)); padding: 0; }
+.trash-in { padding: 20px 22px; outline: 0; }
+.trash-top { display: flex; align-items: center; }
+.trash-list { display: grid; max-height: min(420px, 60vh); margin-top: 10px; overflow: auto; }
+.trash-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 0; border-top: 1px solid var(--line); }
+.trash-row > svg { flex: none; width: 18px; height: 18px; }
+.trash-row .grow { min-width: 0; }
 .archived .tl-name, .archived .bar { --c: #191a1b; color: #a3a09b; }
 .archived .bar .avatar { opacity: .6; }
 .name.none-here { display: block; line-height: var(--row); }

@@ -91,7 +91,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return u;
   };
   const findProject = (id) => {
-    const p = db.get('SELECT * FROM projects WHERE id=?', Number(id) || 0);
+    const p = db.get('SELECT * FROM live_projects WHERE id=?', Number(id) || 0);
     need(p, 404, 'That project was not found.');
     return p;
   };
@@ -275,7 +275,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
     const comments = new Map(db.all('SELECT project_id, COUNT(*) AS n FROM comments GROUP BY project_id').map((c) => [c.project_id, c.n]));
     const favorites = new Set(db.all('SELECT project_id FROM favorites WHERE user_id=?', me.id).map((f) => f.project_id));
-    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived FROM projects ORDER BY start, id').map((p) => ({
+    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived FROM live_projects ORDER BY start, id').map((p) => ({
       ...p,
       type: JSON.parse(p.type),
       archived: !!p.archived,
@@ -295,8 +295,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       master,
       can_edit: canEdit,
       ...(me.role === 'owner' && !parentId ? { monthly: isMonthly(id) } : {}),
-      blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=?', id).map((x) => x.id),
-      blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=?', id).map((x) => x.id),
+      blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=? AND blocker_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
+      blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=? AND blocked_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
       assets: db.all('SELECT id, name, url, bytes, file FROM assets WHERE project_id=? AND photo=0 ORDER BY id', id)
         .map(({ file, ...a }) => ({ ...a, picture: file && isImage(a.name) ? file : null })),
       comments: db.all(`SELECT c.id, c.text, c.created_at, c.user_id, u.name AS user_name FROM comments c
@@ -330,7 +330,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const parent = topProjectId(v);
     if (parent === old.parent_id || parent === null) return parent;
     need(parent !== old.id, 400, 'A project cannot be inside itself.');
-    need(!db.get('SELECT 1 FROM projects WHERE parent_id=?', old.id), 409, 'This project has sub-items, so it cannot become one.');
+    need(!db.get('SELECT 1 FROM live_projects WHERE parent_id=?', old.id), 409, 'This project has sub-items, so it cannot become one.');
+    need(!db.get('SELECT 1 FROM projects WHERE parent_id=?', old.id), 409, 'This project has sub-items in the Trash, so it cannot become one.');
     need(!old.budget && !db.get('SELECT 1 FROM hours WHERE project_id=?', old.id) && !db.get('SELECT 1 FROM costs WHERE project_id=?', old.id),
       409, 'This project is already used in reports or earnings, so it cannot become a sub-item.');
     return parent;
@@ -425,15 +426,35 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { budget: cents };
   });
 
-  route('DELETE', '/api/projects/:id', 'manager', async ({ params }) => {
+  // Tags in a project leave Mentions with it and come back with it, so the red number is counted again.
+  const tellTagged = (id) => {
+    const users = db.all('SELECT DISTINCT user_id FROM mentions WHERE project_id IN (SELECT id FROM projects WHERE id=? OR parent_id=?)', id, id);
+    if (users.length) live.mentions(users.map((x) => x.user_id));
+  };
+  // Deleting puts a project in the Trash, with everything it has. What people were paid for stays out of it, so nobody's pay changes.
+  route('DELETE', '/api/projects/:id', 'manager', ({ me, params }) => db.tx(() => {
+    const p = findProject(params.id);
+    need(!db.get('SELECT 1 FROM hours WHERE project_id=?', p.id), 409,
+      'People have hours on this project, so deleting it would change their pay. Clear the hours first, or archive it.');
+    need(!db.get('SELECT 1 FROM report_lines WHERE project_id=? AND cents IS NOT NULL', p.id), 409,
+      'People are paid for this project in their reports, so deleting it would change their pay. Clear those prices first, or archive it.');
+    need(!db.get('SELECT 1 FROM costs WHERE project_id=?', p.id), 409,
+      'This project has costs. Remove them first, or archive it.');
+    db.run('UPDATE projects SET trashed=?, trashed_by=? WHERE id=?', new Date().toISOString(), me.id, p.id);
+    tellTagged(p.id);
+    return { ok: true };
+  }));
+
+  // ---------- trash ----------
+  const TRASH_DAYS = 30;
+  const inTrash = (id) => {
+    const p = db.get('SELECT * FROM projects WHERE id=? AND trashed IS NOT NULL', Number(id) || 0);
+    need(p, 404, 'That project is not in the Trash anymore.');
+    return p;
+  };
+  const deleteForever = async (id) => {
     const stored = db.tx(() => {
-      const p = findProject(params.id);
-      need(!db.get('SELECT 1 FROM hours WHERE project_id=?', p.id), 409,
-        'People have hours on this project, so deleting it would change their pay. Clear the hours first, or archive it.');
-      need(!db.get('SELECT 1 FROM report_lines WHERE project_id=? AND cents IS NOT NULL', p.id), 409,
-        'People are paid for this project in their reports, so deleting it would change their pay. Clear those prices first, or archive it.');
-      need(!db.get('SELECT 1 FROM costs WHERE project_id=?', p.id), 409,
-        'This project has costs. Remove them first, or archive it.');
+      const p = inTrash(id);
       // A photo that was copied into another project's text moves there.
       for (const a of db.all('SELECT a.id, a.file FROM assets a JOIN projects p ON p.id=a.project_id WHERE a.photo=1 AND (p.id=? OR p.parent_id=?)', p.id, p.id)) {
         const other = db.get('SELECT id FROM projects WHERE id<>? AND parent_id IS NOT ? AND instr(body, ?)', p.id, p.id, a.file);
@@ -445,8 +466,31 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       return list.map((a) => a.file);
     });
     await files.remove(stored);
+  };
+  // A sub-item that was deleted before its project shows up again when the project is back.
+  route('GET', '/api/trash', 'manager', () =>
+    db.all(`SELECT p.id, p.name, p.icon, p.trashed, u.name AS by_name, t.name AS parent,
+      (SELECT COUNT(*) FROM projects k WHERE k.parent_id=p.id AND k.trashed IS NULL) AS subs
+      FROM projects p LEFT JOIN projects t ON t.id=p.parent_id LEFT JOIN users u ON u.id=p.trashed_by
+      WHERE p.trashed IS NOT NULL AND t.trashed IS NULL ORDER BY p.trashed DESC, p.id DESC`)
+      .map(({ trashed, ...p }) => ({ ...p, days_left: Math.max(1, Math.ceil(TRASH_DAYS - (Date.now() - Date.parse(trashed)) / 86_400_000)) })));
+  route('POST', '/api/projects/:id/restore', 'manager', ({ params }) => db.tx(() => {
+    const p = inTrash(params.id);
+    need(!p.parent_id || !db.get('SELECT 1 FROM projects WHERE id=? AND trashed IS NOT NULL', p.parent_id), 409, 'Restore its project first.');
+    db.run('UPDATE projects SET trashed=NULL, trashed_by=NULL WHERE id=?', p.id);
+    tellTagged(p.id);
+    return { id: p.id };
+  }));
+  route('DELETE', '/api/trash/:id', 'owner', async ({ params }) => {
+    await deleteForever(params.id);
     return { ok: true };
   });
+  const emptyTrash = async () => {
+    const before = new Date(Date.now() - TRASH_DAYS * 86_400_000).toISOString();
+    for (const { id } of db.all('SELECT id FROM projects WHERE trashed<? ORDER BY parent_id IS NULL, id', before)) {
+      try { await deleteForever(id); } catch (e) { console.error('The Trash could not be cleaned:', e.message); }
+    }
+  };
 
   route('PUT', '/api/projects/:id/favorite', 'member', ({ me, params, body }) => {
     const { id } = findProject(params.id);
@@ -471,8 +515,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   // ---------- where you were tagged ----------
   route('GET', '/api/mentions', 'member', ({ me }) =>
     db.all(`SELECT m.id, m.place, m.source, m.text, m.created_at, m.seen, b.id AS by_id, b.name AS by_name, p.name AS project, p.icon, p.body
-      FROM mentions m JOIN users b ON b.id=m.by_id LEFT JOIN projects p ON p.id=m.project_id
-      WHERE m.user_id=? ORDER BY m.id DESC LIMIT 200`, me.id)
+      FROM mentions m JOIN users b ON b.id=m.by_id LEFT JOIN live_projects p ON p.id=m.project_id
+      WHERE m.user_id=? AND (m.project_id IS NULL OR p.id IS NOT NULL) ORDER BY m.id DESC LIMIT 200`, me.id)
       .filter((m) => mayOpen(me, m.place))
       .map(({ project, seen, body, ...m }) => {
         // The line as it is now: most of it is written after the tag.
@@ -498,6 +542,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('DELETE', '/api/comments/:id', 'member', ({ me, params }) => {
     const c = db.get('SELECT * FROM comments WHERE id=?', Number(params.id) || 0);
     need(c, 404, 'That comment was not found.');
+    findProject(c.project_id);
     need(c.user_id === me.id || me.role === 'owner', 403, 'You can only delete your own comments.');
     db.run('DELETE FROM comments WHERE id=?', c.id);
     forgetComment(`comments ${c.id}`);
@@ -548,6 +593,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const findAsset = (id) => {
     const a = db.get('SELECT * FROM assets WHERE id=?', Number(id) || 0);
     need(a, 404, 'That file was not found.');
+    findProject(a.project_id);
     return a;
   };
   route('GET', '/api/files/:id', 'member', async ({ params, res }) => {
@@ -841,7 +887,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return {
       ...e,
       // Projects paid once that run in this month but end, and so count, in a later one.
-      running: db.all(`SELECT id, name, icon, end FROM projects WHERE parent_id IS NULL AND start<=? AND end>?
+      running: db.all(`SELECT id, name, icon, end FROM live_projects WHERE parent_id IS NULL AND start<=? AND end>?
         AND id NOT IN (SELECT project_id FROM project_money WHERE monthly=1) ORDER BY end, id`,
         `${params.period}-31`, `${params.period}-31`),
       methods: db.all("SELECT DISTINCT method FROM project_money WHERE method<>'' ORDER BY method COLLATE NOCASE").map((r) => r.method),
@@ -933,6 +979,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     }
   });
   server.on('close', live.stop);
+  server.emptyTrash = emptyTrash;
+  emptyTrash();
+  const cleaning = setInterval(emptyTrash, 60 * 60 * 1000).unref();
+  server.on('close', () => clearInterval(cleaning));
   server.requestTimeout = 60 * 60 * 1000; // big files over a slow connection
   return server;
 }

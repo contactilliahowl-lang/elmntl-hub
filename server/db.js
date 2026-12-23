@@ -198,7 +198,7 @@ export function openDb(file, { beforeUpgrade } = {}) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   const existing = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get();
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (existing && version < 17) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
+  if (existing && version < 18) beforeUpgrade?.((target) => db.prepare('VACUUM INTO ?').run(target));
   db.exec(SCHEMA);
   // Changes made after the first release. Each one runs once per database.
   if (version < 1) {
@@ -337,6 +337,16 @@ export function openDb(file, { beforeUpgrade } = {}) {
   if (version < 16) db.exec('BEGIN; ALTER TABLE subscriptions ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE; PRAGMA user_version = 16; COMMIT;');
   // Version 17: the color a person chose for themselves, like #3e8ef7. Empty until then.
   if (version < 17) db.exec("BEGIN; ALTER TABLE users ADD COLUMN color TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 17; COMMIT;");
+  // Version 18: the Trash. trashed is when a project was deleted and trashed_by who did it, both empty for all others.
+  if (version < 18) {
+    db.exec(`BEGIN;
+      ALTER TABLE projects ADD COLUMN trashed TEXT;
+      ALTER TABLE projects ADD COLUMN trashed_by INTEGER REFERENCES users(id);
+      PRAGMA user_version = 18; COMMIT;`);
+  }
+  // Everything except what is in the Trash. A sub-item is there too when its project is. Read projects from here.
+  db.exec(`CREATE TEMP VIEW live_projects AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL
+    AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.id = p.parent_id AND t.trashed IS NOT NULL)`);
   const cache = new Map();
   const stmt = (sql) => {
     if (!cache.has(sql)) cache.set(sql, db.prepare(sql));

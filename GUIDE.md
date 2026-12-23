@@ -46,12 +46,13 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 - Price = hours x that month's rate. A new rate applies from the month you set it, onward.
 - Marking a month as paid locks its hours, rate and payment method. An owner can unlock it.
 - A subscription counts once it has a start date. The studio's count in Earnings. The ones at **Personal subscriptions** are seen only by the person who added them and count nowhere.
+- A deleted project goes to the **Trash**, at the bottom of the timeline, and can be restored for 30 days. Until then it counts nowhere. Only owners can delete it for good sooner.
 - Profit = budget - people - extra costs. A project counts in the period it ends.
 
 | | Member | Lead, Manager | Owner |
 |---|---|---|---|
 | See the timeline and own report | yes | yes | yes |
-| Edit projects | | yes | yes |
+| Edit, delete and restore projects | | yes | yes |
 | Keep a private list of own subscriptions | yes | yes | yes |
 | Comment on projects, tag people, tick to-dos | yes | yes | yes |
 | See and set budgets | | | yes |

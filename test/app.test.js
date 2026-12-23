@@ -361,6 +361,61 @@ test('people choose their own name and color, and managers can add members', asy
   ok(await as.owner('PATCH', `/api/users/${id}`, { active: false }));
 });
 
+test('deleted projects wait in the Trash, count nowhere, and come back whole', async () => {
+  const p = await project({ name: 'Gone', start: '2036-01-01', end: '2036-02-20', budget: 700, members: [ids.mia] });
+  const sub = await project({ name: 'Early', parent_id: p.id, start: '2036-01-02', end: '2036-01-03' });
+  const sub2 = await project({ name: 'Late', parent_id: p.id, start: '2036-01-02', end: '2036-01-03' });
+  ok(await as.manager('POST', `/api/projects/${p.id}/comments`, { text: `look @[mia](u${ids.mia})` }));
+  ok(await as.manager('PUT', `/api/reports/${ids.mia}/2036-02/line`, { project_id: p.id, note: 'keep me' }));
+  const see = async () => ({
+    list: ok(await as.mia('GET', '/api/projects')).filter((x) => [p.id, sub.id, sub2.id].includes(x.id)).map((x) => x.id),
+    card: (await as.mia('GET', `/api/projects/${p.id}`)).status,
+    report: ok(await as.mia('GET', `/api/reports/${ids.mia}/2036-02`)).rows.map((x) => x.note),
+    coming: ok(await as.mia('GET', `/api/reports/${ids.mia}/2036-01`)).running.length,
+    months: ok(await as.mia('GET', `/api/reports/${ids.mia}/months`)).some((m) => m.month === '2036-02'),
+    earned: ok(await as.owner('GET', '/api/earnings/2036-02')).totals.budget,
+    later: ok(await as.owner('GET', '/api/earnings/2036-01')).running.length,
+    earningMonth: ok(await as.owner('GET', '/api/earnings/months')).some((m) => m.month === '2036-02'),
+    tagged: ok(await as.mia('GET', '/api/mentions')).filter((m) => m.place === `project/${p.id}`).length,
+  });
+  const trash = async () => ok(await as.manager('GET', '/api/trash')).filter((x) => [p.id, sub.id, sub2.id].includes(x.id));
+  const before = await see();
+  assert.deepEqual([before.report, before.coming, before.months, before.earned, before.later, before.earningMonth, before.tagged], [['keep me'], 1, true, 70000, 1, true, 1]);
+
+  // One sub-item first, then the project with the other one.
+  ok(await as.manager('DELETE', `/api/projects/${sub.id}`));
+  assert.deepEqual((await trash()).map((x) => [x.name, x.parent, x.by_name, x.days_left]), [['Early', 'Gone', 'manager', 30]]);
+  ok(await as.manager('DELETE', `/api/projects/${p.id}`));
+  assert.deepEqual(await see(), { list: [], card: 404, report: [], coming: 0, months: false, earned: 0, later: 0, earningMonth: false, tagged: 0 });
+  assert.deepEqual((await trash()).map((x) => [x.name, x.subs]), [['Gone', 1]]);
+  assert.equal((await as.manager('GET', `/api/projects/${sub2.id}`)).status, 404);
+  assert.equal((await as.manager('PATCH', `/api/projects/${p.id}`, { name: 'x' })).status, 404);
+  assert.equal((await as.manager('POST', '/api/projects', { start: '2036-01-01', end: '2036-01-01', parent_id: p.id })).status, 404);
+  assert.equal((await as.manager('POST', `/api/projects/${sub.id}/restore`)).status, 409);
+
+  // Members can't look inside, and only owners can empty it.
+  assert.equal((await as.mia('GET', '/api/trash')).status, 403);
+  assert.equal((await as.mia('POST', `/api/projects/${p.id}/restore`)).status, 403);
+  assert.equal((await as.manager('DELETE', `/api/trash/${p.id}`)).status, 403);
+
+  ok(await as.manager('POST', `/api/projects/${p.id}/restore`));
+  assert.deepEqual(await see(), { ...before, list: before.list.filter((x) => x !== sub.id) });
+  ok(await as.manager('POST', `/api/projects/${sub.id}/restore`));
+  assert.deepEqual(await see(), before);
+  assert.equal((await as.manager('POST', `/api/projects/${p.id}/restore`)).status, 404);
+  assert.equal((await as.owner('DELETE', `/api/trash/${p.id}`)).status, 404); // only what is in the Trash
+
+  // After 30 days it goes by itself, not a day before.
+  ok(await as.manager('DELETE', `/api/projects/${p.id}`));
+  const age = (days) => db.run('UPDATE projects SET trashed=? WHERE id=?', new Date(Date.now() - days * 86_400_000).toISOString(), p.id);
+  age(29.5);
+  await server.emptyTrash();
+  assert.equal((await trash())[0].days_left, 1);
+  age(30.1);
+  await server.emptyTrash();
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM projects WHERE id IN (?,?,?)', p.id, sub.id, sub2.id).n, 0);
+});
+
 test('archived projects keep everything, and sub-items go along', async () => {
   const p = await project({ start: '2035-01-01', end: '2035-01-20', budget: 400, members: [ids.mia] });
   const sub = await project({ parent_id: p.id, start: '2035-01-02', end: '2035-01-03' });
@@ -566,6 +621,9 @@ test('files upload, download and go away with their project', async () => {
   assert.equal(ok(await master('')).master, '');
   assert.equal(readdirSync(filesDir).length, 1);
   ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+  assert.equal(readdirSync(filesDir).length, 1); // kept while the project is in the Trash
+  assert.equal((await rename(a.id, 'x')).status, 404);
+  ok(await as.owner('DELETE', `/api/trash/${p.id}`));
   assert.equal(readdirSync(filesDir).length, 0);
   assert.equal((await as.manager('POST', `/api/projects/${(await project()).id}/links`, { url: 'javascript:1' })).status, 400);
 });
@@ -595,9 +653,10 @@ test('photos live in the text, not under Assets', async () => {
   assert.equal((await fetch(`${base}/api/photos/${file}`)).status, 401);
   // Copied into another project, it outlives the first one.
   ok(await put(q.id, row(photo)));
-  ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+  const gone = async (id) => { ok(await as.owner('DELETE', `/api/projects/${id}`)); ok(await as.owner('DELETE', `/api/trash/${id}`)); };
+  await gone(p.id);
   assert.equal((await fetch(`${base}/api/photos/${file}`, { headers: { cookie } })).status, 200);
-  ok(await as.owner('DELETE', `/api/projects/${q.id}`));
+  await gone(q.id);
   assert.equal(readdirSync(filesDir).length, before);
 });
 

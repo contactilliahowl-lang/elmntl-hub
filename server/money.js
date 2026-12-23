@@ -21,7 +21,7 @@ export function setRate(db, userId, month, cents) {
 }
 
 // Everyone who works on a project: its makers and its task lead. Someone who is both counts once.
-const ON_PROJECT = `(SELECT project_id, user_id FROM project_members UNION SELECT id, lead_id FROM projects WHERE lead_id IS NOT NULL)`;
+const ON_PROJECT = `(SELECT project_id, user_id FROM project_members UNION SELECT id, lead_id FROM live_projects WHERE lead_id IS NOT NULL)`;
 
 export function buildReport(db, user, month) {
   const paid = db.get('SELECT * FROM paid_months WHERE user_id=? AND month=?', user.id, month);
@@ -38,9 +38,9 @@ export function buildReport(db, user, month) {
   const running = []; // paid once, and ends later
   if (!paid) {
     const tagged = db.all(
-      `SELECT t.id, t.name, t.icon, t.end, COALESCE(y.monthly, 0) AS monthly, MAX(p.start<=? AND p.end>=?) AS runs FROM projects p
+      `SELECT t.id, t.name, t.icon, t.end, COALESCE(y.monthly, 0) AS monthly, MAX(p.start<=? AND p.end>=?) AS runs FROM live_projects p
        JOIN ${ON_PROJECT} m ON m.project_id = p.id
-       JOIN projects t ON t.id = COALESCE(p.parent_id, p.id)
+       JOIN live_projects t ON t.id = COALESCE(p.parent_id, p.id)
        LEFT JOIN project_money y ON y.project_id = t.id
        WHERE m.user_id=? GROUP BY t.id ORDER BY t.end, t.id`, `${month}-31`, `${month}-01`, user.id);
     for (const { monthly, runs, ...t } of tagged) {
@@ -50,7 +50,8 @@ export function buildReport(db, user, month) {
     }
   }
   const rows = [...ids]
-    .map((id) => db.get('SELECT id, name, icon, stage, start, end FROM projects WHERE id=?', id))
+    .map((id) => db.get('SELECT id, name, icon, stage, start, end FROM live_projects WHERE id=?', id))
+    .filter(Boolean) // (one in the Trash can still have a note here)
     .sort((a, b) => a.start.localeCompare(b.start) || a.id - b.id)
     .map((p) => {
       const h = logged.get(p.id) || 0;
@@ -62,7 +63,7 @@ export function buildReport(db, user, month) {
     });
   const extras = db.all(
     `SELECT c.id, c.label, c.cents, c.note, c.status, c.project_id, p.name AS project_name FROM costs c
-     LEFT JOIN projects p ON p.id = c.project_id WHERE c.user_id=? AND c.month=? ORDER BY c.id`, user.id, month);
+     LEFT JOIN live_projects p ON p.id = c.project_id WHERE c.user_id=? AND c.month=? ORDER BY c.id`, user.id, month);
   if (paid) for (const x of extras) x.status = 'paid'; // a paid month is paid in full
   const total = rows.reduce((s, r) => s + r.price, 0) + extras.reduce((s, e) => s + e.cents, 0);
   const settled = [...rows, ...extras].filter((x) => x.status === 'paid').reduce((s, x) => s + (x.price ?? x.cents), 0);
@@ -86,12 +87,13 @@ export function buildReport(db, user, month) {
 export function reportMonths(db, user, now) {
   const months = new Set([now]);
   for (const t of ['hours', 'costs', 'paid_months', 'report_lines']) {
-    for (const r of db.all(`SELECT DISTINCT month FROM ${t} WHERE user_id=?`, user.id)) months.add(r.month);
+    const inUse = t === 'report_lines' ? 'AND project_id IN (SELECT id FROM live_projects)' : '';
+    for (const r of db.all(`SELECT DISTINCT month FROM ${t} WHERE user_id=? ${inUse}`, user.id)) months.add(r.month);
   }
   for (const r of db.all('SELECT DISTINCT month FROM report_comments WHERE report_user=?', user.id)) months.add(r.month);
   // Paid monthly has a page for every month it runs, also the coming ones. Paid once: the months so far, and the one where it counts.
-  const tagged = db.all(`SELECT p.start, p.end, t.end AS counts, COALESCE(y.monthly, 0) AS monthly FROM projects p
-    JOIN ${ON_PROJECT} m ON m.project_id=p.id JOIN projects t ON t.id=COALESCE(p.parent_id, p.id)
+  const tagged = db.all(`SELECT p.start, p.end, t.end AS counts, COALESCE(y.monthly, 0) AS monthly FROM live_projects p
+    JOIN ${ON_PROJECT} m ON m.project_id=p.id JOIN live_projects t ON t.id=COALESCE(p.parent_id, p.id)
     LEFT JOIN project_money y ON y.project_id=t.id WHERE m.user_id=?`, user.id);
   for (const p of tagged) {
     for (const m of monthsBetween(p.start, p.end)) if (p.monthly || m <= now) months.add(m);
@@ -141,7 +143,7 @@ function projectMoney(db) {
   const out = [];
   const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, COALESCE(m.method,'') AS method,
     COALESCE(m.status,'unfinished') AS status, COALESCE(m.monthly,0) AS monthly
-    FROM projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
+    FROM live_projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
   for (const { monthly, ...p } of projects) {
     const months = monthly ? monthsBetween(p.start, p.end) : [p.end.slice(0, 7)];
     const own = (monthly && byMonth.get(p.id)) || [];
@@ -257,7 +259,7 @@ export function earningMonths(db) {
     if (!months.has(month)) months.set(month, { month, budget: 0, people: 0, extra: 0, profit: 0, can_remove: false });
     return months.get(month);
   };
-  for (const p of db.all('SELECT start, end FROM projects WHERE parent_id IS NULL')) for (const m of monthsBetween(p.start, p.end)) at(m);
+  for (const p of db.all('SELECT start, end FROM live_projects WHERE parent_id IS NULL')) for (const m of monthsBetween(p.start, p.end)) at(m);
   for (const p of projectMoney(db)) {
     const row = at(p.month);
     for (const key of ['budget', 'people', 'extra', 'profit']) row[key] += p[key];

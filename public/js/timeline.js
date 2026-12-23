@@ -3,6 +3,7 @@ import {
 } from './util.js';
 import { newProject, openCard } from './card.js';
 import { icon } from './pop.js';
+import { openTrash } from './trash.js';
 
 // How long a new sub-item is, and where the line to sub-items leaves the project's bar.
 const SUB_DAYS = 5;
@@ -17,6 +18,7 @@ const view = { zoom: 'days', leftDay: null, top: 0, open: new Set(), archive: fa
 export async function showTimeline(box, { me, args }) {
   const canEdit = me.role !== 'member';
   let projects = [];
+  let trashed = 0; // how many projects are in the Trash
   let users = new Map();
   let first = 0;
   let last = 0;
@@ -193,7 +195,7 @@ export async function showTimeline(box, { me, args }) {
     } else {
       const head = body.querySelector('.archive-row');
       head.querySelector('button').setAttribute('aria-expanded', 'false');
-      for (let n = head.nextElementSibling; n; n = n.nextElementSibling) n.classList.add('fold');
+      for (let n = head.nextElementSibling; n && !n.matches('.trash-tab-row'); n = n.nextElementSibling) n.classList.add('fold');
       setTimeout(() => { if (!dragging) draw(); }, motion());
     }
   };
@@ -339,6 +341,10 @@ export async function showTimeline(box, { me, args }) {
       }
       if (unrolling) for (const n of out.slice(at)) n.classList.add('unfold');
     }
+    if (trashed) {
+      out.push(h('div', { class: 'tl-row trash-tab-row' }, h('button', { class: 'archive-tab', onclick: () => openTrash({ me, onChange: () => attempt(load) }) },
+        icon('trash'), h('span', { class: 'grow' }, 'Trash'), h('span', { class: 'small' }, String(trashed)), icon('right'))));
+    }
     body.replaceChildren(...out);
     empty.hidden = !none || view.archive;
     empty.textContent = projects.some((p) => !p.parent_id && !p.archived) ? 'No projects match these filters.'
@@ -354,9 +360,10 @@ export async function showTimeline(box, { me, args }) {
 
   async function load() {
     if (dragging) { missed = true; return; }
-    const [p, u] = await Promise.all([api('GET', '/projects'), api('GET', '/users')]);
+    const [p, u, t] = await Promise.all([api('GET', '/projects'), api('GET', '/users'), canEdit ? api('GET', '/trash') : []]);
     if (dragging) { missed = true; return; }
     projects = p;
+    trashed = t.length;
     users = new Map(u.map((x) => [x.id, x]));
     draw();
   }
