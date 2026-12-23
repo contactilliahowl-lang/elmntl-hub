@@ -132,8 +132,8 @@ async function showOne(box, me, id, month) {
   function chooseProject(e, x) {
     const set = (pid) => { closePop(); if (pid !== x.project_id) attempt(() => change('PATCH', `/extras/${x.id}`, { project_id: pid })); };
     pop(e.currentTarget, () => [h('div', { class: 'muted small pop-note' }, 'Which project pays for this?'),
-      h('div', { class: 'pop-list' }, [[null, 'No project, a studio cost'], ...projects.map((p) => [p.id, p.name])].map(([pid, name]) =>
-        h('button', { class: 'pop-item', 'aria-current': String(pid === x.project_id), onclick: () => set(pid) }, h('span', { class: 'cut' }, name))))],
+      h('div', { class: 'pop-list' }, [[null, 'No project, a studio cost'], ...projects.map((p) => [p.id, p.name, p.icon])].map(([pid, name, look]) =>
+        h('button', { class: 'pop-item', 'aria-current': String(pid === x.project_id), onclick: () => set(pid) }, pid && pageIcon(look), h('span', { class: 'cut' }, name))))],
     { label: 'Project of this task' });
   }
 
@@ -215,7 +215,7 @@ async function showOne(box, me, id, month) {
               h('td', { colSpan: 4, class: 'muted' }, 'Still running, counts in ',
                 h('button', { class: 'link', onclick: () => open(x.end.slice(0, 7)) }, monthName(x.end.slice(0, 7)))))),
             r.extras.map((x) => h('tr', {},
-              h('td', {}, h('div', { class: 'task-name', title: x.project_name ? `Charged to ${x.project_name}` : null }, icon('file'), edit
+              h('td', {}, h('div', { class: 'task-name', title: x.project_name ? `Charged to ${x.project_name}` : null }, pageIcon(x.icon), edit
                 ? textCell({ value: x.label, key: `t${x.id}`, label: 'Task name', placeholder: 'Task name', maxLength: 200, save: (v) => change('PATCH', `/extras/${x.id}`, { label: v }) })
                 : h('span', { class: 'cut' }, x.label), edit && [
                   h('button', { class: `tool${x.project_id ? ' linked' : ''}`, title: x.project_name ? `Charged to ${x.project_name}` : 'Charged to the studio. Click to choose a project', 'aria-label': 'Choose the project that pays for this', onclick: (e) => chooseProject(e, x) }, icon('relation')),

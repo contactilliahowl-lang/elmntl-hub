@@ -62,7 +62,7 @@ export function buildReport(db, user, month) {
       };
     });
   const extras = db.all(
-    `SELECT c.id, c.label, c.cents, c.note, c.status, c.project_id, p.name AS project_name FROM costs c
+    `SELECT c.id, c.label, c.cents, c.note, c.status, c.project_id, p.name AS project_name, COALESCE(p.icon, '') AS icon FROM costs c
      LEFT JOIN live_projects p ON p.id = c.project_id WHERE c.user_id=? AND c.month=? ORDER BY c.id`, user.id, month);
   if (paid) for (const x of extras) x.status = 'paid'; // a paid month is paid in full
   const total = rows.reduce((s, r) => s + r.price, 0) + extras.reduce((s, e) => s + e.cents, 0);

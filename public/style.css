@@ -649,7 +649,7 @@ td .prefixed input { width: 110px; }
 .month-name { white-space: nowrap; }
 .month-name, .task-name { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font-weight: 500; text-align: left; }
 .month-name .ico, .task-name .ico { color: var(--muted); }
-.task-name > svg { width: 16px; height: 16px; flex: none; }
+.task-name > svg, .month-name > svg { width: 16px; height: 16px; flex: none; }
 button.task-name:hover .cut { text-decoration-color: currentColor; }
 .open-tag { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); font-size: 11px; opacity: 0; }
 tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opacity: 1; }

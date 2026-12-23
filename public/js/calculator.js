@@ -18,7 +18,7 @@ async function showList(box, me) {
     h('button', { class: 'pop-item', onclick: () => { closePop(); start(); } }, icon('file'), 'Empty'),
     data.presets.map((p) => h('button', { class: 'pop-item', onclick: () => { closePop(); start(p.id); } }, icon('list'), p.name))), { label: 'Start with' }));
   const row = (q, ...cells) => h('tr', { onclick: (e) => { if (!e.target.closest('button, a')) open(q.id); } },
-    h('td', {}, h('button', { class: 'month-name', onclick: () => open(q.id) }, icon(q.preset ? 'list' : 'file'), h('span', { class: 'cut' }, q.name))), cells);
+    h('td', {}, h('button', { class: 'month-name', onclick: () => open(q.id) }, q.preset ? icon('list') : pageIcon(q.project?.icon ?? ''), h('span', { class: 'cut' }, q.name))), cells);
 
   function draw() {
     swap(box,

@@ -53,6 +53,16 @@ before(async () => {
 });
 after(() => { server.close(); server.closeAllConnections(); db.close(); rmSync(filesDir, { recursive: true }); });
 
+test('a report shows the icon chosen for a project', async () => {
+  const p = await project({ name: 'Iconic', start: '2018-05-01', end: '2018-05-20', icon: 'i:target:red', members: [ids.mia] });
+  const path = `/api/reports/${ids.mia}/2018-05`;
+  const { added } = ok(await as.owner('POST', `${path}/extras`, {}));
+  const icons = async () => { const r = ok(await as.owner('GET', path)); return [...r.rows, ...r.extras].map((x) => x.icon); };
+  assert.deepEqual(await icons(), ['i:target:red', '']);
+  ok(await as.owner('PATCH', `${path}/extras/${added}`, { project_id: p.id }));
+  assert.equal((await icons())[1], 'i:target:red');
+});
+
 test('projects keep the place they are dragged to', async () => {
   const make = (name, start, more = {}) => project({ name, start, end: '2019-12-30', ...more });
   const [a, b, c] = [await make('Row A', '2019-01-01'), await make('Row B', '2019-02-01'), await make('Row C', '2019-03-01')];
