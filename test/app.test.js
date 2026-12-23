@@ -503,6 +503,27 @@ test('the calculator prices people, and shows what the studio pays only to owner
   assert.equal(ok(await as.manager('GET', `/api/projects/${made}`)).name, 'Launch film');
 });
 
+test('calculations are listed under the month their project counts in', async () => {
+  const make = async (project) => {
+    const { id } = ok(await as.owner('POST', '/api/quotes', {}));
+    if (project) ok(await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: project }));
+    return id;
+  };
+  const add = async (name) => ok(await as.owner('POST', '/api/projects', { name, start: '2039-01-10', end: '2039-03-05', members: [] })).id;
+  const [once, monthly] = [await add('Once'), await add('Every month')];
+  ok(await as.owner('PUT', `/api/projects/${monthly}/money`, { monthly: true }));
+  const made = [await make(once), await make(monthly), await make(null)];
+  const { quotes } = ok(await as.manager('GET', '/api/quotes'));
+  const months = quotes.map((q) => q.month);
+  assert.deepEqual(months, [...months].sort().reverse());
+  const now = quotes.find((q) => q.id === made[2]).created_at.slice(0, 7);
+  assert.deepEqual(made.map((id) => quotes.find((q) => q.id === id).month), ['2039-03', '2039-01', now]);
+  ok(await as.owner('PATCH', `/api/projects/${once}`, { end: '2039-04-02' }));
+  assert.equal(ok(await as.owner('GET', '/api/quotes')).quotes.find((q) => q.id === made[0]).month, '2039-04');
+  for (const id of made) ok(await as.owner('DELETE', `/api/quotes/${id}`));
+  for (const id of [once, monthly]) ok(await as.owner('DELETE', `/api/projects/${id}`));
+});
+
 test('a calculation puts its numbers into reports and earnings', async () => {
   let id;
   const month = '2038-03';

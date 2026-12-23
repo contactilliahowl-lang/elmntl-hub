@@ -12,6 +12,13 @@ function monthFor(p, monthly, now) {
   const [first, last] = [p.start.slice(0, 7), p.end.slice(0, 7)];
   return !monthly || now > last ? last : now < first ? first : now;
 }
+// The month a calculation is listed under: where its project counts, or when it was made if it has none.
+export function listMonth(db, q, p) {
+  const made = q.created_at.slice(0, 7);
+  if (!p) return made;
+  const { monthly } = moneyOf(db, p);
+  return (monthly && q.sent?.project_id === p.id && q.sent.month) || monthFor(p, monthly, made);
+}
 const hoursIn = (db, uid, month, id) => db.get('SELECT hundredths FROM hours WHERE user_id=? AND month=? AND project_id=?', uid, month, id)?.hundredths ?? 0;
 const lineIn = (db, uid, month, id) => db.get('SELECT cents, status FROM report_lines WHERE user_id=? AND month=? AND project_id=?', uid, month, id);
 const isPaid = (db, uid, month, id) => !!db.get('SELECT 1 FROM paid_months WHERE user_id=? AND month=?', uid, month) || lineIn(db, uid, month, id)?.status === 'paid';

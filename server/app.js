@@ -8,7 +8,7 @@ import {
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
-import { clearBudget, hasChanges, ownerIds, planSend, send, takeBack } from './send.js';
+import { clearBudget, hasChanges, listMonth, ownerIds, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
 import { marginPrice, settleQuote } from '../public/js/quote.js';
@@ -886,10 +886,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       const q = findQuote(id);
       const p = quoteProject(q);
       const { price, hours, keep } = settleQuote(q.data, owners);
-      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon } };
+      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, month: listMonth(db, q, p), hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon } };
     });
     return {
-      quotes: all.filter((q) => !q.preset),
+      quotes: all.filter((q) => !q.preset).sort((a, b) => b.month.localeCompare(a.month)), // the newest stay first within a month
       presets: all.filter((q) => q.preset).map(({ price: _, keep: __, ...q }) => q).reverse(),
       ...(me.role === 'owner' ? {
         defaults: quoteDefaults(),
