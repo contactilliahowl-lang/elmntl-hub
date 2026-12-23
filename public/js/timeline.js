@@ -368,7 +368,7 @@ export async function showTimeline(box, { me, args }) {
     if (canEdit || away.size) {
       // Last finished first.
       const list = shown.filter((p) => p.archived).sort((a, b) => b.end.localeCompare(a.end) || b.id - a.id);
-      out.push(h('div', { class: 'tl-row archive-row' }, h('button', { class: 'archive-tab', 'aria-expanded': String(view.archive), onclick: flipArchive },
+      out.push(h('div', { class: 'tl-row archive-row' }, h('button', { class: `archive-tab ${away.size ? '' : 'bare'}`, 'aria-expanded': String(view.archive), onclick: flipArchive },
         icon('archive'), h('span', { class: 'grow' }, 'Archive'), h('span', { class: 'small' }, String(list.length)), icon('down'))));
       const at = out.length;
       if (view.archive) {

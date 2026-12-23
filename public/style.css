@@ -279,6 +279,9 @@ select.pill option { background: var(--raised); }
   border: 0; border-right: 1px solid var(--line); background: #222327; color: #ada9a3; font-weight: 500; text-align: left;
 }
 .archive-tab:hover { background: #2a2b31; color: #d6d3ce; }
+/* Nothing is archived: hardly there, until you point at it or open it. */
+.archive-tab.bare { transition: opacity var(--t) var(--ease), background var(--t); }
+.archive-tab.bare:not(:hover, :focus-visible, [aria-expanded=true]) { opacity: .15; }
 .archive-tab .ico:last-child { transition: rotate var(--t) var(--ease); }
 .archive-tab[aria-expanded=true] .ico:last-child { rotate: 180deg; }
 dialog.trash { width: min(560px, calc(100vw - 32px)); padding: 0; }
