@@ -8,6 +8,7 @@ import {
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
+import { hasChanges, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
 import { marginPrice, priceQuote } from '../public/js/quote.js';
@@ -857,35 +858,28 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     // V1.21.0 had no margin and saved the standard price with everyone. Those follow the margin now.
     const typed = (l) => (l.sell === undefined || (saved.margin === undefined && l.sell === saved.hour) ? sells[l.user_id] ?? null : l.sell);
     data.lines = data.lines.map((l) => ({ ...l, sell: typed(l), rate: l.rate ?? rateNow(l.user_id) }));
-    return { ...q, preset: !!q.preset, data };
+    return { ...q, preset: !!q.preset, data, sent: q.project_id && q.sent ? JSON.parse(q.sent) : null };
   };
   const quoteProject = (q) => (q.project_id && db.get('SELECT * FROM live_projects WHERE id=?', q.project_id)) || null;
   const canDeleteQuote = (me, q) => me.role === 'owner' || q.by_id === me.id;
   const quoteCard = (me, id) => {
     const found = findQuote(id);
-    const { by_id: _, project_id: __, ...q } = found;
+    const { by_id: _, project_id: __, sent, ...q } = found;
     const p = quoteProject(found);
     const owner = me.role === 'owner';
     const { sells } = quoteDefaults();
     const { margin: ___, ...open } = q.data;
+    const plan = owner && p && planSend(db, found, p, thisMonth());
     const hidden = ({ rate, ...l }) => ({ ...l, auto: marginPrice(rate, q.data) });
     return {
       ...q, can_delete: canDeleteQuote(me, found), markets: coefs(quoteDefaults()),
       data: owner ? q.data : { ...open, lines: q.data.lines.map(hidden) },
-      project: p && { id: p.id, name: p.name, icon: p.icon, ...(owner ? { budget: isMonthly(p.id) ? null : p.budget } : {}) },
+      project: p && { id: p.id, name: p.name, icon: p.icon, ...(plan ? { month: plan.month, on: !!sent, changes: hasChanges(plan), paid: plan.paid } : {}) },
       people: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map((u) => ({
         id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? null, ...(owner ? { rate: rateNow(u.id) } : { auto: marginPrice(rateNow(u.id), q.data) }),
       })),
     };
   };
-  const setBudget = (q, p) => {
-    const { price } = priceQuote(q.data);
-    if (!isMonthly(p.id)) { db.run('UPDATE projects SET budget=? WHERE id=?', price, p.id); return; }
-    const [first, last] = [p.start.slice(0, 7), p.end.slice(0, 7)];
-    const now = thisMonth();
-    setMonthlyBudget(db, p, now < first ? first : now > last ? last : now, price);
-  };
-
   route('GET', '/api/quotes', 'manager', ({ me }) => {
     const all = db.all('SELECT q.id, u.name AS by_name FROM quotes q LEFT JOIN users u ON u.id=q.by_id ORDER BY q.id DESC').map(({ id, by_name }) => {
       const q = findQuote(id);
@@ -918,7 +912,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { id: Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at) VALUES (?,?,?,?,?)',
       name, Number(!!body.preset), JSON.stringify(data), me.id, new Date().toISOString()).lastInsertRowid) };
   });
-  route('PUT', '/api/quotes/:id', 'manager', ({ me, params, body }) => {
+  route('PUT', '/api/quotes/:id', 'manager', ({ me, params, body }) => db.tx(() => {
     const q = findQuote(params.id);
     need(body.rev === q.rev, 409, 'Someone else just changed this. It shows the newest numbers now, so please make your change again.');
     const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && { ...body.data, margin: q.data.margin });
@@ -930,8 +924,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       if (me.role !== 'owner' || l.rate === undefined) l.rate = old.get(l.user_id) ?? rateNow(l.user_id);
     }
     db.run('UPDATE quotes SET name=?, data=?, rev=rev+1 WHERE id=?', freeText(body.name, 'Name', 200).trim() || 'Untitled', JSON.stringify(q.preset ? presetOf(clean) : clean), q.id);
+    // Once its numbers are in a project, every change an owner makes goes there too.
+    const p = quoteProject(q);
+    if (me.role === 'owner' && p && q.sent) send(db, findQuote(q.id), p, thisMonth());
     return quoteCard(me, q.id);
-  });
+  }));
   route('DELETE', '/api/quotes/:id', 'manager', ({ me, params }) => {
     const q = findQuote(params.id);
     need(canDeleteQuote(me, q), 403, 'Only an owner or the person who made it can delete it.');
@@ -947,7 +944,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     db.run('INSERT INTO quote_defaults VALUES (1,?) ON CONFLICT (id) DO UPDATE SET data=excluded.data', JSON.stringify(next));
     return next;
   });
-  // The people in the calculation become its makers. Only an owner's click sets the budget.
+  // The people in the calculation become its makers. Only an owner puts hours and money into a project.
   route('POST', '/api/quotes/:id/project', 'manager', ({ me, params, body }) => db.tx(() => {
     const q = findQuote(params.id);
     need(!q.preset, 400, 'Start a calculation from this preset first.');
@@ -957,14 +954,33 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const id = Number(db.run("INSERT INTO projects (name, stage, start, end) VALUES (?,'not_started',?,?)", q.name, start, end).lastInsertRowid);
     saveMembers(id, q.data.lines.filter((l) => l.hours && findUser(l.user_id).active).map((l) => l.user_id));
     db.run('UPDATE quotes SET project_id=? WHERE id=?', id, q.id);
-    if (me.role === 'owner') setBudget(q, findProject(id));
+    if (me.role === 'owner') send(db, findQuote(q.id), findProject(id), thisMonth());
     return { project: id };
   }));
-  route('POST', '/api/quotes/:id/budget', 'owner', ({ me, params }) => db.tx(() => {
+  const projectFor = (q, id) => {
+    need(!q.preset, 400, 'Start a calculation from this preset first.');
+    const p = findProject(topProjectId(id));
+    const other = db.get('SELECT name FROM quotes WHERE project_id=? AND id<>?', p.id, q.id);
+    need(!other, 409, `${p.name} already has a calculation: ${other?.name}.`);
+    return p;
+  };
+  // What choosing this project would change.
+  route('GET', '/api/quotes/:id/link/:project', 'owner', ({ params }) => {
     const q = findQuote(params.id);
-    const p = quoteProject(q);
-    need(p, 409, 'This calculation has no project yet.');
-    setBudget(q, p);
+    const { month, hours, costs, budget, paid } = planSend(db, q, projectFor(q, params.project), thisMonth());
+    return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to }) => ({ name, from, to })), costs, budget: budget && !budget.same ? budget : null, paid };
+  });
+  // Choose its project, or none. An owner's choice also puts the numbers there.
+  route('PUT', '/api/quotes/:id/link', 'manager', ({ me, params, body }) => db.tx(() => {
+    const q = findQuote(params.id);
+    const p = body.project_id === null ? null : projectFor(q, body.project_id);
+    if (q.sent && q.project_id !== p?.id) {
+      need(me.role === 'owner', 403, 'Its numbers are in reports and Earnings, so only an owner can change the project.');
+      takeBack(db, q.sent);
+      db.run('UPDATE quotes SET sent=NULL WHERE id=?', q.id);
+    }
+    db.run('UPDATE quotes SET project_id=?, name=?, rev=rev+1 WHERE id=?', p?.id ?? null, p && q.name === 'Untitled' ? p.name : q.name, q.id);
+    if (p && me.role === 'owner') send(db, findQuote(q.id), p, thisMonth());
     return quoteCard(me, q.id);
   }));
 

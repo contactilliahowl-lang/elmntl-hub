@@ -472,11 +472,15 @@ test('the calculator prices people, and shows what the studio pays only to owner
   assert.deepEqual([p.name, p.members.sort()], ['Launch film', [ids.owner, ids.mia].sort()]);
   const budget = async () => ok(await as.owner('GET', '/api/earnings/2037-01')).totals.budget;
   assert.equal(await budget(), 0);
-  assert.equal((await get(as.manager)).project.budget, undefined);
+  assert.deepEqual(Object.keys((await get(as.manager)).project).sort(), ['icon', 'id', 'name']);
   assert.equal((await as.manager('POST', `/api/quotes/${id}/project`, dates)).status, 409);
-  assert.equal((await as.manager('POST', `/api/quotes/${id}/budget`)).status, 403);
-  assert.equal(ok(await as.owner('POST', `/api/quotes/${id}/budget`)).project.budget, 505000);
+  assert.equal((await as.manager('GET', `/api/quotes/${id}/link/${made}`)).status, 403);
+  assert.deepEqual(ok(await as.owner('GET', `/api/quotes/${id}/link/${made}`)).budget, { from: 0, to: 505000, monthly: false, same: false });
+  assert.equal(ok(await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: made })).project.changes, false);
   assert.equal(await budget(), 505000);
+
+  await as.owner('PUT', `/api/quotes/${id}/link`, { project_id: null });
+  db.run('UPDATE quotes SET rev=3 WHERE id=?', id);
 
   // Without a typed price it follows the margin, and a manager sees the same price as an owner.
   ok(await put(as.owner, { rev: 3, data: { ...data, margin: 25, lines: [{ ...data.lines[0], sell: null, rate: 1500 }] } }));
@@ -492,6 +496,102 @@ test('the calculator prices people, and shows what the studio pays only to owner
   assert.equal((await as.manager('DELETE', `/api/quotes/${presets[0].id}`)).status, 403);
   for (const x of [own, again, id]) ok(await as.owner('DELETE', `/api/quotes/${x}`));
   assert.equal(ok(await as.manager('GET', `/api/projects/${made}`)).name, 'Launch film');
+});
+
+test('a calculation puts its numbers into reports and earnings', async () => {
+  const month = '2038-03';
+  const make = async (name, end = '2038-03-20') => ok(await as.manager('POST', '/api/projects', { name, start: '2038-02-01', end, members: [] })).id;
+  const [film, other] = [await make('Film'), await make('Other')];
+  const { id } = ok(await as.owner('POST', '/api/quotes', {}));
+  let q = ok(await as.owner('GET', `/api/quotes/${id}`));
+  const usual = q.people.find((u) => u.id === ids.mia).rate;
+  const save = async (change, who = as.owner) => {
+    q = ok(await who('GET', `/api/quotes/${id}`));
+    q = ok(await who('PUT', `/api/quotes/${id}`, { rev: q.rev, name: q.name, data: { ...q.data, ...change } }));
+    return q;
+  };
+  const link = (project_id, who = as.owner) => who('PUT', `/api/quotes/${id}/link`, { project_id });
+  const row = async (m = month, project = film) => ok(await as.owner('GET', `/api/reports/${ids.mia}/${m}`)).rows.find((r) => r.project_id === project);
+  const earned = async (project = film, m = month) => {
+    const p = ok(await as.owner('GET', `/api/earnings/${m}`)).projects.find((x) => x.id === project);
+    return [p.budget, p.people, p.extra];
+  };
+  const line = (hours, rate = usual) => ({ user_id: ids.mia, hours, rate, sell: 5000 });
+  await save({ lines: [line(2000)], extras: [{ name: 'Fonts', cents: 3000 }, { name: 'Music', cents: 4000 }] });
+  assert.equal(await row(), undefined);
+
+  // Looking changes nothing. A manager can choose the project, but only an owner puts the numbers in.
+  const plan = ok(await as.owner('GET', `/api/quotes/${id}/link/${film}`));
+  assert.deepEqual([plan.month, plan.hours.map((x) => [x.from, x.to]), plan.costs.length, plan.budget.to], [month, [[0, 2000]], 2, 107000]);
+  ok(await link(film, as.manager));
+  assert.deepEqual([await row(), await earned()], [undefined, [0, 0, 0]]);
+  await save({ lines: [line(2100)] });
+  assert.equal(await row(), undefined);
+  await save({ lines: [line(2000)] });
+  q = ok(await link(film));
+  assert.deepEqual([q.name, q.project.on, q.project.changes], ['Film', true, false]);
+  assert.deepEqual([(await row()).hours, (await row()).typed], [20, false]);
+  assert.deepEqual(await earned(), [107000, usual * 20, 7000]);
+  assert.ok(ok(await as.manager('GET', `/api/projects/${film}`)).members.includes(ids.mia));
+
+  // From now on what an owner changes goes there too. A manager's changes wait.
+  await save({ lines: [line(1000, usual + 500)], extras: [{ name: 'Music', cents: 4500 }] });
+  assert.deepEqual([(await row()).hours, (await row()).typed], [10, true]);
+  assert.deepEqual(await earned(), [54500, (usual + 500) * 10, 4500]);
+  await save({ lines: [line(1500, usual)] }, as.manager);
+  assert.equal((await row()).hours, 10);
+  assert.equal(ok(await as.owner('GET', `/api/quotes/${id}`)).project.changes, true);
+  await save({ lines: [line(1500)] });
+  assert.deepEqual([(await row()).hours, (await row()).typed], [15, false]);
+
+  // Corrected by hand, it stays until that person's hours change here. An empty calculation clears nothing.
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/${month}/hours`, { project_id: film, hours: 17 }));
+  await save({ extras: [] });
+  assert.equal((await row()).hours, 17);
+  await save({ lines: [line(0)] });
+  assert.equal((await row()).hours, 17);
+  assert.equal((await earned())[0], 75000);
+  await save({ lines: [line(1600)] });
+  assert.equal((await row()).hours, 16);
+
+  // Hours in an earlier month are part of the same project.
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/2038-02/hours`, { project_id: film, hours: 6 }));
+  await save({ lines: [line(1800)] });
+  assert.equal((await row()).hours, 12);
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/2038-02/hours`, { project_id: film, hours: 0 }));
+
+  // What is paid stays.
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/${month}/paid`, { paid: true }));
+  ok(await as.owner('PUT', `/api/projects/${film}/money`, { status: 'paid' }));
+  const before = await earned();
+  assert.deepEqual((await save({ lines: [line(3000)] })).project.paid.length, 2);
+  assert.deepEqual([(await row()).hours, await earned()], [12, before]);
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/${month}/paid`, { paid: false }));
+  ok(await as.owner('PUT', `/api/projects/${film}/money`, { status: 'unfinished' }));
+  await save({});
+  assert.deepEqual([(await row()).hours, (await earned())[0]], [30, 150000]);
+
+  // The end date moves to another month, and the hours follow without counting twice.
+  ok(await as.manager('PATCH', `/api/projects/${film}`, { end: '2038-04-10' }));
+  await save({ extras: [{ name: 'Fonts', cents: 1000 }] });
+  assert.deepEqual([(await row('2038-04')).hours, await earned(film, '2038-04')], [30, [151000, usual * 30, 1000]]);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM hours WHERE project_id=?', film).n, 1);
+
+  // One calculation for a project. Choosing another one takes the numbers along.
+  const second = ok(await as.owner('POST', '/api/quotes', {})).id;
+  assert.equal((await as.owner('PUT', `/api/quotes/${second}/link`, { project_id: film })).status, 409);
+  assert.equal((await link(other, as.manager)).status, 403);
+  ok(await link(other));
+  assert.deepEqual([await earned(film, '2038-04'), await earned(other)], [[151000, 0, 0], [151000, usual * 30, 1000]]);
+  ok(await link(null));
+  assert.deepEqual(await earned(other), [151000, 0, 0]);
+
+  // A client who pays monthly: this month's numbers, and earlier months stay as they were.
+  ok(await as.owner('PUT', `/api/projects/${other}/money`, { monthly: true }));
+  ok(await link(other));
+  assert.deepEqual(await earned(other, '2038-02'), [151000, usual * 30, 1000]);
+  for (const x of [id, second]) ok(await as.owner('DELETE', `/api/quotes/${x}`));
+  assert.deepEqual(await earned(other, '2038-02'), [151000, usual * 30, 1000]);
 });
 
 test('sell prices follow the margin, and older calculations are carried over', () => {

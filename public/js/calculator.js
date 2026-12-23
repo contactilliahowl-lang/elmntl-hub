@@ -1,5 +1,5 @@
 // The price calculator: a list of calculations and presets, and one of them open.
-import { addDays, api, attempt, dialog, field, h, money, num, numberInput, parseNumber, showDate, swap, toast, today } from './util.js';
+import { addDays, api, attempt, dialog, field, h, money, monthName, num, numberInput, parseNumber, showDate, swap, toast, today } from './util.js';
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
@@ -226,7 +226,7 @@ async function showOne(box, me, id) {
       onclick: () => {
         closePop();
         dialog({
-          title: `Delete ${q.name}?`, text: q.project ? 'Its project stays. It cannot be undone.' : 'It cannot be undone.', action: 'Delete', danger: true,
+          title: `Delete ${q.name}?`, text: q.project ? 'Its project stays, with the numbers it has. It cannot be undone.' : 'It cannot be undone.', action: 'Delete', danger: true,
           onsubmit: async () => { await queue; await api('DELETE', `/quotes/${id}`); location.hash = '#/calculator'; },
         });
       },
@@ -235,7 +235,7 @@ async function showOne(box, me, id) {
 
   const createProject = () => dialog({
     title: 'Create the project',
-    text: `Everyone with hours here becomes its maker.${me.role === 'owner' ? ` Its budget will be ${money(priceQuote(q.data).price)}.` : ' An owner can then put the price into its budget.'}`,
+    text: `Everyone with hours here becomes its maker.${me.role === 'owner' ? ` Their hours go into their reports, and ${money(priceQuote(q.data).price)} becomes its budget.` : ' An owner can then put the price into its budget.'}`,
     fields: [
       field('Start date', h('input', { type: 'date', name: 'start', required: true, value: today() })),
       field('End date', h('input', { type: 'date', name: 'end', required: true, value: addDays(today(), 29) })),
@@ -248,14 +248,109 @@ async function showOne(box, me, id) {
       openCard(project, { me, onChange: load });
     },
   });
-  const putBudget = () => dialog({
-    title: 'Change the budget?',
-    text: `The budget of ${q.project.name} ${q.project.budget ? `goes from ${money(q.project.budget)} to` : 'becomes'} ${money(priceQuote(q.data).price)}${q.project.budget === null ? ' a month, from this month on' : ''}.`,
-    action: 'Put in the budget',
-    onsubmit: async () => { await queue; await api('POST', `/quotes/${id}/budget`); await attempt(load); },
-  });
+  // ---------- its project ----------
+  const link = async (projectId) => {
+    await queue;
+    q = await api('PUT', `/quotes/${id}/link`, { project_id: projectId });
+    draw();
+  };
+  // Shows an owner what goes into reports and Earnings, before it does.
+  const askLink = async (p) => {
+    await queue;
+    const plan = await api('GET', `/quotes/${id}/link/${p.id}`);
+    const line = (label, value) => h('div', { class: 'quote-sum' }, h('span', { class: 'grow' }, label), h('span', {}, value));
+    const change = (from, to, look) => (from ? `${look(from)} → ${look(to)}` : look(to));
+    const hrs = (n) => `${num(n / 100)} h`;
+    const leaves = q.project?.on && q.project.id !== p.id;
+    dialog({
+      title: `Put the numbers in ${p.name}?`,
+      text: `They go into reports and Earnings, ${monthName(plan.month)}. After that, what you change here changes there too.`,
+      fields: [
+        h('div', { class: 'quote-plan' },
+          plan.hours.map((x) => line(x.name, change(x.from, x.to, hrs))),
+          plan.costs && line('Extra costs', money(plan.costs.reduce((s, x) => s + x.cents, 0))),
+          plan.budget && line(`Budget${plan.budget.monthly ? ' a month' : ''}`, change(plan.budget.from, plan.budget.to, money)),
+          !plan.hours.length && !plan.costs && !plan.budget && h('p', { class: 'muted' }, 'Nothing changes yet.')),
+        plan.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${plan.paid.join(', ')}.`),
+        leaves && h('p', { class: 'muted small' }, `The hours and costs it put in ${q.project.name} are removed there. That budget stays.`),
+      ].filter(Boolean),
+      action: 'Put in',
+      onsubmit: () => link(p.id),
+    });
+  };
+  const loadProjects = async () => (await api('GET', '/projects')).filter((p) => !p.parent_id && !p.archived).reverse();
+  const pickProject = (p) => { if (p.id !== q.project?.id) attempt(() => (owner ? askLink(p) : link(p.id))); };
+  // The name suggests projects while someone types it. Choosing one takes its name and connects it.
+  function nameCell() {
+    const cell = textCell({ value: q.name === 'Untitled' ? '' : q.name, key: 'name', label: 'Name', placeholder: q.preset ? 'Preset name' : 'Project or client', maxLength: 200, save: (v) => save(() => { q.name = v || 'Untitled'; }) });
+    if (q.preset) return cell;
+    let list = null;
+    let at = -1; // the suggestion chosen with the arrow keys
+    let found = [];
+    const take = (p) => {
+      closePop();
+      found = [];
+      cell.value = p.name;
+      cell.dispatchEvent(new Event('change'));
+      cell.blur();
+      pickProject(p);
+    };
+    const show = () => {
+      const typed = cell.value.trim().toLowerCase();
+      const starts = (p) => Number(p.name.toLowerCase().startsWith(typed));
+      found = typed && list ? list.filter((p) => p.id !== q.project?.id && p.name.toLowerCase().includes(typed)).sort((a, b) => starts(b) - starts(a)).slice(0, 6) : [];
+      at = Math.min(at, found.length - 1);
+      closePop();
+      if (!found.length || document.activeElement !== cell) return;
+      pop(cell, () => [h('div', { class: 'muted small pop-note' }, 'Connect to a project'), h('div', { class: 'pop-list' }, found.map((p, i) => h('button', {
+        class: 'pop-item', 'aria-selected': String(i === at), onmousedown: (e) => e.preventDefault(), onclick: () => take(p),
+      }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name))))], { label: 'Matching projects', still: true });
+    };
+    cell.addEventListener('input', async () => { at = -1; list ??= await loadProjects().catch(() => null); show(); });
+    cell.addEventListener('blur', () => { if (found.length) closePop(); found = []; if (late) setTimeout(draw); });
+    cell.addEventListener('keydown', (e) => {
+      if (!found.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        at = (at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
+        show();
+      } else if (e.key === 'Enter' && at >= 0) { e.preventDefault(); e.stopImmediatePropagation(); take(found[at]); }
+    }, true);
+    return cell;
+  }
+  const chooseProject = async (e) => {
+    const anchor = e.currentTarget;
+    const list = await attempt(loadProjects);
+    if (!list) return;
+    const pick = (p) => { closePop(); pickProject(p); };
+    const none = () => {
+      closePop();
+      if (!q.project.on) { attempt(() => link(null)); return; }
+      dialog({
+        title: `Take it out of ${q.project.name}?`, text: 'The hours and costs it put there are removed. What is paid or was changed by hand stays, and so does the budget.', action: 'Take out', danger: true,
+        onsubmit: () => link(null),
+      });
+    };
+    const item = (p) => h('button', { class: 'pop-item', 'aria-current': String(p.id === q.project?.id), onclick: () => pick(p) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name));
+    const items = h('div', { class: 'pop-list' }, list.map(item));
+    const find = h('input', {
+      class: 'quote-find', placeholder: 'Find a project', 'aria-label': 'Find a project', autocomplete: 'off',
+      oninput: () => items.replaceChildren(...list.filter((p) => p.name.toLowerCase().includes(find.value.trim().toLowerCase())).map(item)),
+      onkeydown: (k) => { if (k.key === 'Enter') { k.preventDefault(); items.firstElementChild?.click(); } },
+    });
+    pop(anchor, () => [
+      find, items,
+      !q.project && h('button', { class: 'pop-item', onclick: () => { closePop(); createProject(); } }, icon('plus'), 'New project'),
+      q.project && h('button', { class: 'pop-item muted', onclick: none }, 'No project'),
+    ].filter(Boolean), { label: 'Project' });
+    find.focus();
+  };
 
+  let late = false; // a refresh waits while someone types the name, or it would take the suggestions away
   function draw() {
+    const at = document.activeElement;
+    late = !!at && box.contains(at) && at.dataset.key === 'name' && at.value !== at.defaultValue;
+    if (late) return;
     const { data: d } = q;
     const t = priceQuote(d);
     const set = (key) => (v) => save((now) => { now[key] = v; });
@@ -290,7 +385,8 @@ async function showOne(box, me, id) {
     swap(box,
       h('a', { class: 'link quote-back', href: '#/calculator' }, '‹ Calculator'),
       h('div', { class: 'report-head' },
-        h('h1', {}, textCell({ value: q.name === 'Untitled' ? '' : q.name, key: 'name', label: 'Name', placeholder: q.preset ? 'Preset name' : 'Project or client', maxLength: 200, save: (v) => save(() => { q.name = v || 'Untitled'; }) })),
+        h('h1', {}, nameCell()),
+        !q.preset && h('button', { class: 'btn quote-link', 'aria-label': 'Project of this calculation', onclick: chooseProject }, q.project ? [pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)] : 'Choose a project'),
         q.preset && h('button', { class: 'btn', onclick: async () => { await queue; start(q.id); } }, 'Use this preset'),
         h('button', { class: 'tool', 'aria-label': 'More', title: 'More', onclick: more }, icon('more'))),
       q.preset && h('p', { class: 'muted' }, 'This is a preset. Changes here count for new calculations only.'),
@@ -330,7 +426,10 @@ async function showOne(box, me, id) {
           ],
           q.project ? [
             h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),
-            me.role === 'owner' && (q.project.budget === t.price ? h('p', { class: 'muted small' }, 'Its budget is this price.') : h('button', { class: 'btn', onclick: putBudget }, 'Put the price in the budget')),
+            owner && (q.project.on && !q.project.changes
+              ? h('p', { class: 'muted small' }, t.hours ? `Its numbers are in reports and Earnings, ${monthName(q.project.month)}.` : 'Reports and Earnings keep the last numbers while nobody has hours here.')
+              : t.hours > 0 && h('button', { class: 'btn', onclick: () => attempt(() => askLink(q.project)) }, 'Put the numbers in reports')),
+            owner && q.project.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${q.project.paid.join(', ')}.`),
           ] : h('button', { class: 'btn primary', onclick: createProject }, 'Create project'))));
   }
 

@@ -80,7 +80,8 @@ export const atMouse = (e) => {
 };
 
 // A small menu at a button. fill(draw) returns what is inside; call draw to show it anew.
-export function pop(anchor, fill, { onClose, label } = {}) {
+// still: the cursor stays where it is, for suggestions while someone types.
+export function pop(anchor, fill, { onClose, label, still } = {}) {
   const again = open?.anchor === anchor;
   closePop();
   if (again) return;
@@ -95,7 +96,7 @@ export function pop(anchor, fill, { onClose, label } = {}) {
   open = { box, anchor, onClose };
   document.body.append(box);
   draw();
-  box.querySelector('input, button')?.focus();
+  if (!still) box.querySelector('input, button')?.focus();
 }
 document.addEventListener('pointerdown', (e) => {
   if (open && !open.box.contains(e.target) && !open.anchor.contains(e.target)) closePop();
