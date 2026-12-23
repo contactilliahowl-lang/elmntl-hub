@@ -10,7 +10,7 @@ import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, tagg
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
-import { priceQuote } from '../public/js/quote.js';
+import { marginPrice, priceQuote } from '../public/js/quote.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -842,26 +842,23 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   });
 
   // ---------- price calculator ----------
-  // Everyone who uses it sees what clients pay for an hour of someone. What the studio pays is only for owners:
-  // it never goes to a lead or a manager, and what they save leaves it as it was.
+  // Everyone who uses it sees what clients pay for an hour of someone. What the studio pays and
+  // the margin, which would give that away, are only for owners: they never go to a lead or a manager, and what those save leaves them as they were.
   const quoteDefaults = () => ({ ...FIRST_DEFAULTS, ...JSON.parse(db.get('SELECT data FROM quote_defaults')?.data ?? '{}') });
   const coefs = (d) => ({ UA: 1, EU: d.eu, USA: d.usa });
   const rateNow = (id) => rateFor(db, id, thisMonth());
-  // For hours that nobody has yet: what an hour costs on average here.
-  const averageRate = () => {
-    const rates = db.all('SELECT id FROM users WHERE active=1').map((u) => rateNow(u.id)).filter(Boolean);
-    return rates.length ? Math.round(rates.reduce((s, r) => s + r, 0) / rates.length) : 0;
-  };
   const findQuote = (id) => {
     const q = db.get('SELECT * FROM quotes WHERE id=?', Number(id) || 0);
     need(q, 404, 'That calculation was not found.');
     // A preset has no prices of its own: they come from the defaults.
     const { sells, eu: _, usa: __, ...first } = quoteDefaults();
-    const data = { ...first, market: MARKETS[0], coef: 1, rush_on: false, ...JSON.parse(q.data) };
-    data.lines = data.lines.map((l) => ({ ...l, sell: l.sell ?? sells[l.user_id] ?? data.hour, rate: l.rate ?? rateNow(l.user_id) }));
+    const { tasks: ___, manager: ____, ...saved } = JSON.parse(q.data); // V1.21.0 had these
+    const data = { ...first, market: MARKETS[0], coef: 1, rush_on: false, ...saved };
+    // V1.21.0 had no margin and saved the standard price with everyone. Those follow the margin now.
+    const typed = (l) => (l.sell === undefined || (saved.margin === undefined && l.sell === saved.hour) ? sells[l.user_id] ?? null : l.sell);
+    data.lines = data.lines.map((l) => ({ ...l, sell: typed(l), rate: l.rate ?? rateNow(l.user_id) }));
     return { ...q, preset: !!q.preset, data };
   };
-  const priced = (q) => priceQuote({ ...q.data, rest_rate: averageRate() });
   const quoteProject = (q) => (q.project_id && db.get('SELECT * FROM live_projects WHERE id=?', q.project_id)) || null;
   const canDeleteQuote = (me, q) => me.role === 'owner' || q.by_id === me.id;
   const quoteCard = (me, id) => {
@@ -870,12 +867,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const p = quoteProject(found);
     const owner = me.role === 'owner';
     const { sells } = quoteDefaults();
+    const { margin: ___, ...open } = q.data;
+    const hidden = ({ rate, ...l }) => ({ ...l, auto: marginPrice(rate, q.data) });
     return {
       ...q, can_delete: canDeleteQuote(me, found), markets: coefs(quoteDefaults()),
-      data: owner ? { ...q.data, rest_rate: averageRate() } : { ...q.data, lines: q.data.lines.map(({ rate: ___, ...l }) => l) },
+      data: owner ? q.data : { ...open, lines: q.data.lines.map(hidden) },
       project: p && { id: p.id, name: p.name, icon: p.icon, ...(owner ? { budget: isMonthly(p.id) ? null : p.budget } : {}) },
       people: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map((u) => ({
-        id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? q.data.hour, ...(owner ? { rate: rateNow(u.id) } : {}),
+        id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? null, ...(owner ? { rate: rateNow(u.id) } : { auto: marginPrice(rateNow(u.id), q.data) }),
       })),
     };
   };
@@ -891,22 +890,25 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const all = db.all('SELECT q.id, u.name AS by_name FROM quotes q LEFT JOIN users u ON u.id=q.by_id ORDER BY q.id DESC').map(({ id, by_name }) => {
       const q = findQuote(id);
       const p = quoteProject(q);
-      const { price, hours, keep } = priced(q);
+      const { price, hours, keep } = priceQuote(q.data);
       return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon } };
     });
     return {
-      quotes: all.filter((q) => !q.preset), defaults: quoteDefaults(),
+      quotes: all.filter((q) => !q.preset),
       presets: all.filter((q) => q.preset).map(({ price: _, keep: __, ...q }) => q).reverse(),
-      people: me.role === 'owner' ? db.all('SELECT id, name FROM users WHERE active=1 ORDER BY name COLLATE NOCASE') : [],
+      ...(me.role === 'owner' ? {
+        defaults: quoteDefaults(),
+        people: db.all('SELECT id, name FROM users WHERE active=1 ORDER BY name COLLATE NOCASE').map((u) => ({ ...u, rate: rateNow(u.id) })),
+      } : {}),
     };
   });
   route('GET', '/api/quotes/:id', 'manager', ({ me, params }) => quoteCard(me, params.id));
-  const presetOf = ({ lines, tasks, extras }) => ({ lines: lines.map(({ user_id, hours }) => ({ user_id, hours })), tasks, extras });
+  const presetOf = ({ lines, extras }) => ({ lines: lines.map(({ user_id, hours }) => ({ user_id, hours })), extras });
   // from: a preset to start with. With preset: a calculation to make a preset of.
   route('POST', '/api/quotes', 'manager', ({ me, body }) => {
     const { sells: _, eu: __, usa: ___, ...first } = quoteDefaults();
     let name = 'Untitled';
-    let data = { lines: [], tasks: [], extras: [], ...first, market: MARKETS[0], coef: 1, rush_on: false };
+    let data = { lines: [], extras: [], ...first, market: MARKETS[0], coef: 1, rush_on: false };
     if (body.from) {
       const from = findQuote(body.from);
       need(from.preset !== !!body.preset, 400, 'Choose a preset to start with.');
@@ -919,7 +921,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('PUT', '/api/quotes/:id', 'manager', ({ me, params, body }) => {
     const q = findQuote(params.id);
     need(body.rev === q.rev, 409, 'Someone else just changed this. It shows the newest numbers now, so please make your change again.');
-    const clean = cleanQuote(body.data);
+    const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && { ...body.data, margin: q.data.margin });
     need(clean, 400, 'One of the numbers is not valid.');
     const old = new Map(q.data.lines.map((l) => [l.user_id, l.rate]));
     for (const l of clean.lines) {

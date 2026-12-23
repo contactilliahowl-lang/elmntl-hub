@@ -4,23 +4,22 @@
 export function priceQuote(d) {
   const part = (cents, percent) => Math.round((cents * percent) / 100);
   const total = (list, of) => list.reduce((s, x) => s + of(x), 0);
-  const given = total(d.lines, (l) => l.hours);
-  const rest = Math.max(0, total(d.tasks, (t) => t.hours) - given); // hours of the tasks that nobody has yet
-  const restCost = Math.round((rest * (d.rest_rate ?? 0)) / 100);
-  const restSell = Math.round((rest * sellPrice(d.hour, d)) / 100);
-  const people = total(d.lines, lineCost) + restCost;
-  const work = total(d.lines, (l) => lineSell(l, d)) + restSell;
+  const people = total(d.lines, lineCost);
+  const work = total(d.lines, (l) => lineSell(l, d));
   const rush = d.rush_on ? part(work, d.rush) : 0;
-  const manager = part(work + rush, d.manager);
   const extra = total(d.extras, (x) => x.cents);
-  const price = work + rush + manager + extra;
+  const price = work + rush + extra;
   const tax = part(price, d.tax);
   return {
-    hours: given + rest, rest, restCost, restSell, people, work, rush, manager, extra, price, tax,
-    keep: price - people - manager - extra - tax,
-    least: Math.ceil((people + manager + extra) / (1 - d.tax / 100)),
+    hours: total(d.lines, (l) => l.hours), people, work, rush, extra, price, tax,
+    keep: price - people - extra - tax,
+    least: Math.ceil((people + extra) / (1 - d.tax / 100)),
   };
 }
-export const sellPrice = (cents, d) => Math.round(cents * d.coef);
+// What an hour is sold for when nobody typed a price: the margin is the share of it that stays after paying the person.
+// In whole dollars. Someone without a rate goes for the standard price.
+export const marginPrice = (rate, d) => (rate ? Math.round(rate / (1 - d.margin / 100) / 100) * 100 : d.hour);
+// auto is that same price, worked out by the server for those who may not see the rate and the margin.
+export const sellPrice = (l, d) => Math.round((l.sell ?? l.auto ?? marginPrice(l.rate, d)) * d.coef);
 export const lineCost = (l) => Math.round((l.hours * (l.rate ?? 0)) / 100);
-export const lineSell = (l, d) => Math.round((l.hours * sellPrice(l.sell, d)) / 100);
+export const lineSell = (l, d) => Math.round((l.hours * sellPrice(l, d)) / 100);
