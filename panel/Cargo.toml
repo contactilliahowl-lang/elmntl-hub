@@ -1,6 +1,6 @@
 [package]
 name = "elmntl-hub-server"
-version = "1.31.0"
+version = "1.32.0"
 edition = "2024"
 description = "Keeps ELMNTL Hub online: a small window and an icon by the clock"
 authors = ["ELMNTL WORKS"]
