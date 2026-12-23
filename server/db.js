@@ -405,6 +405,8 @@ export function openDb(file, { beforeUpgrade } = {}) {
   }
   // Version 23: the calculator comes without presets. The ones that came with the app are those nobody made.
   if (version < 23) db.exec('BEGIN; DELETE FROM quotes WHERE preset=1 AND by_id IS NULL; PRAGMA user_version = 23; COMMIT;');
+  // Version 24: the place someone dragged a project to on the timeline. Without one it goes by its start date, after those that have one.
+  if (version < 24) db.exec('BEGIN; ALTER TABLE projects ADD COLUMN place INTEGER; PRAGMA user_version = 24; COMMIT;');
   // Everything except what is in the Trash. A sub-item is there too when its project is. Read projects from here.
   db.exec(`CREATE TEMP VIEW live_projects AS SELECT * FROM main.projects AS p WHERE p.trashed IS NULL
     AND NOT EXISTS (SELECT 1 FROM main.projects AS t WHERE t.id = p.parent_id AND t.trashed IS NOT NULL)`);

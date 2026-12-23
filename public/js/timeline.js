@@ -185,6 +185,101 @@ export async function showTimeline(box, { me, args }) {
     bar.addEventListener('pointercancel', finish);
   }
 
+  // Rows can be dragged up and down by their name: a project with everything under it, a sub-item among those of its project.
+  function startLift(e, p) {
+    if (e.button !== 0 || dragging || (e.pointerType !== 'mouse' && !e.target.closest('.row-grip'))) return;
+    const from = e.clientY;
+    const top = scroller.scrollTop;
+    let y = from;
+    let blocks = null;
+    let mine = 0; // which block is dragged
+    let to = 0; // where it would land
+    let frame = 0;
+    const shift = (b, px) => { for (const el of b.els) el.style.translate = `0 ${px}px`; };
+    const lift = () => {
+      const all = rows.filter((r) => (r.up?.p.id ?? null) === p.parent_id && !(r.p.archived && !p.parent_id));
+      blocks = all.map((r) => {
+        const els = [r.el];
+        if (!p.parent_id) for (let n = r.el.nextElementSibling; n?.matches('.sub, .new-sub'); n = n.nextElementSibling) els.push(n);
+        return { p: r.p, els, top: r.el.offsetTop, height: els.reduce((s, el) => s + el.offsetHeight, 0) };
+      });
+      mine = to = blocks.findIndex((b) => b.p.id === p.id);
+      if (mine < 0) { stop(); return; }
+      dragging = true;
+      body.classList.add('sorting');
+      for (const el of blocks[mine].els) el.classList.add('lifted');
+      scroll();
+    };
+    const follow = () => {
+      const me = blocks[mine];
+      const end = blocks.at(-1);
+      const by = Math.max(blocks[0].top - me.top, Math.min(end.top + end.height - me.top - me.height, y - from + scroller.scrollTop - top));
+      shift(me, by);
+      to = mine;
+      blocks.forEach((b, i) => {
+        if (i === mine) return;
+        const middle = b.top + b.height / 2;
+        const passed = i < mine ? me.top + by < middle : me.top + me.height + by > middle;
+        if (passed) to += i < mine ? -1 : 1;
+        shift(b, passed ? (i < mine ? me.height : -me.height) : 0);
+      });
+    };
+    // Near the top or bottom the list goes on by itself.
+    const scroll = () => {
+      const area = scroller.getBoundingClientRect();
+      const over = y < area.top + 90 ? y - area.top - 90 : y > area.bottom - 40 ? y - area.bottom + 40 : 0;
+      if (over) { scroller.scrollTop += Math.max(-12, Math.min(12, over / 4)); follow(); }
+      frame = requestAnimationFrame(scroll);
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      y = ev.clientY;
+      if (!blocks && Math.abs(y - from) > 5) lift();
+      if (blocks && mine >= 0) follow();
+    };
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('keydown', escape, true);
+    };
+    const finish = async (ev) => {
+      if (ev.pointerId !== undefined && ev.pointerId !== e.pointerId) return;
+      stop();
+      if (!blocks) return;
+      if (ev.type === 'pointerup') { // it was a drag, so nothing opens
+        const quiet = (c) => { c.preventDefault(); c.stopPropagation(); };
+        window.addEventListener('click', quiet, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', quiet, true));
+      } else to = mine;
+      // It slides into its place, and then everything is drawn there.
+      const me = blocks[mine];
+      const others = blocks.filter((b) => b !== me);
+      for (const el of me.els) el.classList.add('landing');
+      shift(me, blocks.slice(Math.min(mine, to), Math.max(mine, to) + 1).reduce((s, b) => s + (b === me ? 0 : b.height), 0) * Math.sign(to - mine));
+      if (to === mine) for (const b of others) shift(b, 0);
+      await new Promise((r) => { setTimeout(r, motion()); });
+      dragging = false;
+      body.classList.remove('sorting');
+      if (to !== mine) {
+        const after = to > 0;
+        const by = others[after ? to - 1 : 0].p;
+        projects = projects.filter((x) => x !== p);
+        projects.splice(projects.indexOf(by) + (after ? 1 : 0), 0, p);
+        draw();
+        await attempt(() => api('PUT', `/projects/${p.id}/place`, { by: by.id, after }));
+        missed = true; // also when it failed: then it goes back
+      } else draw();
+      if (missed) { missed = false; attempt(load); }
+    };
+    const escape = (ev) => { if (ev.key === 'Escape' && blocks) { ev.preventDefault(); ev.stopPropagation(); finish(ev); } };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('keydown', escape, true);
+  }
+
   const open = (p) => openCard(p.id, { me, onChange: load });
   const create = (parent, start) => newProject({
     me, onChange: load, parent, start, end: start && addDays(start, SUB_DAYS - 1),
@@ -275,7 +370,8 @@ export async function showTimeline(box, { me, args }) {
     const r = { p, bar, back, next, up, wire, trunk, label: bar.querySelector('.label') };
     rows.push(r);
     r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${archived ? 'archived' : ''}` },
-      h('div', { class: `tl-name s-${p.stage}` }, toggle,
+      h('div', { class: `tl-name s-${p.stage}`, onpointerdown: canMove && ((e) => startLift(e, p)) },
+        canMove && h('i', { class: 'row-grip', title: 'Drag to move', 'aria-hidden': 'true' }, icon('grip')), toggle,
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
         p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments)),
         canEdit && !up && h('button', {

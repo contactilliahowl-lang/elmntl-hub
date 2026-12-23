@@ -363,7 +363,7 @@ async function showOne(box, me, id) {
       onsubmit: () => link(p.id, true),
     });
   };
-  const loadProjects = async () => (await api('GET', '/projects')).filter((p) => !p.parent_id && !p.archived).reverse();
+  const loadProjects = async () => (await api('GET', '/projects')).filter((p) => !p.parent_id && !p.archived).sort((a, b) => b.start.localeCompare(a.start) || b.id - a.id);
   // Choosing only selects it: the button under the price binds. From a project that has the numbers they move, so that asks first.
   const pickProject = (p) => { if (p.id !== q.project?.id) attempt(() => (owner && q.project?.on ? askLink(p) : link(p.id))); };
   // The name suggests projects while someone types it. Choosing one takes its name and connects it.

@@ -53,6 +53,28 @@ before(async () => {
 });
 after(() => { server.close(); server.closeAllConnections(); db.close(); rmSync(filesDir, { recursive: true }); });
 
+test('projects keep the place they are dragged to', async () => {
+  const make = (name, start, more = {}) => project({ name, start, end: '2019-12-30', ...more });
+  const [a, b, c] = [await make('Row A', '2019-01-01'), await make('Row B', '2019-02-01'), await make('Row C', '2019-03-01')];
+  const order = async (find) => ok(await as.owner('GET', '/api/projects')).filter(find).map((p) => p.name.at(-1)).join('');
+  const mine = (p) => /^Row .$/.test(p.name);
+  const put = (p, by, after, who = as.manager) => who('PUT', `/api/projects/${p.id}/place`, { by: by.id, after });
+  assert.equal(await order(mine), 'ABC');
+  ok(await put(c, a, false));
+  assert.equal(await order(mine), 'CAB');
+  ok(await put(c, a, true));
+  assert.equal(await order(mine), 'ACB');
+  await make('Row D', '2018-01-01'); // a new one comes last
+  assert.equal(await order(mine), 'ACBD');
+  const [x, y] = [await make('Sub X', '2019-01-01', { parent_id: a.id }), await make('Sub Y', '2019-02-01', { parent_id: a.id })];
+  ok(await put(y, x, false));
+  assert.equal(await order((p) => p.parent_id === a.id), 'YX');
+  assert.equal((await put(x, b, true)).status, 400);
+  assert.equal((await put(b, b, true)).status, 400);
+  assert.equal((await put(b, a, true, as.mia)).status, 403);
+  assert.equal(await order(mine), 'ACBD');
+});
+
 test('a lead can do exactly what a manager can', async () => {
   for (const key of ['lead', 'boss']) {
     ids[key] = ok(await as.owner('POST', '/api/users', { name: key, login: key, password: PW, role: key === 'lead' ? 'lead' : 'manager', rate: 25 })).id;

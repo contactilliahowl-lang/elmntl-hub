@@ -213,6 +213,18 @@ select.pill option { background: var(--raised); }
   position: sticky; left: 0; z-index: 3; display: flex; align-items: center; width: var(--name-w); height: var(--row); padding: 0 8px 0 4px;
   background: var(--c, var(--bg)); border-right: 1px solid var(--line); border-bottom: 1px solid #ffffff12;
 }
+/* Rows are dragged by their name. The dots show it. */
+.tl-name { user-select: none; }
+.row-grip { position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 14px; color: #fff9; opacity: 0; cursor: grab; touch-action: none; transition: opacity var(--t) var(--ease); }
+.row-grip .ico { width: 14px; height: 14px; }
+.sub .row-grip { left: 28px; }
+.tl-row:hover .row-grip { opacity: 1; }
+@media (hover: none) { .row-grip { opacity: .5; } }
+.sorting, .sorting * { cursor: grabbing !important; }
+.sorting .tl-row { transition: translate var(--t) var(--ease); }
+.sorting .lifted { z-index: 4; transition: none; filter: brightness(1.15) drop-shadow(0 4px 10px #0008); }
+.sorting .lifted.landing { transition: translate var(--t) var(--ease), filter var(--t) var(--ease); filter: none; }
+.sorting .new-sub { pointer-events: none; }
 .tl-name.plain { background: var(--bg); border-bottom-color: transparent; }
 .sub .tl-name { padding-left: 46px; }
 .new-sub .name { text-align: right; }

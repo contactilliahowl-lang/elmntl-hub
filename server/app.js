@@ -279,7 +279,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
     const comments = new Map(db.all('SELECT project_id, COUNT(*) AS n FROM comments GROUP BY project_id').map((c) => [c.project_id, c.n]));
     const favorites = new Set(db.all('SELECT project_id FROM favorites WHERE user_id=?', me.id).map((f) => f.project_id));
-    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived FROM live_projects ORDER BY start, id').map((p) => ({
+    return db.all('SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived FROM live_projects ORDER BY place IS NULL, place, start, id').map((p) => ({
       ...p,
       type: JSON.parse(p.type),
       archived: !!p.archived,
@@ -390,6 +390,17 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const old = findProject(params.id);
     saveProject(old, body);
     return card(me, old.id);
+  }));
+
+  // Puts a project right before or after another one on the timeline, or a sub-item among those of its project. For everyone.
+  route('PUT', '/api/projects/:id/place', 'manager', ({ params, body }) => db.tx(() => {
+    const p = findProject(params.id);
+    const by = findProject(body.by);
+    need(by.id !== p.id && by.parent_id === p.parent_id, 400, 'It can only move among its own neighbours.');
+    const ids = db.all('SELECT id FROM live_projects WHERE parent_id IS ? ORDER BY place IS NULL, place, start, id', p.parent_id).map((x) => x.id).filter((id) => id !== p.id);
+    ids.splice(ids.indexOf(by.id) + (body.after ? 1 : 0), 0, p.id);
+    ids.forEach((id, i) => db.run('UPDATE projects SET place=? WHERE id=?', i + 1, id));
+    return { ok: true };
   }));
 
   // rev says which version was edited, so two people writing at once can't wipe each other's text.
