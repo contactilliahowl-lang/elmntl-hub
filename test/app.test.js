@@ -508,20 +508,23 @@ test('sell prices follow the margin, and older calculations are carried over', (
 test('hours from a budget come close to it and never above', () => {
   const d = { extras: [], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 7 };
   const price = (x, sells, hours) => priceQuote({ ...x, lines: hours.map((n, i) => ({ hours: n, rate: 1000, sell: sells[i] })) }).price;
-  // The same shares again when it already fits.
-  assert.deepEqual(fitBudget(d, 350000, [{ sell: 6000, weight: 51 }, { sell: 2200, weight: 20 }]), [5100, 2000]);
+  assert.deepEqual(fitBudget(d, 350000, 6000, [{ sell: 2200, hours: 20 }]), [5100, 2000]);
   for (const x of [d, { ...d, rush_on: true }, { ...d, extras: [{ cents: 30000 }] }]) {
-    for (let budget = 100000; budget <= 1000000; budget += 33333) {
-      for (const sells of [[6000], [6000, 2200], [7400, 2200, 3700], [6000, 2200, 2200, 3700]]) {
-        const hours = fitBudget(x, budget, sells.map((sell, i) => ({ sell, weight: i ? 1 : 5 })));
-        const p = price(x, sells, hours);
-        assert.ok(p <= budget && budget - p < sells[0] * 1.25 + 1, `${budget} ${p}`);
-        assert.ok(hours.every((n) => n >= 100 && n % 100 === 0) && hours[0] === Math.max(...hours));
+    for (let budget = 200000; budget <= 1000000; budget += 33333) {
+      for (const sells of [[6000], [6000, 2200], [7400, 2200, 3700]]) {
+        for (const wish of [1, 9, 14.4, 20, 60]) {
+          const hours = fitBudget(x, budget, sells[0], sells.slice(1).map((sell) => ({ sell, hours: wish })));
+          const p = price(x, sells, hours);
+          assert.ok(p <= budget && budget - p < sells[0] * 1.25 + 1, `${budget} ${p}`);
+          const [own, ...help] = hours;
+          assert.ok(help.every((n) => n >= 900 && n <= 2000 && n % 100 === 0 && n <= own));
+        }
       }
     }
   }
-  assert.equal(fitBudget(d, 5000, [{ sell: 6000, weight: 1 }]), null);
-  assert.equal(fitBudget({ ...d, extras: [{ cents: 90000 }] }, 50000, [{ sell: 6000, weight: 1 }, { sell: 2200, weight: 1 }]), null);
+  assert.equal(fitBudget(d, 5000, 6000, []), null);
+  assert.equal(fitBudget(d, 60000, 6000, [{ sell: 2200, hours: 9 }]), null); // the helper would do more than half
+  assert.equal(fitBudget({ ...d, extras: [{ cents: 90000 }] }, 50000, 6000, [{ sell: 2200, hours: 9 }]), null);
 });
 
 test('a calculation of V1.21.0 opens without its tasks and manager share, and its standard prices follow the margin', async () => {

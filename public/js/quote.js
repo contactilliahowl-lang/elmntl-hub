@@ -26,22 +26,31 @@ export const sellPrice = (l, d) => Math.round((l.sell ?? l.auto ?? marginPrice(l
 export const lineCost = (l) => Math.round((l.hours * (l.rate ?? 0)) / 100);
 export const lineSell = (l, d) => Math.round((l.hours * sellPrice(l, d)) / 100);
 
-// Hours for a client's budget: as close to it as whole hours get, and never above it. people: the one who does most of the work
-// first, each with sell, what an hour costs the client, and weight, their share of the hours. Null when the budget is too small.
-export function fitBudget(d, budget, people) {
+// How many hours one helper gets on a project when the hours come from a budget.
+export const HELPER_HOURS = [9, 20];
+// Hours for a client's budget: as close to it as whole hours get, and never above it. Prices are what an hour costs the client.
+// helpers: { sell, hours }, with the hours wished for each. The one who does most of the work gets the rest.
+// Null when the budget is too small for that, so when a helper would have more hours than they do.
+export function fitBudget(d, budget, leadSell, helpers) {
+  const [least, most] = HELPER_HOURS;
   const extra = d.extras.reduce((s, x) => s + x.cents, 0);
   const room = (budget - extra) / (1 + (d.rush_on ? d.rush / 100 : 0));
-  const [lead, ...helpers] = people;
-  const each = room / people.reduce((s, p) => s + p.sell * p.weight, 0);
-  const wish = helpers.map((p) => Math.max(1, Math.round(p.weight * each)));
-  let best = null;
-  // A few hours more or less for the first helper can bring the sum closer to the budget.
-  for (const by of helpers.length ? [0, 1, -1, 2, -2, 3, -3] : [0]) {
-    const hours = wish.map((n, i) => (i ? n : n + by));
-    if (hours.some((n) => n < 1)) continue;
-    const left = room - hours.reduce((s, n, i) => s + n * helpers[i].sell, 0);
-    const own = Math.floor(left / lead.sell);
-    if (own >= 1 && (!best || left - own * lead.sell < best.over)) best = { over: left - own * lead.sell, hours: [own, ...hours] };
+  const within = (n) => Math.min(most, Math.max(least, Math.round(n)));
+  const rest = (hours) => room - hours.reduce((s, n, i) => s + n * helpers[i].sell, 0);
+  const own = (hours) => Math.floor(rest(hours) / leadSell);
+  const fits = (hours) => own(hours) >= Math.max(1, ...hours);
+  const wish = helpers.map((p) => within(p.hours));
+  while (!fits(wish)) { // too much help for this budget: take an hour from whoever has the most
+    const top = Math.max(0, ...wish);
+    if (top <= least) return null;
+    wish[wish.indexOf(top)]--;
   }
-  return best && best.hours.map((n) => n * 100);
+  // A few hours more or less for the first helper can bring the sum closer to the budget.
+  let best = null;
+  for (const by of helpers.length ? [0, 1, -1, 2, -2, 3, -3] : [0]) {
+    const hours = wish.map((n, i) => (i ? n : within(n + by)));
+    const over = rest(hours) - own(hours) * leadSell;
+    if (fits(hours) && (!best || over < best.over)) best = { over, hours: [own(hours), ...hours] };
+  }
+  return best.hours.map((n) => n * 100);
 }

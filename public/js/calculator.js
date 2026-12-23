@@ -3,7 +3,7 @@ import { addDays, api, attempt, dialog, field, h, money, num, numberInput, parse
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
-import { fitBudget, lineCost, lineSell, marginPrice, priceQuote, sellPrice } from './quote.js';
+import { fitBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice } from './quote.js';
 
 export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0]) : showList(box, me));
 const open = (id) => { location.hash = `#/calculator/${id}`; };
@@ -115,8 +115,8 @@ async function showOne(box, me, id) {
     return now.length || hoursOf(leadId()) || !picked ? now : picked.filter((uid) => uid !== leadId());
   };
   const before = []; // the hours before each roll, to go back
-  const between = (from, to) => from + Math.random() * (to - from);
-  // roll: another mix. Otherwise everyone keeps their share of the hours, or the lead gets three quarters.
+  const between = (from, to, at = Math.random()) => from + at * (to - from);
+  // roll: another mix. Otherwise helpers keep their share of the hours, or start in the middle of what is usual.
   const fit = async (budget, { lead = leadId(), helpers = helperIds(), roll = false } = {}) => {
     const line = (uid) => q.data.lines.find((l) => l.user_id === uid) ?? newLine(person(uid));
     if (!helpers.length && !hoursOf(lead) && !picked) { // nothing to go by: the two who cost the client least help
@@ -124,19 +124,17 @@ async function showOne(box, me, id) {
     }
     const ids = [lead, ...helpers];
     const old = ids.map(hoursOf);
-    const mix = () => {
-      if (!roll) return old.every(Boolean) ? old : [3 * Math.max(1, helpers.length), ...helpers.map(() => 1)];
-      const parts = helpers.map(() => between(0.4, 1));
-      const share = between(0.6, 0.88);
-      return [share, ...parts.map((x) => ((1 - share) * x) / parts.reduce((s, y) => s + y, 0))];
+    const work = ids.reduce((s, uid, i) => s + old[i] * sellPrice(line(uid), q.data), 0) / 100;
+    const wish = (i) => {
+      if (roll) return between(...HELPER_HOURS);
+      return old.every(Boolean) ? ((old[i + 1] / 100) * budget) / work : between(...HELPER_HOURS, 0.5);
     };
     let hours;
     for (let i = 0; i < (roll ? 12 : 1); i++) { // a roll that gives the same hours again is no roll
-      const weights = mix();
-      hours = fitBudget(q.data, budget, ids.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), weight: weights[n] })));
+      hours = fitBudget(q.data, budget, sellPrice(line(lead), q.data), helpers.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), hours: wish(n) })));
       if (hours?.some((n, k) => n !== old[k])) break;
     }
-    if (!hours) { toast('That budget is too small for these people and costs.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
+    if (!hours) { toast(helpers.length ? `That budget is too small: a helper gets at least ${HELPER_HOURS[0]} hours. Try fewer helpers.` : 'That budget is too small.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
     before.push(q.data.lines.map((l) => [l.user_id, l.hours]));
     picked = helpers;
     return act((d) => {
