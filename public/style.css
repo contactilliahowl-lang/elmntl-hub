@@ -239,9 +239,12 @@ a.hub-title:hover { color: var(--accent); }
 .share-box { display: grid; gap: 7px; width: 300px; padding: 6px; }
 .pop .share-box input { margin: 4px 0 0; }
 .share-box .wide { margin-top: 4px; }
+.share-files { display: flex; align-items: center; gap: 9px; min-height: 28px; font-size: 13.5px; cursor: pointer; }
+.pop .share-files input { flex: none; width: 32px; height: 17.4px; margin: 0; padding: 0; border: 0; background: none; }
 /* The page behind a client's link */
 .share { height: 100dvh; background: #1b1b1d; }
 .share .peek-page { padding-bottom: 80px; }
+.share .of-project > hr { margin-top: 24px; }
 .share .hub { width: min(920px, calc(100% - 40px)); margin: 0 auto; padding: 34px 0 80px; }
 .share-logo { flex: none; width: 104px; height: auto; opacity: .55; }
 .share .hub-row > .ico, .share .hub-row > svg { flex: none; }

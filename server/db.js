@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 29; // the newest one below
+const VERSION = 30; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -454,6 +454,8 @@ export function openDb(file, { beforeUpgrade } = {}) {
       ALTER TABLE projects ADD COLUMN to_day TEXT;
       PRAGMA user_version = 29; COMMIT;`);
   }
+  // Version 30: one project can have a link too (share). share_files says whether its assets and export link are shown there.
+  if (version < 30) db.exec('BEGIN; ALTER TABLE projects ADD COLUMN share_files INTEGER NOT NULL DEFAULT 1; PRAGMA user_version = 30; COMMIT;');
   // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
   // a page with every page it is in, and what a client has with the client.
   // Read projects from live_projects: the other pages have nothing to do with time and money.

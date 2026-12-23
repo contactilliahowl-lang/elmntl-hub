@@ -37,7 +37,7 @@ export function createAssets({ p, took, draw, canEdit }) {
       !a.url && link('download', 'Download', { download: a.name }),
       canEdit && h('button', { class: 'pop-item', onclick: () => renameAsset(box, a) }, icon('rename'), 'Rename'),
       canEdit && a.url && h('button', { class: 'pop-item', onclick: () => editLink(box, a) }, icon('link'), 'Edit link'),
-      canEdit && p.kind === 'client' && h('button', { class: 'pop-item', onclick: () => { closePop(); attempt(async () => took(await api('PATCH', `/assets/${a.id}`, { team_only: !a.team_only }))); } },
+      canEdit && ['client', 'project'].includes(p.kind) && h('button', { class: 'pop-item', onclick: () => { closePop(); attempt(async () => took(await api('PATCH', `/assets/${a.id}`, { team_only: !a.team_only }))); } },
         icon('people'), a.team_only ? 'Show to the client' : 'Hide from the client'),
       canEdit && h('button', {
         class: 'pop-item',

@@ -13,6 +13,7 @@ import { isPhoto, savePhoto } from './photos.js';
 import { addressOf, askDelete, copyLink, offerUndo, replaced } from './project.js';
 import { makePage, newPageRow, pageHash, pageRows, pathTo, quickBox, quickRow } from './pages.js';
 import { createWork } from './work.js';
+import { createShare } from './sharebox.js';
 
 let current = null; // the open card
 let below = null; // the page in the main area, when it is one of these
@@ -211,6 +212,14 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
       },
     }, icon('trash'), isHome ? 'Delete client' : 'Delete')), { label: 'More' });
 
+  // ---------- the link for a client ----------
+  const setShare = async (change) => { touched = true; Object.assign(p, await api('PUT', `/projects/${p.id}/share`, change)); return true; };
+  const share = isProject && canEdit && createShare({
+    me, key: () => p.share, turn: (on) => setShare({ on }),
+    about: ['Whoever has it sees this project without an account: name, status, dates and the text with its to-dos. They can’t change anything. People, comments and money are never shown.'],
+    extra: (redraw) => h('label', { class: 'share-files' }, h('input', { type: 'checkbox', checked: p.share_files, onchange: async (e) => { if (!(await attempt(() => setShare({ files: e.target.checked })))) redraw(); } }), 'Assets and export drive'),
+  });
+
   // ---------- parts of the page ----------
   const person = (uid) => { const u = users.get(uid); return u && h('span', { class: 'who' }, avatar(u), u.name); };
   const value = (content, edit, label) => {
@@ -284,6 +293,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   const fit = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
 
   function draw() {
+    share?.paint?.();
     const client = clients.find((c) => c.id === (isHome ? p.id : p.client_id));
     const crumb = (href, picture, name) => h('a', { class: 'crumb', href }, picture, h('span', { class: 'cut' }, name));
     top.replaceChildren(
@@ -295,7 +305,8 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
       h('span', { class: 'muted small saved' }, savedText),
       hereBox,
       home?.buttons?.() ?? '',
-      h('button', { class: 'tool', title: isHome ? 'Copy link for the team' : 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p) }, icon('link')),
+      share ? share.button : '',
+      h('button', { class: 'tool', title: isHome || share ? 'Copy link for the team' : 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p) }, icon('link')),
       isProject && h('button', {
         class: `tool ${p.favorite ? 'starred' : ''}`, title: p.favorite ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite', 'aria-pressed': String(p.favorite),
         onclick: async () => {

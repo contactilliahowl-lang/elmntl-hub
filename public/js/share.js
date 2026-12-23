@@ -1,12 +1,14 @@
-// What a client opens with their link: /client#key.
+// What a client opens with their link: /client#key. It is their hub, or one project.
 import { h, photosFrom } from './util.js';
 import { createShared } from './shared.js';
+import { createSharedProject } from './sharedproject.js';
 
 const app = document.getElementById('app');
 const key = /^#([0-9a-f]{64})$/.exec(location.hash)?.[1];
 const from = `/api/share/${key}`;
 photosFrom(`${from}/photos/`);
 const hub = createShared(app);
+const project = createSharedProject(app, `${from}/files/`);
 
 const get = async () => {
   if (!key) return null;
@@ -19,9 +21,9 @@ const says = (text) => app.replaceChildren(h('main', { class: 'share-empty' }, h
 
 async function load() {
   let c;
-  try { c = await get(); } catch (e) { if (!hub.isShown()) says(e.message); return; } // what is shown stays until it works again
-  if (c) hub.show(c);
-  else { hub.clear(); says('This link doesn’t work anymore. Ask the studio for a new one.'); }
+  try { c = await get(); } catch (e) { if (!hub.isShown() && !project.isShown()) says(e.message); return; } // what is shown stays until it works again
+  if (c) (c.kind === 'project' ? project : hub).show(c);
+  else { hub.clear(); project.clear(); says('This link doesn’t work anymore. Ask the studio for a new one.'); }
 }
 addEventListener('focus', load);
 addEventListener('hashchange', () => location.reload());

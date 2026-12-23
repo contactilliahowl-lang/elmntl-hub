@@ -7,6 +7,7 @@ import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
 import { askDelete } from './project.js';
 import { showCalculator } from './calculator.js';
 import { invoiceHash, showInvoice } from './invoice.js';
+import { createShare } from './sharebox.js';
 import { showPreview, viewToggle } from './preview.js';
 
 export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link']];
@@ -86,24 +87,12 @@ export async function showClient(box, { me, args }) {
   };
 
   // ---------- what the client sees ----------
-  const share = (e) => {
-    const link = () => `${me.address || location.origin}/client#${p.share}`;
-    const turn = async (on) => { const now = await attempt(() => api('PUT', `/clients/${p.id}/share`, { on })); if (now) { p.share = now.share; paintShare(); } return !!now; };
-    const copy = async () => {
-      try { await navigator.clipboard.writeText(link()); toast('Link copied. Anyone who has it can look.'); } catch { toast('Could not copy. Select the link and press Ctrl+C.', 'error'); }
-    };
-    pop(e.currentTarget, (redraw) => h('div', { class: 'share-box' },
-      h('p', { class: 'strong' }, 'View-only link'),
-      h('p', { class: 'muted small' }, 'Whoever has it sees this main page, its pages, meetings and links, without an account. They can’t change anything. Comments, people and money are never shown, and of a project only its name, dates and status.'),
-      h('p', { class: 'muted small' }, 'Monthly reports stay hidden until you show them, one by one. To keep something else for the team, right-click it and choose “Hide from the client”.'),
-      p.share ? [
-        h('input', { readOnly: true, value: link(), 'aria-label': 'Link for the client', onfocus: (x) => x.target.select() }),
-        !me.address && h('p', { class: 'small loss' }, 'This link only works in your own network right now.'),
-        h('button', { class: 'btn primary wide', onclick: copy }, 'Copy link'),
-        h('a', { class: 'pop-item', href: `/client#${p.share}`, target: '_blank', rel: 'noopener' }, icon('relation'), 'See what they see'),
-        h('button', { class: 'pop-item danger-text', onclick: async () => { if (await turn(false)) { redraw(); toast('The link is off. Whoever has it sees nothing now.'); } } }, icon('close'), 'Turn the link off'),
-      ] : h('button', { class: 'btn primary wide', onclick: async () => { if (await turn(true)) { redraw(); copy(); } } }, 'Make a link')), { label: 'Share with the client' });
-  };
+  const share = canEdit && createShare({
+    me, key: () => p.share,
+    turn: async (on) => { p.share = (await api('PUT', `/clients/${p.id}/share`, { on })).share; return true; },
+    about: ['Whoever has it sees this main page, its pages, meetings and links, without an account. They can’t change anything. Comments, people and money are never shown, and of a project only its name, dates and status.',
+      'Monthly reports stay hidden until you show them, one by one. To keep something else for the team, right-click it and choose “Hide from the client”.'],
+  });
   // Right-click on a meeting or a project.
   const hide = (x) => canEdit && ((e) => {
     e.preventDefault();
@@ -112,22 +101,13 @@ export async function showClient(box, { me, args }) {
     }, icon('people'), x.team_only ? 'Show to the client' : 'Hide from the client')), { label: x.name });
   });
 
-  const shareButton = canEdit && h('button', { class: 'btn share-button', onclick: share });
-  function paintShare() {
-    if (!shareButton) return;
-    shareButton.classList.toggle('on', !!p.share);
-    shareButton.title = p.share ? 'The client’s link is on' : 'A view-only link for the client';
-    shareButton.replaceChildren(icon('link'), p.share ? 'Shared' : 'Share');
-  }
-  paintShare();
-
   if (asked === 'invoice' && canEdit && /^20\d{2}-(0[1-9]|1[0-2])$/.test(opened)) {
     return showInvoice(box, { me, client: p.id, month: opened, earned: earned === 'earnings' && me.role === 'owner', addProject: (e, again) => addProject(e.currentTarget, again) });
   }
 
   // The main page, and the pages inside it, are written in like any other page.
   if (tab === 'overview' || inPage) {
-    const home = !inPage && { view: () => canEdit && viewToggle(false, () => { location.hash = `#/client/${p.id}/preview`; }), buttons: () => shareButton || '', rows: () => TABS.slice(1).map(([key, name, look]) => [`#/client/${p.id}/${key}`, icon(look), name]) };
+    const home = !inPage && { view: () => canEdit && viewToggle(false, () => { location.hash = `#/client/${p.id}/preview`; }), buttons: () => share?.button || '', rows: () => TABS.slice(1).map(([key, name, look]) => [`#/client/${p.id}/${key}`, icon(look), name]) };
     const refresh = await openCard(inPage ? Number(opened) || 0 : p.id, { me, into: box, home, onChange: tell });
     if (!refresh) throw new Error('This page is not here anymore. It may be in the Trash.');
     return refresh;

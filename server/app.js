@@ -305,7 +305,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   };
   const isMonthly = (id) => !!db.get('SELECT monthly FROM project_money WHERE project_id=?', id)?.monthly;
   const card = (me, id) => {
-    const { body, body_rev: rev, parent_id: parentId, master, kind, cover, time, hours_shared: hoursShared } = findPage(id);
+    const { body, body_rev: rev, parent_id: parentId, master, kind, cover, time, hours_shared: hoursShared, share, share_files: shareFiles } = findPage(id);
     const canEdit = atLeast(me, 'manager');
     return {
       ...listProjects(me, id)[0],
@@ -316,6 +316,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       ...(kind === 'meeting' ? { time: time / 100 } : {}),
       ...(kind === 'report' ? { hours_shared: !!hoursShared } : {}),
       can_edit: canEdit,
+      ...(canEdit && kind === 'project' ? { share, share_files: !!shareFiles } : {}),
       ...(me.role === 'owner' && !parentId && kind === 'project' ? { monthly: isMonthly(id) } : {}),
       blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=? AND blocker_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
       blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=? AND blocked_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
@@ -400,6 +401,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, p.master, p.client, 'team_only' in body ? (body.team_only ? 1 : 0) : old.team_only,
       'cover' in body ? cover(body.cover) : old.cover, old.kind === 'meeting' && 'time' in body ? toHundredths(body.time, 'Hours', 24) : old.time,
       'hours_shared' in body ? (body.hours_shared ? 1 : 0) : old.hours_shared, old.id);
+    // Hidden from the client also means that a link to it stops.
+    if (old.kind === 'project' && body.team_only) db.run('UPDATE projects SET share=NULL WHERE id=?', old.id);
     // What was calculated for a client's months is named after the client.
     if (old.kind === 'client' && (p.name !== old.name || p.icon !== old.icon)) {
       for (const x of db.all("SELECT id, name, for_month FROM projects WHERE client_id=? AND for_month<>''", old.id)) {
@@ -572,7 +575,17 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     db.run('UPDATE projects SET share=? WHERE id=?', share, c.id);
     return { share };
   });
-  // Everything a client gets comes from these four. People, comments, money and what projects have inside are left out on purpose,
+  // The same for one project. files: whether its assets and export link are shown.
+  route('PUT', '/api/projects/:id/share', 'manager', ({ params, body }) => {
+    const p = findProject(params.id);
+    need(!p.for_month, 404, 'That project was not found.');
+    for (const k of ['on', 'files']) need(!(k in body) || typeof body[k] === 'boolean', 400, 'Choose on or off.');
+    const share = 'on' in body ? (body.on ? p.share ?? randomBytes(32).toString('hex') : null) : p.share;
+    const shown = 'files' in body ? Number(body.files) : p.share_files;
+    db.run('UPDATE projects SET share=?, share_files=? WHERE id=?', share, shown, p.id);
+    return { share, share_files: !!shown };
+  });
+  // Everything a client gets from their hub comes from these four. People, comments, money and what projects have inside are left out on purpose,
   // and hours are only there for a month where someone turned them on.
   const shared = (key) => {
     const c = /^[0-9a-f]{64}$/.test(key) && db.get("SELECT id, name, icon, cover, body FROM live_pages WHERE kind='client' AND share=?", key);
@@ -611,16 +624,37 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       })),
     };
   };
-  route('GET', '/api/share/:key', 'public', ({ params }) => clientSees(shared(params.key)));
+  // A project behind its own link: what is written in it, and its assets unless they are turned off. The rest is left out like above.
+  const sharedProject = (key) => {
+    const p = /^[0-9a-f]{64}$/.test(key) && db.get("SELECT * FROM live_projects WHERE for_month='' AND share=?", key);
+    return p && { ...p, body: JSON.parse(p.body), assets: p.share_files ? db.all('SELECT * FROM assets WHERE project_id=? AND photo=0 AND team_only=0 ORDER BY id', p.id) : [] };
+  };
+  const projectSees = (p) => ({
+    kind: 'project', name: p.name, icon: p.icon, stage: p.stage, start: p.start, end: p.end,
+    body: p.body.filter((b) => b.t !== 'page').map((b) => ({ ...b, s: b.s.map(({ m: _, ...s }) => s) })),
+    assets: p.assets.map((a) => ({ id: a.id, name: a.name, url: a.url, picture: !!a.file && isImage(a.name) })),
+    master: p.share_files ? p.master : '',
+  });
+  route('GET', '/api/share/:key', 'public', ({ params }) => {
+    const p = sharedProject(params.key);
+    return p ? projectSees(p) : clientSees(shared(params.key));
+  });
+  route('GET', '/api/share/:key/files/:id', 'public', async ({ params, res }) => {
+    const a = sharedProject(params.key)?.assets?.find((x) => x.file && String(x.id) === params.id);
+    need(a, 404, 'That file was not found.');
+    await files.send(res, a).catch(() => { throw new Fail(404, 'That file was not found.'); });
+    return SENT;
+  });
   // The same for the team, also while the link is off.
   route('GET', '/api/clients/:id/preview', 'manager', ({ params }) => {
     const { id, name, icon: picture, cover: photo, body, share } = findClient(params.id);
     return { ...clientSees({ id, name, icon: picture, cover: photo, body: JSON.parse(body) }), link_on: !!share };
   });
   route('GET', '/api/share/:key/photos/:file', 'public', async ({ params, res }) => {
-    const c = shared(params.key);
+    const p = sharedProject(params.key);
+    const c = p || shared(params.key);
     const shows = (m) => m.cover === params.file || m.icon === `f:${params.file}` || m.body?.some((b) => b.p?.some((x) => x.f === params.file));
-    const a = [c, ...Object.values(sharedAll(c)).flat(), ...sharedProjects(c)].some(shows) && db.get('SELECT * FROM assets WHERE file=? AND photo=1', params.file);
+    const a = (p ? [p] : [c, ...Object.values(sharedAll(c)).flat(), ...sharedProjects(c)]).some(shows) && db.get('SELECT * FROM assets WHERE file=? AND photo=1', params.file);
     need(a && isImage(a.name), 404, 'That photo was not found.');
     await files.send(res, a).catch(() => { throw new Fail(404, 'That photo was not found.'); });
     return SENT;
