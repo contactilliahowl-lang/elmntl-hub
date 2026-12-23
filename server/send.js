@@ -90,6 +90,16 @@ export function takeBack(db, sent) {
   }
   for (const x of sent.extras) db.run('DELETE FROM costs WHERE id=? AND user_id IS NULL AND project_id=? AND label=? AND cents=?', x.id, id, x.label, x.cents);
 }
+// The same for the budget: back to 0, unless the client paid or someone typed another one since.
+export function clearBudget(db, p, { month, price }) {
+  const { status, monthly } = moneyOf(db, p);
+  const own = monthly ? db.all('SELECT month, budget, status FROM project_months WHERE project_id=? ORDER BY month', p.id) : [];
+  const done = monthly ? own.find((r) => r.month === month)?.status : status;
+  const now = own.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
+  if (done === 'paid' || now !== price) return;
+  if (monthly) setMonthlyBudget(db, p, month, 0);
+  else db.run('UPDATE projects SET budget=0 WHERE id=?', p.id);
+}
 const tidy = (db, uid, month) => db.run("DELETE FROM report_lines WHERE user_id=? AND month=? AND cents IS NULL AND note='' AND status='not_paid'", uid, month);
 
 // Call it inside a transaction.

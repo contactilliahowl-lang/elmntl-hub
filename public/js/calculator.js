@@ -221,16 +221,36 @@ async function showOne(box, me, id) {
         });
       },
     }, icon('list'), 'Save as a preset'),
-    q.can_delete && h('button', {
+    !q.preset && (owner || !q.project?.on) && h('button', {
       class: 'pop-item danger-text',
       onclick: () => {
         closePop();
         dialog({
-          title: `Delete ${q.name}?`, text: q.project ? 'Its project stays, with the numbers it has. It cannot be undone.' : 'It cannot be undone.', action: 'Delete', danger: true,
+          title: 'Delete all numbers?',
+          text: q.project?.on
+            ? `Hours, costs and the budget go to 0 here, in reports and in Earnings. The project ${q.project.name} stays. What is paid or was changed by hand there stays too. It cannot be undone.`
+            : 'Hours, costs and the budget go to 0 here. It cannot be undone.',
+          action: 'Delete', danger: true,
+          onsubmit: async () => {
+            await queue;
+            q = await api('POST', `/quotes/${id}/clear`);
+            before.length = 0;
+            picked = null;
+            draw();
+          },
+        });
+      },
+    }, icon('trash'), 'Delete numbers'),
+    q.can_delete && h('button', {
+      class: `pop-item ${q.preset ? 'danger-text' : 'muted'}`,
+      onclick: () => {
+        closePop();
+        dialog({
+          title: q.preset ? `Delete ${q.name}?` : `Remove ${q.name} from the list?`, text: q.project ? 'Only this page goes. The project stays, with the numbers it has. It cannot be undone.' : 'It cannot be undone.', action: q.preset ? 'Delete' : 'Remove', danger: true,
           onsubmit: async () => { await queue; await api('DELETE', `/quotes/${id}`); location.hash = '#/calculator'; },
         });
       },
-    }, icon('trash'), 'Delete'),
+    }, icon(q.preset ? 'trash' : 'file'), q.preset ? 'Delete' : 'Remove from the list'),
     !(q.can_delete || !q.preset) && h('p', { class: 'muted pop-note' }, 'Only an owner can delete this.')), { label: 'More' });
 
   const createProject = () => dialog({

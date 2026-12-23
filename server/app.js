@@ -8,7 +8,7 @@ import {
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
-import { hasChanges, ownerIds, planSend, send, takeBack } from './send.js';
+import { clearBudget, hasChanges, ownerIds, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
 import { marginPrice, settleQuote } from '../public/js/quote.js';
@@ -928,6 +928,20 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     // Once its numbers are in a project, every change an owner makes goes there too.
     const p = quoteProject(q);
     if (me.role === 'owner' && p && q.sent) send(db, findQuote(q.id), p, thisMonth());
+    return quoteCard(me, q.id);
+  }));
+  // All its numbers go, here and in its project. The project stays and so does the connection to it.
+  route('POST', '/api/quotes/:id/clear', 'manager', ({ me, params }) => db.tx(() => {
+    const q = findQuote(params.id);
+    need(!q.preset, 400, 'Choose a calculation, not a preset.');
+    need(!q.sent || me.role === 'owner', 403, 'Its numbers are in reports and Earnings, so only an owner can delete them.');
+    if (q.sent) {
+      const p = quoteProject(q);
+      takeBack(db, q.sent);
+      if (p) clearBudget(db, p, q.sent);
+      db.run('UPDATE quotes SET sent=? WHERE id=?', JSON.stringify({ ...q.sent, hours: {}, extras: [], price: null }), q.id);
+    }
+    db.run('UPDATE quotes SET data=?, rev=rev+1 WHERE id=?', JSON.stringify({ ...q.data, lines: [], extras: [], budget: null, lead: null }), q.id);
     return quoteCard(me, q.id);
   }));
   route('DELETE', '/api/quotes/:id', 'manager', ({ me, params }) => {

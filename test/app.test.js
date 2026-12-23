@@ -609,8 +609,25 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   ok(await as.owner('PUT', `/api/projects/${other}/money`, { monthly: true }));
   ok(await link(other));
   assert.deepEqual(await earned(other, '2038-02'), [151000, usual * 30, 1000]);
-  for (const x of [id, second]) ok(await as.owner('DELETE', `/api/quotes/${x}`));
-  assert.deepEqual(await earned(other, '2038-02'), [151000, usual * 30, 1000]);
+  ok(await as.owner('DELETE', `/api/quotes/${second}`));
+
+  // Deleting the numbers sets them to 0 everywhere. The project stays, and new numbers go there again.
+  const clear = (who = as.owner) => who('POST', `/api/quotes/${id}/clear`);
+  assert.equal((await clear(as.manager)).status, 403);
+  q = ok(await clear());
+  assert.deepEqual([q.data.lines, q.data.extras, q.data.budget, q.project.on, q.project.changes], [[], [], null, true, false]);
+  assert.deepEqual(await earned(other, '2038-02'), [0, 0, 0]);
+  ok(await as.owner('PUT', `/api/projects/${other}/money`, { monthly: false }));
+  await save({ lines: [line(1000)] });
+  assert.deepEqual(await earned(other), [50000, usual * 10, 0]);
+  // A budget someone typed there since stays, and so does what is paid.
+  ok(await as.owner('PUT', `/api/projects/${other}/budget`, { budget: 777 }));
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/${month}/paid`, { paid: true }));
+  ok(await clear());
+  assert.deepEqual(await earned(other), [77700, usual * 10, 0]);
+  ok(await as.owner('PUT', `/api/reports/${ids.mia}/${month}/paid`, { paid: false }));
+  ok(await as.owner('DELETE', `/api/quotes/${id}`));
+  assert.deepEqual(await earned(other), [77700, usual * 10, 0]);
 });
 
 test('sell prices follow the margin, and older calculations are carried over', () => {
