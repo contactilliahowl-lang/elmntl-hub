@@ -444,6 +444,50 @@ test('projects keep the place they are dragged to', async () => {
   assert.equal(await order(mine), 'ACBD');
 });
 
+test('a client is one big project on the timeline, with its projects inside', async () => {
+  const { id: c } = ok(await as.manager('POST', '/api/clients', { name: 'Grouped' }));
+  const line = async (who = as.owner) => ok(await who('GET', '/api/timeline'));
+  assert.ok(!(await line()).top.includes(c)); // nothing in it yet
+  const dates = { start: '2012-01-10', end: '2012-01-20' };
+  const [a, b, own] = [await project({ name: 'In one', ...dates, client_id: c }), await project({ name: 'In two', ...dates, client_id: c }), await project({ name: 'On its own', ...dates })];
+  const now = await line(as.mia);
+  assert.deepEqual([a.id, b.id, own.id, c].map((id) => now.top.includes(id)), [false, false, true, true]);
+  assert.deepEqual(now.clients.find((x) => x.id === c), { id: c, name: 'Grouped', icon: '', from_day: null, to_day: null });
+  assert.ok(!/budget|rate/.test(JSON.stringify(now)));
+
+  // A client moves among the projects, and its own projects only among each other.
+  const put = (p, by, after, who = as.manager) => who('PUT', `/api/projects/${p}/place`, { by, after });
+  ok(await put(c, own.id, false));
+  let { top } = await line();
+  assert.equal(top.indexOf(c), top.indexOf(own.id) - 1);
+  ok(await put(own.id, c, false));
+  ({ top } = await line());
+  assert.equal(top.indexOf(own.id), top.indexOf(c) - 1);
+  ok(await put(b.id, a.id, false));
+  assert.deepEqual((await line()).projects.filter((p) => p.client_id === c).map((p) => p.name), ['In two', 'In one']);
+  for (const [p, by] of [[a.id, own.id], [own.id, a.id], [a.id, c], [c, b.id]]) assert.equal((await put(p, by, true)).status, 400);
+  assert.equal((await put(c, own.id, true, as.mia)).status, 403);
+
+  // Edges pulled out by hand.
+  const span = (body, who = as.manager) => who('PUT', `/api/clients/${c}/span`, body);
+  const edges = async () => { const x = (await line()).clients.find((y) => y.id === c); return [x.from_day, x.to_day]; };
+  ok(await span({ to_day: '2012-03-01' }));
+  ok(await span({ from_day: '2012-01-01' }));
+  assert.deepEqual(await edges(), ['2012-01-01', '2012-03-01']);
+  ok(await span({ to_day: null }));
+  assert.deepEqual(await edges(), ['2012-01-01', null]);
+  assert.equal((await span({ to_day: 'soon' })).status, 400);
+  assert.equal((await span({ to_day: null }, as.mia)).status, 403);
+  assert.equal((await as.manager('PUT', `/api/clients/${a.id}/span`, { to_day: null })).status, 404);
+
+  // In the Trash the client is gone, and its projects stand on their own.
+  ok(await as.manager('DELETE', `/api/projects/${c}`));
+  ({ top } = await line());
+  assert.deepEqual([c, a.id, b.id].map((id) => top.includes(id)), [false, true, true]);
+  ok(await as.owner('DELETE', `/api/trash/${c}`));
+  for (const p of [a, b, own]) ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+});
+
 test('a lead can do exactly what a manager can', async () => {
   for (const key of ['lead', 'boss']) {
     ids[key] = ok(await as.owner('POST', '/api/users', { name: key, login: key, password: PW, role: key === 'lead' ? 'lead' : 'manager', rate: 25 })).id;

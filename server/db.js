@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 28; // the newest one below
+const VERSION = 29; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -446,6 +446,13 @@ export function openDb(file, { beforeUpgrade } = {}) {
       ALTER TABLE project_months ADD COLUMN tax REAL;
       ALTER TABLE project_months ADD COLUMN method TEXT;
       PRAGMA user_version = 28; COMMIT;`);
+  }
+  // Version 29: a client is one big project on the timeline, as long as the projects in it. from_day and to_day are edges someone pulled further out.
+  if (version < 29) {
+    db.exec(`BEGIN;
+      ALTER TABLE projects ADD COLUMN from_day TEXT;
+      ALTER TABLE projects ADD COLUMN to_day TEXT;
+      PRAGMA user_version = 29; COMMIT;`);
   }
   // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
   // a page with every page it is in, and what a client has with the client.

@@ -3,7 +3,7 @@ import {
 } from './util.js';
 import { newProject, openCard, refreshCard } from './card.js';
 import { atMouse, closePop, icon, pop } from './pop.js';
-import { askDelete, copyLink, offerUndo, replaced } from './project.js';
+import { addressOf, askDelete, copyLink, offerUndo, replaced } from './project.js';
 import { openTrash } from './trash.js';
 
 // How long a new sub-item is, and where the line to sub-items leaves the project's bar.
@@ -35,11 +35,14 @@ export async function showTimeline(box, { me, args }) {
   const canEdit = me.role !== 'member';
   recall(me);
   let projects = [];
+  let clients = []; // each is one big project here, with that client's projects inside
+  let order = []; // the ids of the clients and the projects without one
   let trashed = 0; // how many projects are in the Trash
   let users = new Map();
   let first = 0;
   let last = 0;
   let rows = [];
+  let passing = []; // lines of a client that go past the open project of another
   let dragging = false;
   let missed = false; // others changed something during a drag
 
@@ -125,6 +128,29 @@ export async function showTimeline(box, { me, args }) {
     bar.classList.toggle('going', gone > 0 && gone < days && stage !== 'frozen');
   }
 
+  // A client is as long as the projects inside. Its edges can be pulled further out, and then they stay there.
+  const isClient = (p) => p.kind === 'client';
+  function sized(c, list) {
+    const fit = { start: list.map((p) => p.start).sort()[0], end: list.map((p) => p.end).sort().at(-1) };
+    return { fit, start: c.from_day && c.from_day < fit.start ? c.from_day : fit.start, end: c.to_day && c.to_day > fit.end ? c.to_day : fit.end };
+  }
+  function stageOf(list) {
+    const all = new Set(list.map((p) => p.stage));
+    if (all.size === 1) return list[0].stage;
+    if (all.has('in_progress') || all.has('not_started')) return 'in_progress';
+    return all.has('in_review') ? 'in_review' : 'frozen'; // what is left when the rest is done
+  }
+  const asProject = (c, list) => ({
+    id: c.id, kind: 'client', name: c.name, parent_id: null, client_id: null, archived: false, comments: 0, from_day: c.from_day, to_day: c.to_day,
+    projects: list, stage: stageOf(list), members: [...new Set(list.flatMap((p) => p.members))], ...sized(c, list),
+  });
+  // Everything that is inside this row, right below it.
+  const below = (el) => {
+    const out = [];
+    for (let n = el.nextElementSibling; Number(n?.dataset.depth) > Number(el.dataset.depth); n = n.nextElementSibling) out.push(n);
+    return out;
+  };
+
   // Bars are uncovered from left to right when the timeline opens, and sub-items when their project does.
   // Only the part on the screen counts, or a long bar would be there at once.
   let growing = { at: -Infinity };
@@ -158,10 +184,12 @@ export async function showTimeline(box, { me, args }) {
       r.wire.style.width = `${Math.max(0, gap)}px`;
       r.wire.hidden = gap < 8;
     }
+    for (const { el, up } of passing) el.style.left = `${left(up) + TRUNK}px`;
   }
 
-  function startDrag(e, p, bar, dates) {
-    if (!canEdit || e.button !== 0) return;
+  let resized = false; // the click at the end of a drag opens nothing
+  function startDrag(e, p, bar, dates, up) {
+    if (!canEdit || e.button !== 0 || (isClient(p) && !e.target.dataset.edge)) return;
     e.preventDefault();
     const mode = e.target.dataset.edge || 'move';
     const from = e.clientX;
@@ -176,8 +204,18 @@ export async function showTimeline(box, { me, args }) {
       start = mode === 'end' ? p.start : addDays(p.start, shift);
       end = mode === 'start' ? p.end : addDays(p.end, shift);
       if (end < start) { if (mode === 'start') start = end; else end = start; }
+      if (isClient(p)) { // never shorter than what is inside
+        if (start > p.fit.start) start = p.fit.start;
+        if (end < p.fit.end) end = p.fit.end;
+      }
       place(bar, start, end);
       fill(bar, p.stage, start, end);
+      if (up && isClient(up.p)) {
+        const now = sized(up.p, up.p.projects.map((x) => (x === p ? { start, end } : x)));
+        place(up.bar, now.start, now.end);
+        fill(up.bar, up.p.stage, now.start, now.end);
+        up.dates.textContent = `${showDate(now.start)} → ${showDate(now.end)}`;
+      }
       placeWires();
       dates.textContent = `${showDate(start)} → ${showDate(end)}`;
       bar.classList.toggle('dragging', moved);
@@ -189,7 +227,14 @@ export async function showTimeline(box, { me, args }) {
       dragging = false;
       if (missed) { missed = false; attempt(load); }
       if (ev.type === 'pointercancel') { draw(); return; }
-      if (!moved) { open(p); return; }
+      if (!moved) { if (!isClient(p)) open(p); return; }
+      resized = true;
+      setTimeout(() => { resized = false; });
+      if (isClient(p)) {
+        const change = mode === 'start' ? { from_day: start < p.fit.start ? start : null } : { to_day: end > p.fit.end ? end : null };
+        await resize(p, change);
+        return;
+      }
       if (start !== p.start || end !== p.end) {
         const old = replaced(p, { start, end });
         const saved = await attempt(() => api('PATCH', `/projects/${p.id}`, { start, end }));
@@ -202,8 +247,21 @@ export async function showTimeline(box, { me, args }) {
     bar.addEventListener('pointercancel', finish);
   }
 
-  // Rows can be dragged up and down by their name: a project with everything under it, a sub-item among those of its project.
-  function startLift(e, p) {
+  async function resize(p, change) {
+    const set = (to) => api('PUT', `/clients/${p.id}/span`, to);
+    const c = clients.find((x) => x.id === p.id);
+    const old = Object.fromEntries(Object.keys(change).map((k) => [k, c[k]]));
+    if (Object.keys(change).every((k) => change[k] === old[k])) { draw(); return; }
+    if (await attempt(() => set(change))) {
+      Object.assign(c, change);
+      const now = sized(c, p.projects);
+      toast(`${p.name}: ${showDate(now.start)} → ${showDate(now.end)}`, 'info', async () => { await set(old); await load(); });
+    }
+    draw();
+  }
+
+  // Rows can be dragged up and down by their name: a project or a client with everything under it, what is inside only among its neighbours.
+  function startLift(e, p, self) {
     if (e.button !== 0 || dragging || (e.pointerType !== 'mouse' && !e.target.closest('.row-grip'))) return;
     const from = e.clientY;
     const top = scroller.scrollTop;
@@ -214,10 +272,9 @@ export async function showTimeline(box, { me, args }) {
     let frame = 0;
     const shift = (b, px) => { for (const el of b.els) el.style.translate = `0 ${px}px`; };
     const lift = () => {
-      const all = rows.filter((r) => (r.up?.p.id ?? null) === p.parent_id && !(r.p.archived && !p.parent_id));
+      const all = rows.filter((r) => r.up === self.up && !(r.p.archived && !p.parent_id));
       blocks = all.map((r) => {
-        const els = [r.el];
-        if (!p.parent_id) for (let n = r.el.nextElementSibling; n?.matches('.sub, .new-sub'); n = n.nextElementSibling) els.push(n);
+        const els = [r.el, ...below(r.el)];
         return { p: r.p, els, top: r.el.offsetTop, height: els.reduce((s, el) => s + el.offsetHeight, 0) };
       });
       mine = to = blocks.findIndex((b) => b.p.id === p.id);
@@ -282,11 +339,16 @@ export async function showTimeline(box, { me, args }) {
       if (to !== mine) {
         const after = to > 0;
         const by = others[after ? to - 1 : 0].p;
-        const near = projects.filter((x) => x.parent_id === p.parent_id);
-        const was = near.indexOf(p); // where Undo puts it back
-        const back = was > 0 ? { by: near[was - 1].id, after: true } : { by: near[1].id, after: false };
-        projects = projects.filter((x) => x !== p);
-        projects.splice(projects.indexOf(by) + (after ? 1 : 0), 0, p);
+        const near = self.up ? projects.filter((x) => x.parent_id === p.parent_id && x.client_id === p.client_id).map((x) => x.id) : order;
+        const was = near.indexOf(p.id); // where Undo puts it back
+        const back = was > 0 ? { by: near[was - 1], after: true } : { by: near[1], after: false };
+        if (self.up) {
+          projects = projects.filter((x) => x !== p);
+          projects.splice(projects.indexOf(by) + (after ? 1 : 0), 0, p);
+        } else {
+          order = order.filter((id) => id !== p.id);
+          order.splice(order.indexOf(by.id) + (after ? 1 : 0), 0, p.id);
+        }
         draw();
         const saved = await attempt(() => api('PUT', `/projects/${p.id}/place`, { by: by.id, after }));
         if (saved) toast(`${p.name} moved.`, 'info', async () => { await api('PUT', `/projects/${p.id}/place`, back); await showAgain(); });
@@ -301,9 +363,9 @@ export async function showTimeline(box, { me, args }) {
     window.addEventListener('keydown', escape, true);
   }
 
-  const open = (p) => openCard(p.id, { me, onChange: load });
+  const open = (p) => { if (isClient(p)) location.hash = `#/${addressOf(p)}`; else openCard(p.id, { me, onChange: load }); };
   const create = (parent, start) => newProject({
-    me, onChange: load, parent, start, end: start && addDays(start, SUB_DAYS - 1),
+    me, onChange: load, ...(parent && isClient(parent) ? { client: parent.id } : { parent }), start, end: start && addDays(start, SUB_DAYS - 1),
   });
   // Sub-items unfold when their project opens, and fold away before the redraw when it closes.
   let unfolding = null;
@@ -312,7 +374,7 @@ export async function showTimeline(box, { me, args }) {
       view.open.delete(p.id);
       const { el } = rows.find((r) => r.p.id === p.id);
       for (const t of el.querySelectorAll('.twist')) t.classList.remove('open');
-      for (let n = el.nextElementSibling; n?.matches('.sub, .new-sub'); n = n.nextElementSibling) n.classList.add('fold');
+      for (const n of below(el)) n.classList.add('fold');
       setTimeout(() => { if (!dragging) draw(); }, motion());
     } else {
       view.open.add(p.id);
@@ -341,6 +403,13 @@ export async function showTimeline(box, { me, args }) {
     if (dragging || !e.target.closest('.tl-name, .bar')) return;
     e.preventDefault();
     const item = (picture, label, act, cls = '') => h('button', { class: `pop-item ${cls}`, onclick: () => { closePop(); act(); } }, picture, label);
+    if (isClient(p)) {
+      pop(atMouse(e), () => h('div', { class: 'pop-list' },
+        item(icon('right'), 'Open the client', () => open(p)),
+        item(icon('link'), 'Copy link', () => copyLink(me, p)),
+        canEdit && (p.start < p.fit.start || p.end > p.fit.end) && item(icon('restore'), 'Fit to its projects', () => resize(p, { from_day: null, to_day: null }))), { label: p.name });
+      return;
+    }
     pop(atMouse(e), () => h('div', { class: 'pop-list' },
       canEdit && [STAGES.map(([s]) => h('button', {
         class: 'pop-item', 'aria-current': String(s === p.stage), onclick: () => { closePop(); if (s !== p.stage) change(p, { stage: s }); },
@@ -373,8 +442,11 @@ export async function showTimeline(box, { me, args }) {
   };
 
   // lit: [the line to this sub-item, the line past it to the next ones] is reached.
-  function row(p, children, up = null, isLast = false, lit = []) {
-    const archived = (up?.p ?? p).archived;
+  // past: the client whose line goes on below this project.
+  function row(p, children, up = null, isLast = false, lit = [], past = null) {
+    const archived = p.archived || !!up?.p.archived;
+    const depth = up ? up.depth + 1 : 0;
+    const client = isClient(p);
     const canMove = canEdit && !archived;
     const isOpen = view.open.has(p.id);
     const people = p.members.map((id) => users.get(id)).filter(Boolean);
@@ -386,14 +458,14 @@ export async function showTimeline(box, { me, args }) {
     }, '▶');
     const dates = h('span', { class: 'dates' }, `${showDate(p.start)} → ${showDate(p.end)}`);
     const bar = h('div', {
-      class: `bar s-${p.stage} ${canMove ? 'editable' : ''}`,
+      class: `bar s-${p.stage} ${canMove && !client ? 'editable' : ''}`,
       title: `${p.name}\n${stageName(p.stage)}${people.length ? `\n${people.map((u) => u.name).join(', ')}` : ''}`,
-      onpointerdown: canMove && ((e) => startDrag(e, p, bar, dates)),
-      onclick: () => { if (!canMove) open(p); },
+      onpointerdown: canMove && ((e) => startDrag(e, p, bar, dates, up)),
+      onclick: () => { if (!resized && (!canMove || client)) open(p); },
     },
     h('i', { class: 'fill' }),
     canMove && h('i', { class: 'edge left', data: { edge: 'start' } }),
-    h('span', { class: 'label' }, !up && h('button', {
+    h('span', { class: 'label' }, !p.parent_id && h('button', {
       class: `twist ${isOpen ? 'open' : ''} ${children.length ? '' : 'none'}`,
       tabIndex: -1,
       'aria-hidden': 'true',
@@ -410,23 +482,29 @@ export async function showTimeline(box, { me, args }) {
     }, '→');
     const wire = up && h('i', { class: `wire s-${up.p.stage} ${lit[0] ? 'lit' : ''}` });
     const trunk = up && h('i', { class: `trunk s-${up.p.stage} ${lit[1] ? 'lit' : ''}`, hidden: isLast });
-    const r = { p, bar, back, next, up, wire, trunk, label: bar.querySelector('.label') };
+    const r = { p, bar, back, next, up, wire, trunk, dates, depth, label: bar.querySelector('.label') };
     rows.push(r);
-    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${archived ? 'archived' : ''}`, oncontextmenu: (e) => rightClick(e, p) },
-      h('div', { class: `tl-name s-${p.stage}`, onpointerdown: canMove && ((e) => startLift(e, p)) },
+    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${up && !p.parent_id ? 'of-client' : ''} ${depth > 1 ? 'deep' : ''} ${archived ? 'archived' : ''}`, data: { depth: String(depth) }, oncontextmenu: (e) => rightClick(e, p) },
+      h('div', { class: `tl-name s-${p.stage}`, onpointerdown: canMove && ((e) => startLift(e, p, r)) },
         canMove && h('i', { class: 'row-grip', title: 'Drag to move', 'aria-hidden': 'true' }, icon('grip')), toggle,
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
         p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments)),
-        canEdit && !up && h('button', {
+        canEdit && !p.parent_id && !client && h('button', {
           class: 'to-archive', title: archived ? 'Restore from archive' : 'Archive', 'aria-label': `${archived ? 'Restore' : 'Archive'} ${p.name}`,
           onclick: () => change(p, { archived: !archived }),
         }, icon(archived ? 'restore' : 'archive'))),
-      trunk, wire, bar, back, next);
+      past && pass(past), trunk, wire, bar, back, next);
     return r;
   }
 
+  const pass = ({ up, lit }) => {
+    const el = h('i', { class: `trunk s-${up.p.stage} ${lit ? 'lit' : ''}` });
+    passing.push({ el, up });
+    return el;
+  };
+
   // Pointing at this row shows where the new sub-item would go, and a click puts it there.
-  function newSubRow(p, up, empty) {
+  function newSubRow(p, up, empty, past) {
     let day = null;
     const ghost = h('i', { class: 'ghost', hidden: true });
     const wire = h('i', { class: `wire tall ${empty ? 'only' : ''}`, hidden: true });
@@ -445,15 +523,15 @@ export async function showTimeline(box, { me, args }) {
     };
     const now = today();
     return h('div', {
-      class: 'tl-row new-sub',
+      class: `tl-row new-sub ${up.depth ? 'deep' : ''}`, data: { depth: String(up.depth + 1) },
       onpointermove: point,
       onpointerleave: hide,
       // Works out the day again: a redraw under a resting mouse makes a new row that has not seen it move.
       onclick: (e) => { point(e); if (day) create(p, day); },
     }, h('div', { class: 'tl-name plain' }, h('button', {
       class: 'name muted',
-      onclick: (e) => { e.stopPropagation(); create(p, now >= p.start && now <= p.end ? now : p.start); },
-    }, '+ New sub-item')), wire, ghost);
+      onclick: (e) => { e.stopPropagation(); create(p, isClient(p) || (now >= p.start && now <= p.end) ? now : p.start); },
+    }, isClient(p) ? '+ New project' : '+ New sub-item')), past && pass(past), wire, ghost);
   }
 
   const visible = (p) => !view.hidden.has(p.stage);
@@ -463,34 +541,43 @@ export async function showTimeline(box, { me, args }) {
     // The archive only makes the timeline longer while it is open.
     const away = new Set(projects.filter((p) => p.archived).map((p) => p.id));
     const inUse = projects.filter((p) => view.archive || !away.has(p.parent_id ?? p.id));
-    const starts = inUse.map((p) => p.start).concat(now).sort();
-    const ends = inUse.map((p) => p.end).concat(now).sort();
+    const starts = inUse.map((p) => p.start).concat(now, clients.map((c) => c.from_day).filter(Boolean)).sort();
+    const ends = inUse.map((p) => p.end).concat(now, clients.map((c) => c.to_day).filter(Boolean)).sort();
     first = dayNumber(starts[0]) - 60;
     last = dayNumber(ends.at(-1)) + 180;
     // The light on the bars goes on where it was, also when everything is drawn again.
     inner.style.setProperty('--beat', `${-Math.round(performance.now() % 3000)}ms`);
     inner.style.setProperty('--days', `${(last - first + 1) * dw()}px`);
     rows = [];
+    passing = [];
     const kids = Map.groupBy(projects.filter((p) => p.parent_id), (p) => p.parent_id);
     const q = view.search.trim().toLowerCase();
     const out = [];
+    const named = new Map(clients.map((c) => [c.id, c.name]));
     const shown = projects.filter((p) => {
       if (p.parent_id || !visible(p)) return false;
       const family = [p, ...(kids.get(p.id) || [])];
+      if (q && named.get(p.client_id)?.toLowerCase().includes(q)) return !view.mine || family.some((x) => x.lead_id === me.id || x.members.includes(me.id));
       return (!view.mine || family.some((x) => x.lead_id === me.id || x.members.includes(me.id))) && (!q || family.some((x) => x.name.toLowerCase().includes(q)));
     });
-    const add = (p) => {
-      const children = kids.get(p.id) || [];
-      const up = row(p, children);
+    const litOf = (p, children) => children.map((c) => !p.archived && (c.stage === 'done' || (c.stage !== 'not_started' && c.start <= now)));
+    const add = (p, over = null, isLast = false, lit = []) => {
+      const children = isClient(p) ? shown.filter((x) => x.client_id === p.id && !x.archived) : kids.get(p.id) || [];
+      const up = row(p, children, over, isLast, lit);
+      const past = over && !isLast ? { up: over, lit: lit[1] } : null;
       out.push(up.el);
       const at = out.length;
       if (view.open.has(p.id)) {
-        const reached = children.map((c) => !p.archived && (c.stage === 'done' || (c.stage !== 'not_started' && c.start <= now)));
-        out.push(...children.map((c, i) => row(c, [], up, i === children.length - 1, [reached[i], reached.includes(true, i + 1)]).el));
+        const reached = litOf(p, children);
+        children.forEach((c, i) => {
+          const last = i === children.length - 1;
+          const line = [reached[i], reached.includes(true, i + 1)];
+          if (isClient(p)) add(c, up, last, line); else out.push(row(c, [], up, last, line, past).el);
+        });
         if (canEdit && !p.archived) {
-          out.push(newSubRow(p, up, !children.length));
+          out.push(newSubRow(p, up, !children.length, past));
         } else if (!children.length) {
-          out.push(h('div', { class: 'tl-row sub' }, h('div', { class: 'tl-name plain muted' }, 'No sub-items')));
+          out.push(h('div', { class: `tl-row sub ${over ? 'deep' : ''}`, data: { depth: String(up.depth + 1) } }, h('div', { class: 'tl-name plain muted' }, 'No sub-items'), past && pass(past)));
         }
         if (unfolding === p.id) {
           for (const n of out.slice(at)) n.classList.add('unfold');
@@ -498,7 +585,13 @@ export async function showTimeline(box, { me, args }) {
         }
       }
     };
-    for (const p of shown) if (!p.archived) add(p);
+    // A client's size and stage come from all its projects, also those that are filtered out.
+    const byClient = Map.groupBy(projects.filter((p) => p.client_id && !p.parent_id && !p.archived), (p) => p.client_id);
+    const listed = new Map(shown.filter((p) => !p.archived).map((p) => [p.id, p]));
+    for (const id of order) {
+      const c = byClient.has(id) && clients.find((x) => x.id === id);
+      if (c) { if (byClient.get(id).some((p) => listed.has(p.id))) add(asProject(c, byClient.get(id))); } else if (listed.has(id)) add(listed.get(id));
+    }
     const none = !rows.length;
     if (canEdit) {
       out.push(h('div', { class: 'tl-row' }, h('div', { class: 'tl-name plain' },
@@ -542,9 +635,9 @@ export async function showTimeline(box, { me, args }) {
 
   async function load() {
     if (dragging) { missed = true; return; }
-    const [p, u, t] = await Promise.all([api('GET', '/projects'), api('GET', '/users'), canEdit ? api('GET', '/trash') : []]);
+    const [line, u, t] = await Promise.all([api('GET', '/timeline'), api('GET', '/users'), canEdit ? api('GET', '/trash') : []]);
     if (dragging) { missed = true; return; }
-    projects = p;
+    ({ projects, clients, top: order } = line);
     trashed = t.length;
     users = new Map(u.map((x) => [x.id, x]));
     draw();

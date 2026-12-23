@@ -626,12 +626,35 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return SENT;
   });
 
-  // Puts a project right before or after another one on the timeline, or a sub-item among those of its project. For everyone.
+  // What the timeline shows. The projects of a client are inside that client there, and top is the order of everything else with the clients.
+  const topOrder = () => db.all(`SELECT id FROM (SELECT id, place, start FROM live_projects p WHERE parent_id IS NULL AND for_month=''
+      AND NOT EXISTS (SELECT 1 FROM live_pages c WHERE c.id=p.client_id)
+    UNION ALL SELECT c.id, c.place, MIN(p.start) FROM live_pages c
+      JOIN live_projects p ON p.client_id=c.id AND p.parent_id IS NULL AND p.for_month='' WHERE c.kind='client' GROUP BY c.id)
+    ORDER BY place IS NULL, place, start, id`).map((x) => x.id);
+  route('GET', '/api/timeline', 'member', ({ me }) => ({
+    projects: listProjects(me), top: topOrder(),
+    clients: db.all("SELECT id, name, icon, from_day, to_day FROM live_pages WHERE kind='client'"),
+  }));
+  // How long a client is there. An edge that is null goes with the projects inside.
+  route('PUT', '/api/clients/:id/span', 'manager', ({ params, body }) => {
+    const c = findClient(params.id);
+    const edge = (key, old, label) => (key in body ? (body[key] === null ? null : day(body[key], label)) : old);
+    db.run('UPDATE projects SET from_day=?, to_day=? WHERE id=?', edge('from_day', c.from_day, 'Start date'), edge('to_day', c.to_day, 'End date'), c.id);
+    return { ok: true };
+  });
+
+  // Puts a project right before or after another one on the timeline, or a sub-item among those of its project, or a client's project
+  // among those of the client. A client itself moves among the projects. For everyone.
   route('PUT', '/api/projects/:id/place', 'manager', ({ params, body }) => db.tx(() => {
-    const p = findProject(params.id);
-    const by = findProject(body.by);
-    need(by.id !== p.id && by.parent_id === p.parent_id, 400, 'It can only move among its own neighbours.');
-    const ids = db.all('SELECT id FROM live_projects WHERE parent_id IS ? AND for_month=\'\' ORDER BY place IS NULL, place, start, id', p.parent_id).map((x) => x.id).filter((id) => id !== p.id);
+    const p = findPage(params.id);
+    const by = findPage(body.by);
+    const inside = p.kind === 'project' && !p.parent_id && db.get('SELECT id FROM live_pages WHERE id=?', p.client_id)?.id;
+    const all = p.parent_id || inside
+      ? db.all(`SELECT id FROM live_projects WHERE ${p.parent_id ? 'parent_id=?' : 'client_id=? AND parent_id IS NULL'} AND for_month='' ORDER BY place IS NULL, place, start, id`, p.parent_id || inside).map((x) => x.id)
+      : topOrder();
+    need(by.id !== p.id && all.includes(p.id) && all.includes(by.id), 400, 'It can only move among its own neighbours.');
+    const ids = all.filter((id) => id !== p.id);
     ids.splice(ids.indexOf(by.id) + (body.after ? 1 : 0), 0, p.id);
     ids.forEach((id, i) => db.run('UPDATE projects SET place=? WHERE id=?', i + 1, id));
     return { ok: true };

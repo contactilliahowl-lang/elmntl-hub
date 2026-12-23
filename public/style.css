@@ -413,6 +413,10 @@ a.hub-title:hover { color: var(--accent); }
 .sorting .new-sub { pointer-events: none; }
 .tl-name.plain { background: var(--bg); border-bottom-color: transparent; }
 .sub .tl-name { padding-left: 46px; }
+.sub.of-client .tl-name { padding-left: 24px; }
+.of-client .row-grip { left: 10px; }
+.sub.deep .tl-name { padding-left: 64px; }
+.deep .row-grip { left: 46px; }
 .new-sub .name { text-align: right; }
 .wire, .trunk { position: absolute; pointer-events: none; border: 0 solid #5f6270; border-left-width: 1.5px; }
 .trunk { top: -2px; height: calc(100% + 2px); }
