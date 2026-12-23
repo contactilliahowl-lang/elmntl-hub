@@ -1,6 +1,6 @@
 // The project card: opens over the page, like a page in Notion.
 import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, dialog, fadeOut, fromDayNumber, h, showDate, stagePill, toast, today } from './util.js';
-import { COLORS, EMOJI, SHAPE_NAMES, atMouse, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
+import { COLORS, ICON_NAMES, atMouse, closePop, icon, pageIcon, pop, popIsOpen } from './pop.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
@@ -135,8 +135,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       h('div', { class: 'swatches' }, Object.entries(COLORS).map(([name, c]) => h('button', {
         class: 'swatch', style: { background: c }, title: name, 'aria-label': name, 'aria-pressed': String(name === iconColor), onclick: () => { iconColor = name; redraw(); },
       }))),
-      h('div', { class: 'icon-grid' }, SHAPE_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => set(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`))),
-        EMOJI.map((c) => h('button', { onclick: () => set(`e:${c}`) }, pageIcon(`e:${c}`)))),
+      h('div', { class: 'icon-grid' }, ICON_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => set(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`)))),
       p.icon && h('button', { class: 'pop-item', onclick: () => set('') }, icon('trash'), 'Remove icon'));
   }, { label: 'Icon' });
 

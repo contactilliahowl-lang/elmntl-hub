@@ -66,7 +66,7 @@ export async function showEarnings(box, { me, args }) {
           return h('tbody', {}, list.map((m) => h('tr', { class: m.month === month ? 'on' : '', onclick: () => open(m.month) },
             h('td', {}, h('button', {
               class: 'month-name', 'aria-expanded': String(m.month === month), data: { key: m.month }, onclick: (ev) => { ev.stopPropagation(); open(m.month); },
-            }, h('span', { class: 'emoji' }, '💰'), h('span', { class: 'grow' }, monthName(m.month)),
+            }, pageIcon('i:money:yellow'), h('span', { class: 'grow' }, monthName(m.month)),
             h('span', { class: 'open-tag', 'aria-hidden': 'true' }, m.month === month ? 'CLOSE' : 'OPEN'))),
             cells(m))),
           h('tr', { class: 'year-sum' }, h('td', {}, `All of ${year}`), cells({ budget: sum('budget'), people: sum('people'), extra: sum('extra'), profit: sum('profit') }, true)));
@@ -133,7 +133,7 @@ export async function showEarnings(box, { me, args }) {
           onclick: () => attempt(async () => { await api('DELETE', `/earnings/months/${month}`); await open(month); }),
         }, icon('trash'))),
       h('div', { class: 'report-page' },
-        h('div', { class: 'emoji earn-icon' }, '💰'),
+        h('div', { class: 'earn-icon' }, pageIcon('i:money:yellow')),
         h('h1', {}, monthName(month)),
         total('Total budget', t.budget),
         total('Total cost', t.people, 'what people earned on these projects'),

@@ -503,7 +503,7 @@ test('comments, links between projects and favorites', async () => {
   assert.deepEqual([c.user_name, c.can_delete], ['mia', true]);
   assert.equal((await as.manager('DELETE', `/api/comments/${c.id}`)).status, 403);
   assert.equal(ok(await as.owner('DELETE', `/api/comments/${c.id}`)).comments.length, 0);
-  ok(await as.manager('PATCH', `/api/projects/${a.id}`, { blocked_by: [b.id], type: ['3D', '3D'], lead_id: ids.mia, icon: 'e:🔥' }));
+  ok(await as.manager('PATCH', `/api/projects/${a.id}`, { blocked_by: [b.id], type: ['3D', '3D'], lead_id: ids.mia, icon: 'i:fire:orange' }));
   assert.deepEqual(ok(await as.mia('GET', `/api/projects/${b.id}`)).blocking, [a.id]);
   assert.equal((await as.manager('PATCH', `/api/projects/${a.id}`, { blocking: [a.id] })).status, 400);
   ok(await as.mia('PUT', `/api/projects/${a.id}/favorite`, { on: true }));

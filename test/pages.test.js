@@ -20,3 +20,16 @@ test('the files of the page find everything they take from each other', () => {
   }
   assert.ok(found > 50);
 });
+
+test('every Solar icon can be saved and holds only a drawing', async () => {
+  const { SOLAR } = await import('../public/js/solar.js');
+  for (const [name, body] of Object.entries(SOLAR)) {
+    assert.match(`i:${name}:blue`, /^i:[a-z]+:[a-z]+$/);
+    assert.ok(!/<(?!\/?(path|g|circle|ellipse|rect)\b)|\s(on\w+|href|id|style)=|url\(/i.test(body), name);
+  }
+  // Icons that the pages show by themselves.
+  const dir = new URL('../public/js/', import.meta.url);
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    for (const [, name] of readFileSync(new URL(f, dir), 'utf8').matchAll(/'i:([a-z]+):[a-z]+'/g)) assert.ok(SOLAR[name], `${f}: ${name}`);
+  }
+});

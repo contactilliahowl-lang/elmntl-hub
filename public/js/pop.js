@@ -1,3 +1,4 @@
+import { SOLAR } from './solar.js';
 import { fadeOut, h } from './util.js';
 
 // Line icons, 16 by 16. Fixed drawings only, never anything a person typed.
@@ -43,28 +44,18 @@ export function icon(name) {
   return svg(LINES[name], 16, 'class="ico" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"');
 }
 
-// Big page icons, like the brush in Notion.
-const SHAPES = {
-  brush: '<path d="M12 1.500a4.300 4.300 0 0 1 4.300 4.300c0 1.500-.900 2.600-1.300 3.700h1.600a3.200 3.200 0 0 1 3.200 3.200V14H4.200v-1.300a3.200 3.200 0 0 1 3.200-3.200H9c-.400-1.100-1.300-2.200-1.300-3.700A4.300 4.300 0 0 1 12 1.500zM4 15.600h16l1.500 7H8.200v-2.800H7l-.500 2.800h-4z"/>',
-  film: '<path d="M3 4h18v16H3zm2 2v2h2V6zm0 5v2h2v-2zm0 5v2h2v-2zM17 6v2h2V6zm0 5v2h2v-2zm0 5v2h2v-2zM9 6v5h6V6zm0 7v5h6v-5z" fill-rule="evenodd"/>',
-  cube: '<path d="M12 1.500l9 4.900-9 4.900-9-4.900zM2.300 8l8.900 4.900v9.600L2.300 17.600zM21.700 8v9.600l-8.900 4.900v-9.600z"/>',
-  diamond: '<path d="M6 3h12l4.500 6L12 22 1.500 9zm1 2L4.500 8.500h4.300L10.500 5zm6.500 0l1.700 3.500h4.300L17 5z" fill-rule="evenodd"/>',
-  screen: '<path d="M2 3h20v14h-8v2.500h3.500v2h-11v-2H10V17H2z"/>',
-  pen: '<path d="M16.500 2.300l5.200 5.200L8.300 20.900 1.800 22.200l1.300-6.500z"/>',
-  music: '<path d="M8 4l13-2.500v15a3.500 3.500 0 1 1-2.500-3.300V7L10.500 8.500v10A3.500 3.500 0 1 1 8 15.200z"/>',
-  image: '<path d="M2 3.500h20v17H2zm3.500 13.500h13L14 9.500l-3.800 5-2-2.300zM8 6.500a1.700 1.700 0 1 0 0 3.400 1.700 1.700 0 0 0 0-3.400z" fill-rule="evenodd"/>',
-  bolt: '<path d="M14 1L4 13.500h6.500L9 23l11-13.500h-7z"/>',
-  flag: '<path d="M4 2h2.200v1.500H20L17 8.500l3 5H6.200V22H4z"/>',
-  star: '<path d="M12 1.500l3.200 6.800 7.300.900-5.400 5.100 1.400 7.300L12 18l-6.500 3.600 1.400-7.300L1.500 9.200l7.300-.900z"/>',
-  heart: '<path d="M12 21.500C5 16 1.500 12.500 1.500 8.300A5.300 5.300 0 0 1 12 6a5.300 5.300 0 0 1 10.500 2.300c0 4.200-3.500 7.700-10.500 13.200z"/>',
-};
-export const SHAPE_NAMES = Object.keys(SHAPES);
+// Page icons, from the Solar set.
+export const ICON_NAMES = Object.keys(SOLAR);
 export const COLORS = { blue: '#2783de', grey: '#a6a299', brown: '#b68a71', orange: '#d9730d', yellow: '#ca9849', green: '#46a171', purple: '#9d68d3', pink: '#d15796', red: '#e56458' };
-export const EMOJI = [...'🔥💎🚀🎬🎨🎧🎮👾🤖💀👑🏆⚡🌊🍩🧩📦💵🛒👕🎤📱💻🌐'];
+// Pages that got an emoji before the Solar icons show the matching icon.
+const OLD = {
+  '🔥': 'fire:orange', '💎': 'diamond:blue', '🚀': 'rocket:red', '🎬': 'clapper:grey', '🎨': 'palette:orange', '🎧': 'headphones:purple', '🎮': 'gamepad:grey', '👾': 'ghost:purple',
+  '🤖': 'bot:blue', '💀': 'skull:grey', '👑': 'crown:yellow', '🏆': 'cup:yellow', '⚡': 'bolt:yellow', '🌊': 'water:blue', '🍩': 'donut:pink', '🧩': 'puzzle:green',
+  '📦': 'box:brown', '💵': 'cash:green', '🛒': 'cart:grey', '👕': 'shirt:blue', '🎤': 'microphone:grey', '📱': 'phone:grey', '💻': 'laptop:grey', '🌐': 'globe:blue',
+};
 export function pageIcon(value) {
-  const [kind, name, color] = value.split(':');
-  if (kind === 'e') return h('span', { class: 'emoji' }, value.slice(2));
-  if (kind === 'i' && SHAPES[name] && COLORS[color]) return svg(SHAPES[name], 24, `fill="${COLORS[color]}"`);
+  const [name, color] = (value.startsWith('e:') ? OLD[value.slice(2)] || '' : value.slice(2)).split(':');
+  if (Object.hasOwn(SOLAR, name) && COLORS[color]) return svg(SOLAR[name], 24, `class="solar" color="${COLORS[color]}"`);
   return icon('file');
 }
 

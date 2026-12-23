@@ -260,7 +260,6 @@ select.pill option { background: var(--raised); }
 .page-icon { display: grid; place-items: center; width: 78px; height: 78px; margin: 0 0 12px -3px; padding: 4px; border: 0; border-radius: 6px; background: none; }
 button.page-icon:hover { background: #ffffff0e; }
 .page-icon svg { width: 66px; height: 66px; }
-.page-icon .emoji { font-size: 62px; line-height: 70px; }
 .add-icon { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: 26px 0 6px -6px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: #7d7a75; }
 .add-icon:hover { background: #ffffff0e; }
 .peek .peek-title {
@@ -489,11 +488,10 @@ mark[class*=g-] { padding: 2px 0; border-radius: 3px; }
 .swatches { display: flex; justify-content: space-between; padding: 4px 6px 8px; }
 .swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; }
 .swatch[aria-pressed=true] { outline: 2px solid #fff; outline-offset: 2px; }
-.icon-grid { display: grid; grid-template-columns: repeat(6, 1fr); }
+.icon-grid { display: grid; grid-template-columns: repeat(6, 1fr); max-height: min(328px, 50vh); overflow: auto; scrollbar-width: thin; }
 .icon-grid button { display: grid; place-items: center; height: 40px; padding: 0; border: 0; border-radius: 6px; background: none; }
 .icon-grid button:hover { background: #ffffff14; }
 .icon-grid svg { width: 24px; height: 24px; }
-.icon-grid .emoji { font-size: 22px; }
 .talk-count { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 12px; color: #d3d1cd; }
 .talk-count .ico { width: 13px; height: 13px; }
 .favorites { display: grid; gap: 2px; min-height: 0; overflow: auto; }
@@ -543,6 +541,7 @@ td .prefixed input { width: 110px; }
 .months tbody tr:hover { background: #ffffff08; }
 .months tr.on { background: #2577cf1f; box-shadow: inset 0 0 0 1px var(--blue); }
 .months th:first-child { width: 46%; }
+.solar { flex: none; width: 1.3em; height: 1.3em; vertical-align: -.25em; }
 .month-name { white-space: nowrap; }
 .month-name, .task-name { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font-weight: 600; text-align: left; }
 .month-name .ico, .task-name .ico { color: var(--muted); }
@@ -668,7 +667,8 @@ span.pill.plain::before { display: none; }
 .earn.with-side .report-list { padding: 44px 24px 60px; }
 .earn.with-side :is(.c-people, .c-extra, .c-budget, .open-tag) { display: none; }
 .earn .report-page { width: min(1080px, 100% - 48px); }
-.earn-icon { font-size: 34px; line-height: 42px; }
+.earn-icon { height: 42px; }
+.earn-icon svg { width: 38px; height: 38px; margin-left: -3px; }
 .earn .prop-label { width: 150px; }
 .earn .report-page h3 { margin-bottom: 8px; }
 .earn .tasks { min-width: 780px; }
@@ -720,6 +720,8 @@ dialog > * + * { margin-top: 12px; }
 .settings-you { display: grid; grid-template-columns: auto minmax(0, 320px); justify-content: start; align-items: center; gap: 16px; }
 .settings-face .avatar { width: 60px; height: 60px; font-size: 22px; transition: background var(--t) var(--ease); }
 .settings-colors { display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 3px; }
+.settings-credit { margin: 14px 0 0; }
+.settings-credit a { color: inherit; }
 .settings-colors .swatch { width: 26px; height: 26px; border-radius: 50%; box-shadow: none; }
 .settings-colors input { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: conic-gradient(#e5484d, #c99a00, #30a46c, #3e8ef7, #ab4aba, #e5484d); cursor: pointer; }
 .settings-colors input::-webkit-color-swatch-wrapper { padding: 0; }

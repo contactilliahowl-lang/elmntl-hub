@@ -54,7 +54,9 @@ export function openSettings({ me, install, tab = 'main', changed, onClose }) {
       h('div', { class: 'field' }, h('span', {}, 'Your color'), h('div', { class: 'settings-colors' }, swatches, custom)),
       h('div', { class: 'settings-row' }, h('span', {}, 'Password'), h('button', { class: 'btn', onclick: changePassword }, 'Change password')),
       install,
-      h('div', { class: 'settings-row' }, h('span', { class: 'muted' }, `Signed in as ${me.login}, ${me.role}`), h('button', { class: 'btn', onclick: signOut }, 'Sign out')));
+      h('div', { class: 'settings-row' }, h('span', { class: 'muted' }, `Signed in as ${me.login}, ${me.role}`), h('button', { class: 'btn', onclick: signOut }, 'Sign out')),
+      h('p', { class: 'muted small settings-credit' }, 'Icons: ', h('a', { href: 'https://icon-sets.iconify.design/solar/', target: '_blank', rel: 'noreferrer' }, 'Solar'), ' by 480 Design, ',
+        h('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noreferrer' }, 'CC BY 4.0')));
   }
 
   const tabs = [['main', 'Main settings', showMain], me.role !== 'member' && ['team', 'Team', async () => {

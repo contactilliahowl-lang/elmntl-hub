@@ -161,7 +161,7 @@ async function start() {
     if (me.role === 'member') return;
     const list = await api('GET', `/payroll/${thisMonth()}`);
     people.replaceChildren(...list.filter((r) => r.user.active).map((r) => h('a', { href: `#/reports/${r.user.id}`, title: r.user.name, data: { user: String(r.user.id) } },
-      h('span', { class: 'emoji' }, '💵'), h('span', { class: 'cut' }, `${r.user.name} | report`))));
+      pageIcon('i:cash:green'), h('span', { class: 'cut' }, `${r.user.name} | report`))));
     markPerson();
   };
   const drawSide = () => { attempt(drawFavorites); attempt(drawPeople); };
