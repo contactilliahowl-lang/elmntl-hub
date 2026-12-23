@@ -4,6 +4,25 @@ import { icon, pageIcon } from './pop.js';
 
 export async function openTrash({ me, onChange }) {
   const list = h('div', { class: 'trash-list' });
+  let items = [];
+  const cleanAll = h('button', {
+    class: 'btn', hidden: true,
+    onclick: () => {
+      const ids = items.map((p) => p.id);
+      const clients = items.some((p) => p.kind === 'client');
+      dialog({
+        title: ids.length > 1 ? `Delete all ${ids.length} forever?` : `Delete ${items[0].name} forever?`,
+        text: `Texts, comments, uploaded files and everything inside go too.${clients ? ' A client takes its pages, meetings and reports along, but its projects on the timeline stay.' : ''} It cannot be undone.`,
+        action: 'Delete forever', danger: true,
+        onsubmit: async () => {
+          const { left } = await api('POST', '/trash/clean', { ids });
+          toast(left ? `${left} could not be deleted. Try again.` : 'Deleted for good.', left ? 'error' : 'info');
+          await attempt(load);
+          onChange();
+        },
+      });
+    },
+  }, 'Clean all');
   const act = async (work, said) => {
     if (await attempt(async () => { await work(); return true; })) toast(said);
     await attempt(load);
@@ -28,7 +47,8 @@ export async function openTrash({ me, onChange }) {
       }),
     }, icon('trash')));
   async function load() {
-    const items = await api('GET', '/trash');
+    items = await api('GET', '/trash');
+    cleanAll.hidden = me.role !== 'owner' || !items.length;
     list.replaceChildren(...(items.length ? items.map(row) : [h('p', { class: 'muted' }, 'The Trash is empty.')]));
   }
   if (!await attempt(async () => { await load(); return true; })) return;
@@ -41,9 +61,10 @@ export async function openTrash({ me, onChange }) {
     onclick: (e) => { if (e.target === box && pressed === box) box.close(); },
     onclose: (e) => { if (e.target !== box) return; window.removeEventListener('hashchange', leave); fadeOut(box); },
   }, h('div', { class: 'trash-in', tabIndex: -1, autofocus: true },
-    h('div', { class: 'trash-top' }, h('h2', { class: 'grow' }, 'Trash'),
-      h('button', { class: 'tool', 'aria-label': 'Close', title: 'Close', onclick: () => box.close() }, icon('close'))),
-    h('p', { class: 'muted small' }, 'Deleted projects stay here for 30 days, then they are gone for good.'), list));
+    h('div', { class: 'trash-top' },
+      h('div', { class: 'grow' }, h('h2', {}, 'Trash'), h('p', { class: 'muted small' }, 'Deleted projects stay here for 30 days, then they are gone for good.')),
+      cleanAll,
+      h('button', { class: 'tool', 'aria-label': 'Close', title: 'Close', onclick: () => box.close() }, icon('close'))), list));
   document.body.append(box);
   window.addEventListener('hashchange', leave);
   box.showModal();

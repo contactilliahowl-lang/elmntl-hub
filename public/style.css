@@ -504,7 +504,8 @@ a.hub-title:hover { color: var(--accent); }
 .archive-tab[aria-expanded=true] .ico:last-child { rotate: 180deg; }
 dialog.trash { width: min(560px, calc(100vw - 32px)); padding: 0; }
 .trash-in { padding: 20px 22px; outline: 0; }
-.trash-top { display: flex; align-items: center; }
+.trash-top { display: flex; align-items: center; gap: 10px; }
+.trash-top .btn { flex: none; }
 .trash-list { display: grid; max-height: min(420px, 60vh); margin-top: 10px; overflow: auto; }
 .trash-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 0; border-top: 1px solid var(--line); }
 .trash-row > svg { flex: none; width: 18px; height: 18px; }
@@ -782,11 +783,10 @@ mark[class*=g-] { padding: 2px 0; border-radius: 3px; }
 .icon-grid svg { width: 24px; height: 24px; }
 .talk-count { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 12px; color: #d3d1cd; }
 .talk-count .ico { width: 13px; height: 13px; }
-.favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .favorites:empty { display: none; }
-.favorites .links-group { margin-bottom: -8px; }
-.fav-head { display: flex; border-radius: 6px; background: #242529; }
-.fav-head:hover { background: #2a2b31; }
+.fav-head { display: flex; border-radius: 6px; }
+.fav-head:hover { background: var(--hover); }
 .fav button { border: 0; border-radius: 6px; background: none; text-align: left; }
 .fav-name, .fav-kid { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fav-name { flex: 1; height: 32px; padding: 0 10px; }
@@ -800,7 +800,7 @@ mark[class*=g-] { padding: 2px 0; border-radius: 3px; }
 .folded .fav-kids { grid-template-rows: 0fr; opacity: 0; }
 .fav-kids > div { min-height: 0; overflow: hidden; }
 .fav-kid { position: relative; width: calc(100% - 28px); height: 28px; margin: 2px 0 0 28px; padding: 0 10px 0 8px; color: var(--muted); font-size: 13px; }
-.fav-head:has([aria-current]) { background: #303138; }
+.fav-head:has([aria-current]) { background: #28292f; }
 .fav .fav-kid[aria-current], .fav .fav-kid:hover { background: #28292f; color: var(--text); }
 /* The line from the project down to each sub-item */
 .fav-kid::before, .fav-kid:not(:last-child)::after { content: ""; position: absolute; left: -11px; top: -2px; border-left: 1px solid #45464d; pointer-events: none; }

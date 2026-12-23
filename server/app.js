@@ -809,6 +809,16 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     await deleteForever(params.id);
     return { ok: true };
   });
+  // Only what the page showed: something that was restored or deleted meanwhile stays as it is.
+  route('POST', '/api/trash/clean', 'owner', async ({ body }) => {
+    need(Array.isArray(body.ids) && body.ids.length <= 10_000 && body.ids.every(Number.isInteger), 400, 'Choose what to delete.');
+    let left = 0;
+    for (const id of new Set(body.ids)) {
+      if (!db.get('SELECT 1 FROM projects WHERE id=? AND trashed IS NOT NULL', id)) continue;
+      try { await deleteForever(id); } catch (e) { left++; console.error('Something in the Trash could not be deleted:', e.message); }
+    }
+    return { left };
+  });
   const emptyTrash = async () => {
     const before = new Date(Date.now() - TRASH_DAYS * 86_400_000).toISOString();
     for (const { id } of db.all('SELECT id FROM projects WHERE trashed<? ORDER BY parent_id IS NULL, id', before)) {

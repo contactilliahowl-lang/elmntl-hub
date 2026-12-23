@@ -910,6 +910,29 @@ test('people choose their own name and color, and managers can add members', asy
   ok(await as.owner('PATCH', `/api/users/${id}`, { active: false }));
 });
 
+test('cleaning the Trash deletes what was shown and nothing else', async () => {
+  const { id: c } = ok(await as.manager('POST', '/api/clients', { name: 'Clean client' }));
+  const make = async (name, more = {}) => (await project({ name, start: '2037-01-01', end: '2037-01-05', ...more })).id;
+  const [a, back, later, live] = [await make('Clean A'), await make('Clean back'), await make('Clean later'), await make('Clean live', { client_id: c })];
+  const sub = await make('Clean sub', { parent_id: a });
+  const page = ok(await as.manager('POST', `/api/clients/${c}/pages`, { name: 'Clean page' })).id;
+  for (const id of [sub, a, back, page, c]) ok(await as.manager('DELETE', `/api/projects/${id}`));
+  const names = ok(await as.owner('GET', '/api/trash')).map((x) => x.name);
+  assert.deepEqual(['Clean A', 'Clean back', 'Clean client', 'Clean page', 'Clean sub'].map((n) => names.includes(n)), [true, true, true, false, false]);
+  const ids = [a, back, c];
+  // Meanwhile one is restored and another one deleted.
+  ok(await as.manager('POST', `/api/projects/${back}/restore`));
+  ok(await as.manager('DELETE', `/api/projects/${later}`));
+  for (const who of [as.manager, as.mia]) assert.equal((await who('POST', '/api/trash/clean', { ids })).status, 403);
+  for (const bad of [undefined, 'all', ['1'], [null]]) assert.equal((await as.owner('POST', '/api/trash/clean', { ids: bad })).status, 400);
+  assert.deepEqual(ok(await as.owner('POST', '/api/trash/clean', { ids: [...ids, live] })), { left: 0 });
+  const there = (id) => !!db.get('SELECT 1 FROM projects WHERE id=?', id);
+  assert.deepEqual([a, sub, c, page, back, later, live].map(there), [false, false, false, false, true, true, true]);
+  assert.deepEqual({ ...db.get('SELECT client_id, trashed FROM projects WHERE id=?', live) }, { client_id: null, trashed: null });
+  for (const id of [back, live]) ok(await as.manager('DELETE', `/api/projects/${id}`));
+  ok(await as.owner('POST', '/api/trash/clean', { ids: [back, live, later] }));
+});
+
 test('deleted projects wait in the Trash, count nowhere, and come back whole', async () => {
   const p = await project({ name: 'Gone', start: '2036-01-01', end: '2036-02-20', budget: 700, members: [ids.mia] });
   const sub = await project({ name: 'Early', parent_id: p.id, start: '2036-01-02', end: '2036-01-03' });
