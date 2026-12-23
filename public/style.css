@@ -527,8 +527,8 @@ td .prefixed input { width: 110px; }
 .links .people a { display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 18px; font-size: 13px; }
 /* --base: the open month's share of the width beside the list, 0 without room for both. --part: what it takes now. */
 .report-split {
-  --base: 58.3; --part: var(--base);
-  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0%; container-type: inline-size; overflow: clip;
+  --base: var(--wide, 58.3); --part: var(--base);
+  position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0%; container-type: inline-size; overflow: clip;
   transition: grid-template-columns var(--t) var(--ease);
 }
 .with-side .report-split { grid-template-columns: minmax(0, 1fr) calc(var(--part) * 1%); }
@@ -552,6 +552,12 @@ tr:hover .open-tag, tr.on .open-tag, .month-name:focus-visible .open-tag { opaci
 .new-line { display: flex; align-items: center; gap: 7px; width: 100%; height: 34px; padding: 0 10px; border: 0; background: none; color: var(--muted); font-weight: 400; text-align: left; }
 .new-line:hover { background: #ffffff0a; }
 .report-side { position: relative; z-index: 1; width: calc(var(--part) * 1cqw); transition: width var(--t) var(--ease); display: flex; flex-direction: column; min-width: 0; overflow: auto; background: #1b1b1d; border-left: 1px solid var(--line); }
+/* The panel's left edge, to drag */
+.side-edge { position: absolute; z-index: 2; top: 0; bottom: 0; right: calc(var(--part) * 1cqw - 5px); width: 10px; cursor: col-resize; touch-action: none; }
+.side-edge::after { content: ""; position: absolute; inset: 0 3px; border-radius: 2px; background: var(--blue); opacity: 0; transition: opacity var(--t) var(--ease); }
+.side-edge:hover::after, .sizing .side-edge:active::after { opacity: 1; }
+.full:not(.with-side) .side-edge, .side-full .side-edge { display: none; }
+.sizing .report-split, .sizing .report-side { transition: none; }
 .side-full .report-split { --part: 100; }
 .side-full.with-side .report-list { visibility: hidden; }
 .report-page { width: min(860px, 100% - 56px); margin: 0 auto; padding: 12px 0 80px; }
@@ -634,7 +640,7 @@ span.pill.plain::before { display: none; }
 .months tbody .year-sum:hover { background: none; }
 .year-sum td { border-right: 0; color: var(--muted); }
 .earn .months tbody + tbody tr:first-child td { border-top: 14px solid transparent; }
-.earn .report-split { --base: 70.6; }
+.earn .report-split { --base: var(--wide, 70.6); }
 .earn.with-side .report-list { padding: 44px 24px 60px; }
 .earn.with-side :is(.c-people, .c-extra, .c-budget, .open-tag) { display: none; }
 .earn .report-page { width: min(1080px, 100% - 48px); }
@@ -679,7 +685,7 @@ dialog > * + * { margin-top: 12px; }
 
 @media (max-width: 1300px) {
   .with-side .report-list { padding: 44px 20px 60px; }
-  .report-split { --base: 63; }
+  .report-split { --base: var(--wide, 63); }
   .with-side .open-tag { display: none; }
   .report-page { width: calc(100% - 32px); }
   .tasks th:nth-child(4) { width: 20%; }
@@ -687,10 +693,12 @@ dialog > * + * { margin-top: 12px; }
 @media (max-width: 1400px) {
   .earn .report-split { --base: 0; --part: 100; }
   .earn.with-side .report-list { visibility: hidden; }
+  .earn .side-edge { display: none; }
 }
 @media (max-width: 1180px) {
   .report-split { --base: 0; --part: 100; }
   .with-side .report-list { visibility: hidden; }
+  .side-edge { display: none; }
 }
 @media (max-width: 760px) {
   :root { --name-w: 150px; }

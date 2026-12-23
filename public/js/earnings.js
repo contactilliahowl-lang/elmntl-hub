@@ -2,7 +2,7 @@ import { api, attempt, dayNumber, fadeOut, fromDayNumber, h, money, monthName, p
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
 import { createTalk } from './talk.js';
-import { chooseMonth, choosePill, moneyCell, showSide, sizable } from './months.js';
+import { chooseMonth, choosePill, moneyCell, showSide, sideLayout, sizable } from './months.js';
 
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
 const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
@@ -20,7 +20,7 @@ export async function showEarnings(box, { me, args }) {
 
   const left = h('div', { class: 'report-list' });
   const right = h('aside', { class: 'report-side', hidden: true, 'aria-label': 'Month' });
-  box.append(h('div', { class: 'report-split' }, left, right));
+  box.append(sideLayout('earnings', left, right, () => open(month)));
 
   let turn = 0;
   const load = async () => {

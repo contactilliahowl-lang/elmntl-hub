@@ -1,6 +1,6 @@
 // Parts that Reports and Earnings share: table fields, the month picker and the status menu.
 import { MONTHS, attempt, fromDayNumber, h, money, monthName, motion, parseNumber, shiftMonth, showDate, thisMonth, toast, today } from './util.js';
-import { closePop, icon, pop } from './pop.js';
+import { closePop, icon, pop, popIsOpen } from './pop.js';
 
 // A text field in a table that saves when you leave it.
 export function textCell({ value, key, label, placeholder, save, maxLength }) {
@@ -66,6 +66,54 @@ export function showSide(box, right, month) {
       delete right.dataset.month;
     }, motion());
   }
+}
+
+// Puts the list and the panel at its right on the page. A click on free space in the list closes the panel, and its
+// left edge can be dragged. The width is kept in this browser under name, as a share of the page.
+const [LEAST_SIDE, LEAST_LIST] = [420, 340];
+let hadPop = false; // that click only closes the pop-up
+window.addEventListener('pointerdown', () => { hadPop = popIsOpen(); }, true);
+export function sideLayout(name, left, right, close) {
+  const key = `side:${name}`;
+  const edge = h('div', { class: 'side-edge', title: 'Drag to change the width. Double-click to reset.' });
+  const split = h('div', { class: 'report-split' }, left, right, edge);
+  let share = Number(localStorage.getItem(key)) || null;
+  const use = () => {
+    const all = split.clientWidth;
+    if (!all) return;
+    if (share) split.style.setProperty('--wide', String(Math.min(100 - LEAST_LIST / all * 100, Math.max(LEAST_SIDE / all * 100, share))));
+    else split.style.removeProperty('--wide');
+  };
+  new ResizeObserver(use).observe(split);
+  left.addEventListener('click', (e) => {
+    if (hadPop || right.inert || e.target.closest('table, button, a, input') || !getSelection().isCollapsed) return;
+    close();
+  });
+  edge.addEventListener('dblclick', () => { share = null; localStorage.removeItem(key); use(); });
+  edge.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    edge.setPointerCapture(e.pointerId);
+    const start = right.getBoundingClientRect().width;
+    let moved = false;
+    const move = (ev) => {
+      if (!moved && Math.abs(ev.clientX - e.clientX) < 3) return;
+      moved = true;
+      const all = split.clientWidth;
+      share = Math.min(all - LEAST_LIST, Math.max(LEAST_SIDE, start + e.clientX - ev.clientX)) / all * 100;
+      use();
+    };
+    const stop = () => {
+      edge.removeEventListener('pointermove', move);
+      edge.removeEventListener('lostpointercapture', stop);
+      document.body.classList.remove('sizing');
+      if (moved) localStorage.setItem(key, share.toFixed(2));
+    };
+    edge.addEventListener('pointermove', move);
+    edge.addEventListener('lostpointercapture', stop);
+    document.body.classList.add('sizing');
+  });
+  return split;
 }
 
 // extra: something to show under the months. hint: what pointing at one says.

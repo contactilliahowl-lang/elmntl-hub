@@ -4,7 +4,7 @@ import {
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { openCard } from './card.js';
 import { createTalk } from './talk.js';
-import { chooseMonth, choosePill, moneyCell, showSide, sizable, textCell } from './months.js';
+import { chooseMonth, choosePill, moneyCell, showSide, sideLayout, sizable, textCell } from './months.js';
 
 const isMonth = (m) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(m || '');
 // status: name and colour. A whole month is only ever paid or not.
@@ -62,7 +62,7 @@ async function showOne(box, me, id, month) {
 
   const left = h('div', { class: 'report-list' });
   const right = h('aside', { class: 'report-side', hidden: true, 'aria-label': 'Report' });
-  box.append(h('div', { class: 'report-split' }, left, right));
+  box.append(sideLayout('report', left, right, () => open(month)));
 
   const setAddress = () => {
     const to = `#/reports/${id}${month ? `/${month}` : ''}`;
