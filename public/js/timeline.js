@@ -1,8 +1,9 @@
 import {
-  MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, motion, options, showDate, stageName, toast, today,
+  MONTHS, STAGES, addDays, api, attempt, avatar, dayNumber, h, motion, options, showDate, stageName, stagePill, toast, today,
 } from './util.js';
-import { newProject, openCard } from './card.js';
-import { icon } from './pop.js';
+import { newProject, openCard, refreshCard } from './card.js';
+import { atMouse, closePop, icon, pop } from './pop.js';
+import { askDelete, copyLink, offerUndo, replaced } from './project.js';
 import { openTrash } from './trash.js';
 
 // How long a new sub-item is, and where the line to sub-items leaves the project's bar.
@@ -16,8 +17,23 @@ const ZOOM_LABELS = [['days', 'Days'], ['months', 'Months'], ['year', 'Year']];
 // Kept while the app is open, so leaving the page and coming back does not lose your place.
 const view = { zoom: 'days', leftDay: null, top: 0, open: new Set(), archive: false, hidden: new Set(), mine: false, search: '' };
 
+// The zoom, the hidden stages and Only mine are kept in this browser, for each person.
+const viewKey = (me) => `timeline-view-${me.id}`;
+function recall(me) {
+  try {
+    const kept = JSON.parse(localStorage.getItem(viewKey(me))) || {};
+    if (Object.hasOwn(ZOOMS, kept.zoom)) view.zoom = kept.zoom;
+    view.hidden = new Set(STAGES.map(([s]) => s).filter((s) => kept.hidden?.includes(s)));
+    view.mine = kept.mine === true;
+  } catch { /* nothing kept, or not readable */ }
+}
+function keep(me) {
+  try { localStorage.setItem(viewKey(me), JSON.stringify({ zoom: view.zoom, hidden: [...view.hidden], mine: view.mine })); } catch { /* full or blocked */ }
+}
+
 export async function showTimeline(box, { me, args }) {
   const canEdit = me.role !== 'member';
+  recall(me);
   let projects = [];
   let trashed = 0; // how many projects are in the Trash
   let users = new Map();
@@ -175,8 +191,9 @@ export async function showTimeline(box, { me, args }) {
       if (ev.type === 'pointercancel') { draw(); return; }
       if (!moved) { open(p); return; }
       if (start !== p.start || end !== p.end) {
+        const old = replaced(p, { start, end });
         const saved = await attempt(() => api('PATCH', `/projects/${p.id}`, { start, end }));
-        if (saved) Object.assign(p, saved);
+        if (saved) { Object.assign(p, saved); offerUndo(p, old, { start, end }, showAgain); }
       }
       draw();
     };
@@ -265,10 +282,14 @@ export async function showTimeline(box, { me, args }) {
       if (to !== mine) {
         const after = to > 0;
         const by = others[after ? to - 1 : 0].p;
+        const near = projects.filter((x) => x.parent_id === p.parent_id);
+        const was = near.indexOf(p); // where Undo puts it back
+        const back = was > 0 ? { by: near[was - 1].id, after: true } : { by: near[1].id, after: false };
         projects = projects.filter((x) => x !== p);
         projects.splice(projects.indexOf(by) + (after ? 1 : 0), 0, p);
         draw();
-        await attempt(() => api('PUT', `/projects/${p.id}/place`, { by: by.id, after }));
+        const saved = await attempt(() => api('PUT', `/projects/${p.id}/place`, { by: by.id, after }));
+        if (saved) toast(`${p.name} moved.`, 'info', async () => { await api('PUT', `/projects/${p.id}/place`, back); await showAgain(); });
         missed = true; // also when it failed: then it goes back
       } else draw();
       if (missed) { missed = false; attempt(load); }
@@ -302,11 +323,33 @@ export async function showTimeline(box, { me, args }) {
     }
   };
 
-  const setArchived = (p, archived) => attempt(async () => {
-    await api('PATCH', `/projects/${p.id}`, { archived });
-    await load();
-    toast(archived ? `${p.name} is in the archive, at the bottom of the timeline.` : `${p.name} is back on the timeline.`);
+  // Also the open project and the starred ones in the sidebar.
+  const showAgain = async () => { await load(); await refreshCard(); window.dispatchEvent(new Event('favorites')); };
+  const change = (p, what) => attempt(async () => {
+    const old = replaced(p, what);
+    await api('PATCH', `/projects/${p.id}`, what);
+    offerUndo(p, old, what, showAgain);
+    await showAgain();
   });
+  const star = (p) => attempt(async () => {
+    await api('PUT', `/projects/${p.id}/favorite`, { on: !p.favorite });
+    await showAgain();
+  });
+
+  // The menu of a right click on a project's name or bar.
+  function rightClick(e, p) {
+    if (dragging || !e.target.closest('.tl-name, .bar')) return;
+    e.preventDefault();
+    const item = (picture, label, act, cls = '') => h('button', { class: `pop-item ${cls}`, onclick: () => { closePop(); act(); } }, picture, label);
+    pop(atMouse(e), () => h('div', { class: 'pop-list' },
+      canEdit && [STAGES.map(([s]) => h('button', {
+        class: 'pop-item', 'aria-current': String(s === p.stage), onclick: () => { closePop(); if (s !== p.stage) change(p, { stage: s }); },
+      }, stagePill(s))), h('div', { class: 'pop-line' })],
+      item(icon('star'), p.favorite ? 'Remove star' : 'Star', () => star(p), p.favorite ? 'starred' : ''),
+      item(icon('link'), 'Copy link', () => copyLink(me, p.id)),
+      canEdit && !p.parent_id && item(icon(p.archived ? 'restore' : 'archive'), p.archived ? 'Restore from archive' : 'Archive', () => change(p, { archived: !p.archived })),
+      canEdit && item(icon('trash'), 'Delete', () => askDelete(p, projects.some((x) => x.parent_id === p.id), showAgain, showAgain), 'danger-text')), { label: p.name });
+  }
 
   let unrolling = false;
   const flipArchive = () => {
@@ -369,14 +412,14 @@ export async function showTimeline(box, { me, args }) {
     const trunk = up && h('i', { class: `trunk s-${up.p.stage} ${lit[1] ? 'lit' : ''}`, hidden: isLast });
     const r = { p, bar, back, next, up, wire, trunk, label: bar.querySelector('.label') };
     rows.push(r);
-    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${archived ? 'archived' : ''}` },
+    r.el = h('div', { class: `tl-row ${up ? 'sub' : ''} ${archived ? 'archived' : ''}`, oncontextmenu: (e) => rightClick(e, p) },
       h('div', { class: `tl-name s-${p.stage}`, onpointerdown: canMove && ((e) => startLift(e, p)) },
         canMove && h('i', { class: 'row-grip', title: 'Drag to move', 'aria-hidden': 'true' }, icon('grip')), toggle,
         h('button', { class: 'name', title: p.name, onclick: () => open(p) }, p.name),
         p.comments > 0 && h('span', { class: 'talk-count', title: 'Comments' }, icon('comment'), String(p.comments)),
         canEdit && !up && h('button', {
           class: 'to-archive', title: archived ? 'Restore from archive' : 'Archive', 'aria-label': `${archived ? 'Restore' : 'Archive'} ${p.name}`,
-          onclick: () => setArchived(p, !archived),
+          onclick: () => change(p, { archived: !archived }),
         }, icon(archived ? 'restore' : 'archive'))),
       trunk, wire, bar, back, next);
     return r;
@@ -491,7 +534,7 @@ export async function showTimeline(box, { me, args }) {
     const names = rows.map((r) => r.label.querySelector('.what').offsetLeft);
     rows.forEach((r, i) => r.bar.style.setProperty('--what', `${names[i]}px`));
     placeWires();
-    goTo(view.leftDay ?? dayNumber(now) - 7);
+    goTo(view.leftDay ?? dayNumber(now) - Math.round(280 / dw()));
     scroller.scrollTop = view.top;
     drawVisible();
     grow();
@@ -515,6 +558,7 @@ export async function showTimeline(box, { me, args }) {
       const middle = view.leftDay + half / dw();
       view.zoom = zoom.value;
       view.leftDay = middle - half / dw();
+      keep(me);
       draw();
     },
   }, options(ZOOM_LABELS, view.zoom));
@@ -532,13 +576,14 @@ export async function showTimeline(box, { me, args }) {
           onclick: () => {
             if (view.hidden.has(key)) view.hidden.delete(key); else view.hidden.add(key);
             chip.setAttribute('aria-pressed', String(!view.hidden.has(key)));
+            keep(me);
             draw();
           },
         }, label);
         return chip;
       })),
       h('label', { class: 'check' }, h('input', {
-        type: 'checkbox', checked: view.mine, onchange: (e) => { view.mine = e.target.checked; draw(); },
+        type: 'checkbox', checked: view.mine, onchange: (e) => { view.mine = e.target.checked; keep(me); draw(); },
       }), 'Only mine'),
       h('input', {
         type: 'search', class: 'search', placeholder: 'Search', 'aria-label': 'Search projects', value: view.search,

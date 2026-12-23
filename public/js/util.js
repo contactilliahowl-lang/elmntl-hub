@@ -54,8 +54,20 @@ export function fadeOut(el) {
   setTimeout(() => el.remove(), motion());
 }
 
-export function toast(message, kind = 'info') {
-  const el = h('div', { class: `toast ${kind}` }, message);
+// undo: what the Undo button does. Only the newest change has one.
+let undoable = null;
+export function toast(message, kind = 'info', undo = null) {
+  let timer = 0;
+  const go = () => { clearTimeout(timer); if (undoable === go) undoable = null; if (!el.inert) fadeOut(el); };
+  const wait = () => { clearTimeout(timer); timer = setTimeout(go, kind === 'error' || undo ? 7000 : 3000); };
+  const el = h('div', { class: `toast ${kind}` }, undo ? h('span', { class: 'cut' }, message) : message,
+    undo && h('button', { class: 'undo', onclick: () => { go(); attempt(undo); } }, 'Undo'));
+  if (undo) {
+    undoable?.();
+    undoable = go;
+    el.addEventListener('pointerenter', () => clearTimeout(timer)); // it stays while the mouse is on it
+    el.addEventListener('pointerleave', () => { if (!el.inert) wait(); });
+  }
   const box = document.getElementById('toasts');
   box.append(el);
   if (box.showPopover) { // over an open window too
@@ -63,7 +75,7 @@ export function toast(message, kind = 'info') {
     if (box.matches(':popover-open')) box.hidePopover();
     box.showPopover();
   }
-  setTimeout(() => fadeOut(el), kind === 'error' ? 7000 : 3000);
+  wait();
 }
 
 // Runs a save, shows any problem, and returns undefined when it failed.

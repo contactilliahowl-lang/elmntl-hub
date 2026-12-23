@@ -6,6 +6,7 @@ import { createCursors, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
 import { createTalk } from './talk.js';
 import { isPhoto, savePhoto } from './photos.js';
+import { askDelete, copyLink, offerUndo, replaced } from './project.js';
 
 let current = null;
 export const closeCard = () => current?.close();
@@ -46,9 +47,14 @@ export async function openCard(id, { me, onChange, fresh = false }) {
     await attempt(async () => { projects = await api('GET', '/projects'); draw(); await onChange?.(); });
     return true;
   };
+  // After an Undo, when this card may be closed already.
+  const showAgain = async () => { await onChange?.(); await refreshCard(); window.dispatchEvent(new Event('favorites')); };
   const save = async (change) => {
     touched = true;
-    return took(await attempt(() => api('PATCH', `/projects/${p.id}`, change)));
+    const old = replaced(p, change);
+    const done = await took(await attempt(() => api('PATCH', `/projects/${p.id}`, change)));
+    if (done && old) offerUndo(p, old, change, showAgain);
+    return done;
   };
 
   // Only owners get p.monthly, because only they see the money.
@@ -140,20 +146,8 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       p.icon && h('button', { class: 'pop-item', onclick: () => set('') }, icon('trash'), 'Remove icon'));
   }, { label: 'Icon' });
 
-  const copyLink = async () => {
-    const link = `${me.address || location.origin}/#/project/${p.id}`;
-    // Browsers only allow the easy way on secure addresses, and the studio network isn't one.
-    try { await navigator.clipboard.writeText(link); } catch {
-      const t = h('textarea', { value: link });
-      wrap.append(t);
-      t.select();
-      document.execCommand('copy');
-      t.remove();
-    }
-    toast('Link copied.');
-  };
   const more = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
-    h('button', { class: 'pop-item', onclick: () => { closePop(); copyLink(); } }, icon('link'), 'Copy link'),
+    h('button', { class: 'pop-item', onclick: () => { closePop(); copyLink(me, p.id); } }, icon('link'), 'Copy link'),
     canEdit && !p.parent_id && h('button', {
       class: 'pop-item', onclick: () => { closePop(); save({ archived: !p.archived }); },
     }, icon(p.archived ? 'restore' : 'archive'), p.archived ? 'Restore from archive' : 'Archive'),
@@ -161,14 +155,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       class: 'pop-item danger-text',
       onclick: () => {
         closePop();
-        const kids = projects.some((x) => x.parent_id === p.id);
-        dialog({
-          title: `Move ${p.name} to the Trash?`,
-          text: `${kids ? 'Its sub-items go along. ' : ''}You can restore it for 30 days from the Trash, at the bottom of the timeline.`,
-          action: 'Move to Trash',
-          danger: true,
-          onsubmit: async () => { await api('DELETE', `/projects/${p.id}`); remove(); await attempt(async () => onChange?.()); },
-        });
+        askDelete(p, projects.some((x) => x.parent_id === p.id), async () => { remove(); await attempt(async () => onChange?.()); }, showAgain);
       },
     }, icon('trash'), 'Delete')), { label: 'More' });
 
@@ -248,7 +235,7 @@ export async function openCard(id, { me, onChange, fresh = false }) {
       h('span', { class: 'grow' }),
       h('span', { class: 'muted small saved' }, savedText),
       hereBox,
-      h('button', { class: 'tool', title: 'Copy link', 'aria-label': 'Copy link', onclick: copyLink }, icon('link')),
+      h('button', { class: 'tool', title: 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p.id) }, icon('link')),
       h('button', {
         class: `tool ${p.favorite ? 'starred' : ''}`, title: p.favorite ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite', 'aria-pressed': String(p.favorite),
         onclick: async () => {
