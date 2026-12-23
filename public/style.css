@@ -239,7 +239,7 @@ a.hub-title:hover { color: var(--accent); }
 .hub .asset > .tool { background: var(--hover); }
 .team-only { flex: none; padding: 1px 7px; border: 1px solid #ffffff24; border-radius: 99px; color: var(--muted); font-size: 11px; line-height: 16px; }
 .asset .team-only { position: absolute; top: 9px; left: 9px; background: #1b1b1dcc; }
-.share-button { display: inline-flex; align-items: center; gap: 6px; }
+.share-button { display: inline-flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
 .share-button.on { border-color: var(--accent); color: var(--accent); }
 .share-box { display: grid; gap: 7px; width: 300px; padding: 6px; }
 .pop .share-box input { margin: 4px 0 0; }

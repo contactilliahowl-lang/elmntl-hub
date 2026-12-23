@@ -306,7 +306,6 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
       hereBox,
       home?.buttons?.() ?? '',
       share ? share.button : '',
-      h('button', { class: 'tool', title: isHome || share ? 'Copy link for the team' : 'Copy link', 'aria-label': 'Copy link', onclick: () => copyLink(me, p) }, icon('link')),
       isProject && h('button', {
         class: `tool ${p.favorite ? 'starred' : ''}`, title: p.favorite ? 'Remove from favorites' : 'Add to favorites', 'aria-label': 'Favorite', 'aria-pressed': String(p.favorite),
         onclick: async () => {

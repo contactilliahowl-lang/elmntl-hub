@@ -1,4 +1,4 @@
-// The Share button and its box: a view-only link for a client, to their hub or to one project.
+// The Share view only button and its box: a view-only link for a client, to their hub or to one project.
 import { attempt, h, toast } from './util.js';
 import { icon, pop } from './pop.js';
 
@@ -25,7 +25,7 @@ export function createShare({ me, key, turn, about, extra }) {
   function paint() {
     button.classList.toggle('on', !!key());
     button.title = key() ? 'The client’s link is on' : 'A view-only link for the client';
-    button.replaceChildren(icon('link'), key() ? 'Shared' : 'Share');
+    button.replaceChildren(icon('link'), key() ? 'Shared view only' : 'Share view only');
   }
   paint();
   return { button, paint };
