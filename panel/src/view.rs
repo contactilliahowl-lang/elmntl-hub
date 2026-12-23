@@ -46,12 +46,13 @@ impl View {
             event_loop.owned_display_handle(),
         )));
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        // The strong graphics card: from the power-saving one, a big window came out with black blocks on PCs with both.
         // The second try is Windows' own software drawing, for PCs without a usable graphics card.
         let adapter = [false, true]
             .into_iter()
             .find_map(|software| {
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::LowPower,
+                    power_preference: wgpu::PowerPreference::HighPerformance,
                     compatible_surface: Some(&surface),
                     force_fallback_adapter: software,
                     apply_limit_buckets: false,
