@@ -267,6 +267,56 @@ test('a monthly report of a client is the same numbers as reports and Earnings',
   assert.equal(db.get("SELECT COUNT(*) n FROM projects WHERE kind='report'").n, 0);
 });
 
+test('a month of a client is calculated like a project, and is in no list of projects', async () => {
+  const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Calculated' }));
+  const [m, at] = ['2015-02', `/api/clients/${id}/months/2015-02`];
+  assert.equal((await as.mia('POST', `${at}/quote`)).status, 403);
+  const { id: q } = ok(await as.owner('POST', `${at}/quote`));
+  assert.equal(ok(await as.manager('POST', `${at}/quote`)).id, q); // one for each month
+  const open = ok(await as.owner('GET', `/api/quotes/${q}`));
+  assert.deepEqual([open.name, open.project.on, open.project.month, open.project.client_id, open.project.for_month], ['Calculated - February 2015', true, m, id, m]);
+  const listed = async () => ok(await as.owner('GET', '/api/quotes')).quotes.some((x) => x.id === q);
+  const earned = async () => ok(await as.owner('GET', `/api/earnings/${m}`)).projects.find((x) => x.id === open.project.id);
+  assert.deepEqual([await listed(), await earned(), ok(await as.owner('GET', '/api/earnings/months')).some((x) => x.month === m)], [false, undefined, false]); // only opened
+
+  const lines = [{ user_id: ids.mia, hours: 1000, sell: 5000, rate: 2000 }];
+  ok(await as.owner('PUT', `/api/quotes/${q}`, { rev: open.rev, name: open.name, data: { ...open.data, lines, tax: 0 } }));
+  const row = ok(await as.owner('GET', `/api/reports/${ids.mia}/${m}`)).rows[0];
+  assert.deepEqual([row.name, row.hours, row.price], ['Calculated - February 2015', 10, 20000]);
+  const e = await earned();
+  assert.deepEqual([e.budget, e.people, e.profit, await listed()], [50000, 20000, 30000, true]);
+  const [p] = ok(await as.owner('GET', at)).projects;
+  assert.deepEqual([p.calculated, p.hours, p.money.budget], [true, 10, 50000]);
+  assert.ok(!/50000|"budget":\d/.test(JSON.stringify(ok(await as.manager('GET', at)))));
+  const total = ok(await as.owner('GET', `/api/clients/${id}/months`)).find((x) => x.month === m);
+  assert.deepEqual([total.hours, total.money.budget, total.money.profit], [10, 50000, 30000]);
+
+  // Not on the timeline, not among the client's projects, and behind the link only as work, without its price.
+  for (const path of ['/api/projects', `/api/clients/${id}`]) assert.ok(!JSON.stringify(ok(await as.owner('GET', path))).includes('Calculated - '), path);
+  const report = ok(await as.manager('POST', `/api/clients/${id}/months`, { month: m }));
+  ok(await as.manager('PATCH', `/api/projects/${report.id}`, { team_only: false, hours_shared: true }));
+  const { share } = ok(await as.manager('PUT', `/api/clients/${id}/share`, { on: true }));
+  const seen = await (await fetch(`${base}/api/share/${share}`)).json();
+  assert.deepEqual([seen.projects, seen.reports[0].work.projects], [[], [{ name: 'Work', icon: '', hours: 10 }]]);
+  assert.ok(!/50000|Calculated - /.test(JSON.stringify(seen)));
+
+  // It is named after the client, and Delete numbers takes everything back.
+  ok(await as.manager('PATCH', `/api/projects/${id}`, { name: 'Renamed' }));
+  assert.deepEqual([(await earned()).name, ok(await as.owner('GET', `/api/quotes/${q}`)).name], ['Renamed - February 2015', 'Renamed - February 2015']);
+  ok(await as.owner('POST', `/api/quotes/${q}/clear`));
+  assert.equal(await earned(), undefined);
+  const again = ok(await as.owner('GET', `/api/quotes/${ok(await as.owner('POST', `${at}/quote`)).id}`));
+  assert.deepEqual([again.project.id, again.project.on, again.data.lines], [open.project.id, true, []]);
+
+  // What a manager opened first and filled in waits for an owner.
+  const first = ok(await as.manager('GET', `/api/quotes/${ok(await as.manager('POST', `/api/clients/${id}/months/2015-03/quote`)).id}`));
+  ok(await as.manager('PUT', `/api/quotes/${first.id}`, { rev: first.rev, name: first.name, data: { ...first.data, lines: [{ user_id: ids.mia, hours: 100, sell: null }] } }));
+  ok(await as.owner('POST', `/api/clients/${id}/months/2015-03/quote`));
+  assert.equal(ok(await as.owner('GET', `/api/quotes/${first.id}`)).project.on, false);
+  ok(await as.manager('DELETE', `/api/projects/${id}`));
+  ok(await as.owner('DELETE', `/api/trash/${id}`));
+});
+
 test('a report shows the icon chosen for a project', async () => {
   const p = await project({ name: 'Iconic', start: '2018-05-01', end: '2018-05-20', icon: 'i:target:red', members: [ids.mia] });
   const path = `/api/reports/${ids.mia}/2018-05`;

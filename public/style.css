@@ -334,29 +334,19 @@ a.hub-title:hover { color: var(--accent); }
 .value input.num { width: 90px; height: 26px; border-color: transparent; background: none; padding: 0 4px; margin-left: -4px; text-align: left; }
 .value input.num:hover { background: #ffffff0e; }
 .value input.num:focus { border-color: var(--accent); outline: 0; }
-.work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 30px; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 30px; }
 .work-title { margin: 0; font-size: 20px; font-weight: 500; line-height: 26px; }
-.work-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.work-project { padding: 10px 14px; border: 1px solid #ffffff1c; border-radius: 10px; }
 .work-head { display: flex; align-items: center; gap: 9px; min-height: 30px; color: inherit; font-weight: 500; }
 .work-head > :is(svg, img) { flex: none; width: 18px; height: 18px; }
 .work-hours { margin-left: auto; font-variant-numeric: tabular-nums; }
-.work-meetings { padding: 0 15px; border-radius: 6px; }
-.work-meetings:hover { background: #ffffff0a; }
-.work-line { display: flex; align-items: center; gap: 8px; min-height: 30px; padding-left: 27px; }
-.work-name { flex: 1; }
-.work-input { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
-.work-input input.num { width: 58px; height: 26px; padding: 0 4px; border-color: transparent; background: #ffffff0a; text-align: right; }
-.work-input input.num:focus { border-color: var(--accent); outline: 0; }
-.work-money { min-width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
-.work-project .empty-button { margin-left: 21px; min-width: 0; padding-right: 10px; }
-.work-sums { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 22px; margin-top: 8px; padding-top: 10px; border-top: 1px solid #ffffff14; font-variant-numeric: tabular-nums; }
-.work-sums > div > div { min-height: 28px; line-height: 28px; }
-.work-sums .prefixed input { width: 96px; height: 28px; }
-.work-all { padding: 12px 15px 0; }
-.work-all .work-title { flex-basis: 100%; font-size: 15px; }
+.work-line { display: flex; align-items: center; gap: 9px; min-height: 30px; font-variant-numeric: tabular-nums; }
+.work-line > :is(svg, img) { flex: none; width: 18px; height: 18px; }
+.work-money { min-width: 90px; text-align: right; }
+.work-total { padding-top: 10px; border-top: 1px solid #ffffff1a; font-size: 17px; font-weight: 500; }
 .work-note { margin: 0; }
-.gain { color: #74c69a; }
+.work .btn { display: inline-flex; align-items: center; gap: 7px; }
+.quote-month { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.quote-month > :is(svg, img) { flex: none; width: 26px; height: 26px; }
 .link-form { display: grid; gap: 4px; width: 260px; }
 .pop .link-form input { margin: 0; }
 
@@ -1134,9 +1124,6 @@ dialog > * + * { margin-top: 12px; }
   .cover { height: 120px; }
   .cover-tool, .inline .add-icon, .inline .text-tool { opacity: 1; }
   .crumbs { overflow: hidden; }
-  .work-line { padding-left: 0; }
-  .work-money { min-width: 70px; }
-  .work-project .empty-button { margin-left: -6px; }
   .bell { margin: 0; }
   .links { display: flex; order: 2; width: 100%; overflow-x: auto; scrollbar-width: none; }
   .links a { white-space: nowrap; }

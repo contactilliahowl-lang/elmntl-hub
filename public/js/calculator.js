@@ -80,6 +80,13 @@ async function showOne(box, me, id) {
     const fresh = await api('GET', `/quotes/${id}`);
     if (!saving && before === saves) { q = fresh; draw(); }
   };
+  // A client's month belongs to that client: it goes back there, and its project can't be changed.
+  const client = () => (q.project?.for_month ? q.project.client_id : null);
+  const back = () => (client() ? `#/client/${client()}/reports` : '#/calculator');
+  const openReport = async () => {
+    const made = await attempt(() => api('POST', `/clients/${client()}/months`, { month: q.project.for_month }));
+    if (made) location.hash = `#/client/${client()}/reports/${made.id}`;
+  };
   // For a moment after new numbers went into reports, the text about them is green.
   let green = 0;
   const sentText = () => `${green ? 'Updated in' : 'Its numbers are in'} reports and Earnings, ${monthName(q.project.month)}.`;
@@ -291,7 +298,7 @@ async function showOne(box, me, id) {
     class: `pop-item ${red ? 'danger-text' : 'muted'}`,
     onclick: () => {
       closePop();
-      dialog({ ...ask, danger: true, onsubmit: async () => { await queue; await call(); location.hash = '#/calculator'; } });
+      dialog({ ...ask, danger: true, onsubmit: async () => { await queue; await call(); location.hash = back(); } });
     },
   }, icon(red ? 'trash' : 'file'), label);
   const more = (e) => pop(e.currentTarget, () => h('div', { class: 'pop-list' },
@@ -309,11 +316,11 @@ async function showOne(box, me, id) {
     // Without numbers in reports there is only one thing to delete.
     owner && q.project?.on && gone('Delete numbers', {
       title: `Delete the numbers of ${q.name}?`, action: 'Delete',
-      text: `They go to 0 in reports and in Earnings, and this calculation leaves the list. The project ${q.project.name} stays. What is paid or was changed by hand there stays too. It cannot be undone.`,
+      text: `They go to 0 in reports and in Earnings, and this calculation leaves the list. ${client() ? 'What is written in the report' : `The project ${q.project.name}`} stays. What is paid or was changed by hand there stays too. It cannot be undone.`,
     }, () => api('POST', `/quotes/${id}/clear`)),
     q.can_delete && (q.project && (!owner || q.project.on)
-      ? gone('Remove from the list', { title: `Remove ${q.name} from the list?`, text: 'Only this page goes. The project stays, with the numbers it has. It cannot be undone.', action: 'Remove' }, () => api('DELETE', `/quotes/${id}`), false)
-      : gone('Delete', { title: `Delete ${q.name}?`, text: `${q.project ? 'Its project stays. ' : ''}It cannot be undone.`, action: 'Delete' }, () => api('DELETE', `/quotes/${id}`))),
+      ? gone('Remove from the list', { title: `Remove ${q.name} from the list?`, text: `Only this page goes. ${client() ? 'The month keeps' : 'The project stays, with'} the numbers it has. It cannot be undone.`, action: 'Remove' }, () => api('DELETE', `/quotes/${id}`), false)
+      : gone('Delete', { title: `Delete ${q.name}?`, text: `${q.project && !client() ? 'Its project stays. ' : ''}It cannot be undone.`, action: 'Delete' }, () => api('DELETE', `/quotes/${id}`))),
     !(q.can_delete || !q.preset) && h('p', { class: 'muted pop-note' }, 'Only an owner can delete this.')), { label: 'More' });
 
   const createProject = () => dialog({
@@ -495,10 +502,10 @@ async function showOne(box, me, id) {
     };
 
     swap(box,
-      h('a', { class: 'link quote-back', href: '#/calculator' }, '‹ Calculator'),
+      h('a', { class: 'link quote-back', href: back() }, client() ? '‹ Monthly reports' : '‹ Calculator'),
       h('div', { class: 'report-head' },
-        h('h1', {}, nameCell()),
-        !q.preset && h('button', { class: 'btn quote-link', 'aria-label': 'Project of this calculation', onclick: chooseProject }, q.project ? [pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)] : 'Choose a project'),
+        client() ? h('h1', { class: 'quote-month' }, pageIcon(q.project.icon), h('span', {}, q.name)) : h('h1', {}, nameCell()),
+        client() ? h('button', { class: 'btn quote-link', onclick: openReport }, icon('note'), 'Report') : !q.preset && h('button', { class: 'btn quote-link', 'aria-label': 'Project of this calculation', onclick: chooseProject }, q.project ? [pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)] : 'Choose a project'),
         q.preset && h('button', { class: 'btn', onclick: async () => { await queue; start(q.id); } }, 'Use this preset'),
         h('button', { class: 'tool', 'aria-label': 'More', title: 'More', onclick: more }, icon('more'))),
       q.preset && h('p', { class: 'muted' }, 'This is a preset. Changes here count for new calculations only.'),
@@ -537,9 +544,9 @@ async function showOne(box, me, id) {
               h('div', { class: 'muted small' }, `After helpers, costs${keeps(d) ? ', taxes and what the studio keeps' : ' and taxes'}.${lead?.rate ? ` Usual rate: ${money(lead.rate)}.` : ''}`)),
           ],
           q.project ? [
-            h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),
-            !owner ? h('p', { class: 'muted small' }, 'An owner can bind its numbers to this project.')
-              : !q.project.on ? h('button', { class: 'btn primary', onclick: () => attempt(() => askLink(q.project)) }, 'Bind calculations to this project')
+            !client() && h('button', { class: 'month-name quote-project', onclick: () => openCard(q.project.id, { me, onChange: load }) }, pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)),
+            !owner ? h('p', { class: 'muted small' }, `An owner can bind its numbers to this ${client() ? 'month' : 'project'}.`)
+              : !q.project.on ? h('button', { class: 'btn primary', onclick: () => attempt(() => askLink(q.project)) }, `Bind calculations to this ${client() ? 'month' : 'project'}`)
                 : q.project.changes ? h('button', { class: 'btn', onclick: () => attempt(() => askLink(q.project)) }, 'Put the changes in reports')
                   : h('p', { class: `muted small quote-sent${(t.hours || d.budget) && green ? ' good' : ''}`, role: 'status' }, t.hours || d.budget ? sentText() : 'It is bound. Reports and Earnings change once someone has hours here.'),
             owner && q.project.on && q.project.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${q.project.paid.join(', ')}.`),

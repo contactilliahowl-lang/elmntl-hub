@@ -3,7 +3,7 @@
 import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, fadeOut, fromDayNumber, h, num, numberInput, photoUrl, showDate, stagePill, swap, toast, today } from './util.js';
 import { closePop, icon, pageIcon, pickIcon, pop, popIsOpen } from './pop.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
-import { clientColor, clientMark } from './client.js';
+import { clientColor, clientMark, openCalculation } from './client.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, onLive } from './live.js';
 import { follow, mergeLine } from './merge.js';
@@ -49,6 +49,10 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   const isHome = p.kind === 'client';
   const isPage = p.kind === 'page' || isHome;
   const isProject = p.kind === 'project';
+  if (p.for_month && p.client_id) { // calculated for a client's month
+    if (me.role === 'member') location.hash = `#/client/${p.client_id}/reports`; else await openCalculation(p.client_id, p.for_month);
+    return;
+  }
   if (isPage && !into) { // someone followed a tag into a page
     const there = `#/${addressOf(p)}`;
     if (location.hash !== there) location.hash = there;

@@ -292,8 +292,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const members = Map.groupBy(db.all('SELECT * FROM project_members'), (m) => m.project_id);
     const comments = new Map(db.all('SELECT project_id, COUNT(*) AS n FROM comments GROUP BY project_id').map((c) => [c.project_id, c.n]));
     const favorites = new Set(db.all('SELECT project_id FROM favorites WHERE user_id=?', me.id).map((f) => f.project_id));
-    return db.all(`SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived, team_only, kind, (SELECT c.id FROM live_pages c WHERE c.id=p.client_id) AS client_id
-      FROM ${page ? 'live_pages' : 'live_projects'} p ${page ? 'WHERE id=?' : 'ORDER BY place IS NULL, place, start, id'}`, ...(page ? [page] : [])).map((p) => ({
+    return db.all(`SELECT id, parent_id, name, stage, start, end, icon, type, lead_id, archived, team_only, kind, for_month, (SELECT c.id FROM live_pages c WHERE c.id=p.client_id) AS client_id
+      FROM ${page ? 'live_pages' : 'live_projects'} p ${page ? 'WHERE id=?' : "WHERE for_month='' ORDER BY place IS NULL, place, start, id"}`, ...(page ? [page] : [])).map((p) => ({
       ...p,
       type: JSON.parse(p.type),
       archived: !!p.archived,
@@ -374,6 +374,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     client: ['name', 'icon', 'cover'], page: ['name', 'icon', 'cover', 'team_only'],
     meeting: ['name', 'icon', 'start', 'end', 'members', 'team_only', 'time'], report: ['icon', 'team_only', 'hours_shared'],
   };
+  const monthName = (m) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const monthTitle = (client, m) => `${client.slice(0, 170)} - ${monthName(m)}`;
   const saveProject = (old, body) => {
     need(!FIELDS[old.kind] || Object.keys(body).every((k) => FIELDS[old.kind].includes(k)), 400, 'That cannot be changed here.');
     const p = {
@@ -397,6 +399,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, p.master, p.client, 'team_only' in body ? (body.team_only ? 1 : 0) : old.team_only,
       'cover' in body ? cover(body.cover) : old.cover, old.kind === 'meeting' && 'time' in body ? toHundredths(body.time, 'Hours', 24) : old.time,
       'hours_shared' in body ? (body.hours_shared ? 1 : 0) : old.hours_shared, old.id);
+    // What was calculated for a client's months is named after the client.
+    if (old.kind === 'client' && (p.name !== old.name || p.icon !== old.icon)) {
+      for (const x of db.all("SELECT id, name, for_month FROM projects WHERE client_id=? AND for_month<>''", old.id)) {
+        const name = monthTitle(p.name, x.for_month);
+        db.run('UPDATE quotes SET name=? WHERE project_id=? AND name=?', name, x.id, x.name);
+        db.run('UPDATE projects SET name=?, icon=? WHERE id=?', name, p.icon, x.id);
+      }
+    }
     if ('members' in body) saveMembers(old.id, body.members);
     if ('blocked_by' in body) saveBlocks(old.id, body.blocked_by, 'blocked_id', 'blocker_id');
     if ('blocking' in body) saveBlocks(old.id, body.blocking, 'blocker_id', 'blocked_id');
@@ -506,10 +516,29 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(/^20/.test(m), 400, 'That month is not valid.');
     let id = monthPages(c.id).get(m)?.id;
     if (!id) {
-      id = newPage('report', new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }), `${m}-01`, c.id);
+      id = newPage('report', monthName(m), `${m}-01`, c.id);
       db.run('UPDATE projects SET team_only=1 WHERE id=?', id);
     }
     return card(me, id);
+  }));
+  // The calculation of a month, made when someone opens it the first time. When an owner does, it is bound right away: what is written there
+  // goes into reports and Earnings like for any project.
+  route('POST', '/api/clients/:id/months/:month/quote', 'manager', ({ me, params }) => db.tx(() => {
+    const c = findClient(params.id);
+    const m = month(params.month);
+    need(/^20/.test(m), 400, 'That month is not valid.');
+    let p = db.get('SELECT * FROM live_projects WHERE client_id=? AND for_month=?', c.id, m);
+    if (!p) {
+      const [y, n] = m.split('-').map(Number);
+      const last = new Date(Date.UTC(y, n, 0)).getUTCDate();
+      p = findProject(db.run("INSERT INTO projects (name, stage, start, end, icon, client_id, for_month) VALUES (?,'in_progress',?,?,?,?,?)",
+        monthTitle(c.name, m), `${m}-01`, `${m}-${last}`, c.icon, c.id, m).lastInsertRowid);
+    }
+    let id = db.get('SELECT id FROM quotes WHERE project_id=?', p.id)?.id;
+    if (!id) id = Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at, project_id) VALUES (?,0,?,?,?,?)', p.name, JSON.stringify(emptyQuote()), me.id, new Date().toISOString(), p.id).lastInsertRowid);
+    const q = findQuote(id);
+    if (me.role === 'owner' && !q.sent && isEmptyQuote(q)) send(db, q, p, thisMonth());
+    return { id };
   }));
   route('GET', '/api/clients/:id/months/:month', 'member', ({ me, params }) => {
     const c = findClient(params.id);
@@ -551,10 +580,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return [...all.values()].filter(open);
   };
   const sharedAll = (c) => ({ pages: sharedPages(c), meetings: sharedOf(c, 'meeting', 'start DESC, id DESC'), reports: sharedOf(c, 'report', 'start DESC, id DESC') });
-  const sharedProjects = (c) => db.all('SELECT name, icon, stage, start, end FROM live_projects WHERE client_id=? AND parent_id IS NULL AND archived=0 AND team_only=0 ORDER BY place IS NULL, place, start, id', c.id);
+  const sharedProjects = (c) => db.all('SELECT name, icon, stage, start, end FROM live_projects WHERE client_id=? AND parent_id IS NULL AND archived=0 AND team_only=0 AND for_month=\'\' ORDER BY place IS NULL, place, start, id', c.id);
   const sharedHours = (c, m) => {
     const now = clientMonth(db, c.id, m, db.all('SELECT * FROM users'));
-    return { projects: now.projects.filter((p) => !p.team_only && p.hours).map(({ name, icon: picture, hours }) => ({ name, icon: picture, hours })), meetings: now.meetings };
+    return { projects: now.projects.filter((p) => !p.team_only && p.hours).map(({ name, icon: picture, hours, calculated }) => ({ name: calculated ? 'Work' : name, icon: calculated ? '' : picture, hours })), meetings: now.meetings };
   };
   route('GET', '/api/share/:key', 'public', ({ params }) => {
     const c = shared(params.key);
@@ -597,7 +626,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const p = findProject(params.id);
     const by = findProject(body.by);
     need(by.id !== p.id && by.parent_id === p.parent_id, 400, 'It can only move among its own neighbours.');
-    const ids = db.all('SELECT id FROM live_projects WHERE parent_id IS ? ORDER BY place IS NULL, place, start, id', p.parent_id).map((x) => x.id).filter((id) => id !== p.id);
+    const ids = db.all('SELECT id FROM live_projects WHERE parent_id IS ? AND for_month=\'\' ORDER BY place IS NULL, place, start, id', p.parent_id).map((x) => x.id).filter((id) => id !== p.id);
     ids.splice(ids.indexOf(by.id) + (body.after ? 1 : 0), 0, p.id);
     ids.forEach((id, i) => db.run('UPDATE projects SET place=? WHERE id=?', i + 1, id));
     return { ok: true };
@@ -1082,6 +1111,11 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { ...q, preset: !!q.preset, data, sent: q.project_id && q.sent ? JSON.parse(q.sent) : null };
   };
   const quoteProject = (q) => (q.project_id && db.get('SELECT * FROM live_projects WHERE id=?', q.project_id)) || null;
+  const emptyQuote = () => {
+    const { sells: _, eu: __, usa: ___, ...first } = quoteDefaults();
+    return { lines: [], extras: [], ...first, market: MARKETS[0], coef: 1, rush_on: false };
+  };
+  const isEmptyQuote = ({ data }) => !data.budget && !data.lines.some((l) => l.hours) && !data.extras.some((x) => x.cents);
   const canDeleteQuote = (me, q) => me.role === 'owner' || q.by_id === me.id;
   const quoteCard = (me, id) => {
     const found = findQuote(id);
@@ -1096,7 +1130,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return {
       ...q, can_delete: canDeleteQuote(me, found), markets: coefs(quoteDefaults()),
       data: owner ? q.data : { ...open, lines: q.data.lines.map(hidden) },
-      project: p && { id: p.id, name: p.name, icon: p.icon, ...(plan ? { month: plan.month, on: !!sent, changes: hasChanges(plan), paid: plan.paid } : {}) },
+      project: p && { id: p.id, name: p.name, icon: p.icon, ...(p.for_month && p.client_id ? { client_id: p.client_id, for_month: p.for_month } : {}), ...(plan ? { month: plan.month, on: !!sent, changes: hasChanges(plan), paid: plan.paid } : {}) },
       people: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map((u) => ({
         id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? null, ...(owner ? { rate: rateNow(u.id), owner: u.role === 'owner' } : { auto: marginPrice(rateNow(u.id), q.data) }),
       })),
@@ -1108,11 +1142,12 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       const q = findQuote(id);
       const p = quoteProject(q);
       const { price, hours, keep } = settleQuote(q.data, owners);
-      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, month: listMonth(db, q, p), hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon } };
+      return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, month: listMonth(db, q, p), hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon }, unused: !!p?.for_month && isEmptyQuote(q) };
     });
     return {
-      quotes: all.filter((q) => !q.preset).sort((a, b) => b.month.localeCompare(a.month)), // the newest stay first within a month
-      presets: all.filter((q) => q.preset).map(({ price: _, keep: __, ...q }) => q).reverse(),
+      // (a client's month that was only opened is left out)
+      quotes: all.filter((q) => !q.preset && !q.unused).map(({ unused: _, ...q }) => q).sort((a, b) => b.month.localeCompare(a.month)), // the newest stay first within a month
+      presets: all.filter((q) => q.preset).map(({ price: _, keep: __, unused: ___, ...q }) => q).reverse(),
       ...(me.role === 'owner' ? {
         defaults: quoteDefaults(),
         people: db.all('SELECT id, name FROM users WHERE active=1 ORDER BY name COLLATE NOCASE').map((u) => ({ ...u, rate: rateNow(u.id) })),
@@ -1123,9 +1158,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const presetOf = ({ lines, extras }) => ({ lines: lines.map(({ user_id, hours }) => ({ user_id, hours })), extras });
   // from: a preset to start with. With preset: a calculation to make a preset of.
   route('POST', '/api/quotes', 'manager', ({ me, body }) => {
-    const { sells: _, eu: __, usa: ___, ...first } = quoteDefaults();
     let name = 'Untitled';
-    let data = { lines: [], extras: [], ...first, market: MARKETS[0], coef: 1, rush_on: false };
+    let data = emptyQuote();
     if (body.from) {
       const from = findQuote(body.from);
       need(from.preset !== !!body.preset, 400, 'Choose a preset to start with.');

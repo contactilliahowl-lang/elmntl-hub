@@ -5,6 +5,7 @@ import { COLORS, atMouse, closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
 import { askDelete } from './project.js';
+import { showCalculator } from './calculator.js';
 
 export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link'], ['files', 'Files', 'file']];
 export const clientColor = (c) => COLORS[c.icon?.split(':')[2]] || PEOPLE_COLORS[c.id % PEOPLE_COLORS.length];
@@ -16,10 +17,17 @@ export const clientMark = (c) => (c.icon ? pageIcon(c.icon)
 export const shortDay = (iso) => `${iso.slice(8)}.${iso.slice(5, 7)}${iso.slice(0, 4) === today().slice(0, 4) ? '' : `.${iso.slice(0, 4)}`}`;
 export const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') || url; } catch { return url; } };
 
+// The calculation of a client's month, in the client's own place.
+export async function openCalculation(client, month) {
+  const made = await attempt(() => api('POST', `/clients/${client}/months/${month}/quote`));
+  if (made) location.hash = `#/client/${client}/calculation/${made.id}`;
+}
+
 export async function showClient(box, { me, args }) {
   const [id, asked, opened] = args;
+  if (asked === 'calculation' && me.role !== 'member') return showCalculator(box, { me, args: [opened] });
   const inPage = asked === 'page';
-  const tab = inPage || TABS.some(([k]) => k === asked) ? asked : 'overview';
+  const tab = asked === 'calculation' ? 'reports' : inPage || TABS.some(([k]) => k === asked) ? asked : 'overview';
   const p = await api('GET', `/clients/${id}`);
   let users = new Map();
   let months = [];
@@ -56,7 +64,9 @@ export async function showClient(box, { me, args }) {
     if (made) await open(made, true);
     if (made) await attempt(load);
   };
-  const openMonth = async (month) => {
+  // A month opens in the calculator. What was written about it is a page of its own.
+  const openMonth = (month) => (canEdit ? openCalculation(p.id, month) : openReport(month));
+  const openReport = async (month) => {
     const m = months.find((x) => x.month === month);
     if (!m?.id && !canEdit) { toast('Nobody has written this report yet.'); return; }
     const made = m?.id ? m : await attempt(() => api('POST', `/clients/${p.id}/months`, { month }));
@@ -167,7 +177,8 @@ export async function showClient(box, { me, args }) {
     const owner = me.role === 'owner';
     const cents = (n) => (n ? h('span', { class: n < 0 ? 'loss' : '' }, money(n)) : h('span', { class: 'muted' }, '–'));
     const hours = (n) => (n ? `${num(n)}h` : h('span', { class: 'muted' }, '–'));
-    const seen = (m) => (!m.id ? h('span', { class: 'muted' }, 'Not written yet') : m.team_only ? 'Team only' : 'Client sees it');
+    const seen = (m) => h('button', { class: 'month-name', 'aria-label': `Report text of ${monthName(m.month)}`, onclick: (e) => { e.stopPropagation(); openReport(m.month); } },
+      icon('note'), !m.id || (!m.first && m.team_only) ? h('span', { class: 'muted' }, canEdit ? 'Write' : 'Not written yet') : m.team_only ? 'Team only' : 'Client sees it');
     const monthRow = (m) => h('tr', { onclick: () => openMonth(m.month) },
       h('td', {}, h('button', { class: 'month-name', data: { key: m.month } }, icon('file'), h('span', {}, monthName(m.month)), m.first && h('span', { class: 'cut muted' }, m.first))),
       h('td', { class: 'hub-extra' }, seen(m)), h('td', { class: 'num' }, hours(m.hours)), h('td', { class: 'num hub-extra' }, hours(m.meetings)),
@@ -191,6 +202,6 @@ export async function showClient(box, { me, args }) {
   page.addEventListener('drop', (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); assets.uploadAll([...e.dataTransfer.files]); } });
   box.append(page, assets.input);
   await load();
-  if (opened) box.addEventListener('shown', () => open({ id: Number(opened) }), { once: true });
+  if (opened && asked === tab) box.addEventListener('shown', () => open({ id: Number(opened) }), { once: true });
   return load;
 }

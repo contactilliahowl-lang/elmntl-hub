@@ -241,7 +241,7 @@ async function start() {
       clientLinks.hidden = !c;
       studioLinks.hidden = !!c;
     }
-    for (const a of clientLinks.children) if (a.dataset.tab === (tab ?? 'overview')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    for (const a of clientLinks.children) if (a.dataset.tab === (tab === 'calculation' ? 'reports' : tab ?? 'overview')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
   // The pages of the client, each with the ones inside it. Which ones are open is kept in this browser.
   const tree = h('div', { class: 'page-tree' });

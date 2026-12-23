@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 26; // the newest one below
+const VERSION = 27; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -435,6 +435,9 @@ export function openDb(file, { beforeUpgrade } = {}) {
       ALTER TABLE projects ADD COLUMN hours_shared INTEGER NOT NULL DEFAULT 0;
       PRAGMA user_version = 26; COMMIT;`);
   }
+  // Version 27: what is calculated for a client's month counts like a project, in reports and Earnings, but is in no list of projects.
+  // for_month is that month, like 2026-12, and empty for every real project.
+  if (version < 27) db.exec("BEGIN; ALTER TABLE projects ADD COLUMN for_month TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 27; COMMIT;");
   // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
   // a page with every page it is in, and what a client has with the client.
   // Read projects from live_projects: the other pages have nothing to do with time and money.
