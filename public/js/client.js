@@ -6,6 +6,7 @@ import { newProject, openCard } from './card.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
 import { askDelete } from './project.js';
 import { showCalculator } from './calculator.js';
+import { invoiceHash, showInvoice } from './invoice.js';
 import { showPreview, viewToggle } from './preview.js';
 
 export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link']];
@@ -18,18 +19,12 @@ export const clientMark = (c) => (c.icon ? pageIcon(c.icon)
 export const shortDay = (iso) => `${iso.slice(8)}.${iso.slice(5, 7)}${iso.slice(0, 4) === today().slice(0, 4) ? '' : `.${iso.slice(0, 4)}`}`;
 export const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') || url; } catch { return url; } };
 
-// The calculation of a client's month, in the client's own place.
-export async function openCalculation(client, month) {
-  const made = await attempt(() => api('POST', `/clients/${client}/months/${month}/quote`));
-  if (made) location.hash = `#/client/${client}/calculation/${made.id}`;
-}
-
 export async function showClient(box, { me, args }) {
   const [id, asked, opened, earned] = args;
-  if (asked === 'calculation' && me.role !== 'member') return showCalculator(box, { me, args: [opened, earned] });
+  if (asked === 'calculation' && me.role !== 'member') return showCalculator(box, { me, args: [opened, earned], inClient: true });
   if (asked === 'preview' && me.role !== 'member') return showPreview(box, id);
   const inPage = asked === 'page';
-  const tab = asked === 'calculation' ? 'reports' : inPage || TABS.some(([k]) => k === asked) ? asked : 'overview';
+  const tab = asked === 'calculation' || asked === 'invoice' ? 'reports' : inPage || TABS.some(([k]) => k === asked) ? asked : 'overview';
   const p = await api('GET', `/clients/${id}`);
   let users = new Map();
   let months = [];
@@ -66,8 +61,8 @@ export async function showClient(box, { me, args }) {
     if (made) await open(made, true);
     if (made) await attempt(load);
   };
-  // A month opens in the calculator. What was written about it is a page of its own.
-  const openMonth = (month) => (canEdit ? openCalculation(p.id, month) : openReport(month));
+  // A month opens as an invoice. What was written about it is a page of its own.
+  const openMonth = (month) => { if (canEdit) location.hash = invoiceHash(p.id, month); else openReport(month); };
   const openReport = async (month) => {
     const m = months.find((x) => x.month === month);
     if (!m?.id && !canEdit) { toast('Nobody has written this report yet.'); return; }
@@ -76,17 +71,17 @@ export async function showClient(box, { me, args }) {
     if (made && !m?.id) await attempt(load);
   };
   const addMonth = () => openMonth(months.length ? [shiftMonth(months[0].month, 1), thisMonth()].sort().at(-1) : thisMonth());
-  const addProject = async (e) => {
+  const addProject = async (e, again = load) => {
     const rest = (await attempt(() => api('GET', '/projects')))?.filter((x) => !x.parent_id && x.client_id !== p.id);
     if (!rest) return;
     let q = '';
     pop(e, (redraw) => [
-      h('button', { class: 'pop-item', onclick: () => { closePop(); newProject({ me, onChange: load, client: p.id }); } }, icon('plus'), 'New project'),
+      h('button', { class: 'pop-item', onclick: () => { closePop(); newProject({ me, onChange: again, client: p.id }); } }, icon('plus'), 'New project'),
       rest.length > 0 && h('div', { class: 'pop-line' }),
       rest.length > 0 && h('input', { placeholder: 'Or find one you have', 'aria-label': 'Find a project', data: { key: 'q' }, value: q, autocomplete: 'off', oninput: (x) => { q = x.target.value; redraw(); } }),
       h('div', { class: 'pop-list' }, rest.filter((x) => x.name.toLowerCase().includes(q.trim().toLowerCase())).map((x) => h('button', {
         class: 'pop-item',
-        onclick: async () => { closePop(); if (await attempt(() => api('PATCH', `/projects/${x.id}`, { client_id: p.id }))) await attempt(load); },
+        onclick: async () => { closePop(); if (await attempt(() => api('PATCH', `/projects/${x.id}`, { client_id: p.id }))) await attempt(again); },
       }, pageIcon(x.icon), h('span', { class: 'cut' }, x.name))))], { label: 'Add a project' });
   };
 
@@ -125,6 +120,10 @@ export async function showClient(box, { me, args }) {
     shareButton.replaceChildren(icon('link'), p.share ? 'Shared' : 'Share');
   }
   paintShare();
+
+  if (asked === 'invoice' && canEdit && /^20\d{2}-(0[1-9]|1[0-2])$/.test(opened)) {
+    return showInvoice(box, { me, client: p.id, month: opened, earned: earned === 'earnings' && me.role === 'owner', addProject: (e, again) => addProject(e.currentTarget, again) });
+  }
 
   // The main page, and the pages inside it, are written in like any other page.
   if (tab === 'overview' || inPage) {
@@ -200,6 +199,6 @@ export async function showClient(box, { me, args }) {
 
   box.append(page);
   await load();
-  if (opened && asked === tab) box.addEventListener('shown', () => open({ id: Number(opened) }), { once: true });
+  if (Number(opened) && asked === tab) box.addEventListener('shown', () => open({ id: Number(opened) }), { once: true });
   return load;
 }

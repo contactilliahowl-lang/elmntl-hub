@@ -2,7 +2,7 @@
 // quotes.sent keeps what was put there last. Only what changed in the calculation since then is put again, so a number
 // that someone corrected by hand stays. What is already paid is never touched.
 import { settleQuote } from '../public/js/quote.js';
-import { priceOf, rateFor, setMonthlyBudget } from './money.js';
+import { priceOf, rateFor, setBudgetIn, setMonthlyBudget } from './money.js';
 
 const MOST = 74_400; // hours in a month, as in reports
 
@@ -12,12 +12,17 @@ function monthFor(p, monthly, now) {
   const [first, last] = [p.start.slice(0, 7), p.end.slice(0, 7)];
   return !monthly || now > last ? last : now < first ? first : now;
 }
+// A client's project that is paid monthly has a calculation for each month. This is the month of this one, and '' where there is one for the whole project.
+export function ownMonth(db, q, p) {
+  if (!moneyOf(db, p).monthly) return '';
+  return q.month || (p.client_id ? (q.sent?.project_id === p.id && q.sent.month) || monthFor(p, 1, q.created_at.slice(0, 7)) : '');
+}
 // The month a calculation is listed under: where its project counts, or when it was made if it has none.
 export function listMonth(db, q, p) {
   const made = q.created_at.slice(0, 7);
   if (!p) return made;
   const { monthly } = moneyOf(db, p);
-  return (monthly && q.sent?.project_id === p.id && q.sent.month) || monthFor(p, monthly, made);
+  return ownMonth(db, q, p) || (monthly && q.sent?.project_id === p.id && q.sent.month) || monthFor(p, monthly, made);
 }
 const hoursIn = (db, uid, month, id) => db.get('SELECT hundredths FROM hours WHERE user_id=? AND month=? AND project_id=?', uid, month, id)?.hundredths ?? 0;
 const lineIn = (db, uid, month, id) => db.get('SELECT cents, status FROM report_lines WHERE user_id=? AND month=? AND project_id=?', uid, month, id);
@@ -34,10 +39,11 @@ const earlierPay = (db, uid, month, id) => db.all(`SELECT h.month, h.hundredths,
 // Who gets what is left of a budget has pay, an amount instead of hours.
 export function planSend(db, q, p, now) {
   const { status, monthly } = moneyOf(db, p);
-  const month = monthFor(p, monthly, now);
+  const own = ownMonth(db, q, p);
+  const month = own || monthFor(p, monthly, now);
   const last = q.sent?.project_id === p.id ? q.sent : null;
   const sent = last?.month === month ? last : { hours: {}, extras: [], price: null, tax: null };
-  const next = { project_id: p.id, month, hours: { ...sent.hours }, extras: sent.extras, price: sent.price, tax: sent.tax ?? null };
+  const next = { project_id: p.id, month, hours: { ...sent.hours }, extras: sent.extras, price: sent.price, tax: sent.tax ?? null, ...(own ? { own: true } : {}) };
   const out = { month, hours: [], costs: null, budget: null, tax: null, paid: [], next };
   // Without anyone's hours it is empty or was just reset. That never clears a report. A client's budget counts also before there are hours.
   const worked = q.data.lines.some((l) => l.hours);
@@ -75,22 +81,26 @@ export function planSend(db, q, p, now) {
 
   const percent = q.data.tax ?? 0;
   if (price !== sent.price || percent !== next.tax) {
-    const own = monthly ? db.all('SELECT month, budget, status FROM project_months WHERE project_id=? ORDER BY month', p.id) : [];
-    const done = monthly ? own.find((r) => r.month === month)?.status : status;
+    const rows = monthly ? db.all('SELECT month, budget, status, tax FROM project_months WHERE project_id=? ORDER BY month', p.id) : [];
+    const here = rows.find((r) => r.month === month);
+    const done = monthly ? here?.status : status;
     if (done === 'paid') out.paid.push('The client');
     else {
       if (price !== sent.price) {
-        const from = own.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
+        const from = rows.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
         out.budget = { from, to: price, monthly: !!monthly, same: from === price };
       }
       next.price = price;
-      out.tax = { percent, cents: tax, same: percent === (db.get('SELECT tax FROM project_money WHERE project_id=?', p.id)?.tax ?? 0) };
+      out.tax = { percent, cents: tax, same: percent === ((own ? here?.tax : null) ?? db.get('SELECT tax FROM project_money WHERE project_id=?', p.id)?.tax ?? 0) };
       next.tax = percent;
     }
   }
   return out;
 }
 export const hasChanges = (plan) => plan.hours.some((x) => !x.same) || !!plan.costs || (!!plan.budget && !plan.budget.same) || (!!plan.tax && !plan.tax.same);
+
+const setTaxIn = (db, id, month, percent) => db.run(`INSERT INTO project_months (project_id, month, tax) VALUES (?,?,?)
+  ON CONFLICT (project_id, month) DO UPDATE SET tax=excluded.tax`, id, month, percent);
 
 // Removes what the calculation put into a project, except what is paid or was changed by hand since. The budget stays.
 export function takeBack(db, sent) {
@@ -102,17 +112,19 @@ export function takeBack(db, sent) {
     if (cents !== null) db.run('UPDATE report_lines SET cents=NULL WHERE user_id=? AND month=? AND project_id=? AND cents=?', uid, month, id, cents);
     tidy(db, uid, month);
   }
-  if (moneyOf(db, { id }).status !== 'paid') db.run('UPDATE project_money SET tax=0 WHERE project_id=?', id);
+  if (sent.own) {
+    if (db.get('SELECT status FROM project_months WHERE project_id=? AND month=?', id, month)?.status !== 'paid') setTaxIn(db, id, month, 0);
+  } else if (moneyOf(db, { id }).status !== 'paid') db.run('UPDATE project_money SET tax=0 WHERE project_id=?', id);
   for (const x of sent.extras) db.run('DELETE FROM costs WHERE id=? AND user_id IS NULL AND project_id=? AND label=? AND cents=?', x.id, id, x.label, x.cents);
 }
 // The same for the budget: back to 0, unless the client paid or someone typed another one since.
-export function clearBudget(db, p, { month, price }) {
+export function clearBudget(db, p, { month, price, own: alone }) {
   const { status, monthly } = moneyOf(db, p);
   const own = monthly ? db.all('SELECT month, budget, status FROM project_months WHERE project_id=? ORDER BY month', p.id) : [];
   const done = monthly ? own.find((r) => r.month === month)?.status : status;
   const now = own.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
   if (done === 'paid' || now !== price) return;
-  if (monthly) setMonthlyBudget(db, p, month, 0);
+  if (monthly) (alone ? setBudgetIn : setMonthlyBudget)(db, p, month, 0);
   else db.run('UPDATE projects SET budget=0 WHERE id=?', p.id);
 }
 const tidy = (db, uid, month) => db.run("DELETE FROM report_lines WHERE user_id=? AND month=? AND cents IS NULL AND note='' AND status='not_paid'", uid, month);
@@ -157,9 +169,10 @@ export function send(db, q, p, now) {
     });
   }
   if (plan.budget && !plan.budget.same) {
-    if (plan.budget.monthly) setMonthlyBudget(db, p, month, plan.budget.to);
+    if (plan.budget.monthly) (next.own ? setBudgetIn : setMonthlyBudget)(db, p, month, plan.budget.to);
     else db.run('UPDATE projects SET budget=? WHERE id=?', plan.budget.to, p.id);
   }
-  if (plan.tax && !plan.tax.same) db.run('INSERT INTO project_money (project_id, tax) VALUES (?,?) ON CONFLICT (project_id) DO UPDATE SET tax=excluded.tax', p.id, plan.tax.percent);
+  if (plan.tax && !plan.tax.same && next.own) setTaxIn(db, p.id, month, plan.tax.percent);
+  else if (plan.tax && !plan.tax.same) db.run('INSERT INTO project_money (project_id, tax) VALUES (?,?) ON CONFLICT (project_id) DO UPDATE SET tax=excluded.tax', p.id, plan.tax.percent);
   db.run('UPDATE quotes SET sent=? WHERE id=?', JSON.stringify(next), q.id);
 }

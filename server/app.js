@@ -8,8 +8,8 @@ import {
 } from './auth.js';
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
-import { buildEarnings, buildReport, clientMonth, clientMonths, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
-import { clearBudget, hasChanges, listMonth, ownerIds, planSend, send, takeBack } from './send.js';
+import { buildEarnings, buildReport, clientMonth, clientMonths, earningMonths, invoiceOf, listSubscriptions, projectMoney, rateFor, reportMonths, setInvoice, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
+import { clearBudget, hasChanges, listMonth, ownMonth, ownerIds, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
 import { followBudget, marginPrice, settleQuote } from '../public/js/quote.js';
@@ -374,6 +374,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     client: ['name', 'icon', 'cover'], page: ['name', 'icon', 'cover', 'team_only'],
     meeting: ['name', 'icon', 'start', 'end', 'members', 'team_only', 'time'], report: ['icon', 'team_only', 'hours_shared'],
   };
+  const usedMethods = () => db.all("SELECT method FROM project_money WHERE method<>'' UNION SELECT method FROM project_months WHERE method<>'' ORDER BY 1 COLLATE NOCASE").map((r) => r.method);
   const monthName = (m) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const monthTitle = (client, m) => `${client.slice(0, 170)} - ${monthName(m)}`;
   const saveProject = (old, body) => {
@@ -521,8 +522,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     }
     return card(me, id);
   }));
-  // The calculation of a month, made when someone opens it the first time. When an owner does, it is bound right away: what is written there
-  // goes into reports and Earnings like for any project.
+  // The calculation of the work in a month that belongs to none of the client's projects, made when someone opens it the first time.
+  // When an owner does, it is bound right away: what is written there goes into reports and Earnings like for any project.
   route('POST', '/api/clients/:id/months/:month/quote', 'manager', ({ me, params }) => db.tx(() => {
     const c = findClient(params.id);
     const m = month(params.month);
@@ -542,7 +543,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const people = new Map(seenBy(me).map((u) => [u.id, u]));
     const now = clientMonth(db, c.id, month(params.month), [...people.values()]);
     return {
-      ...now, sees_all: owner, can_add: atLeast(me, 'manager'),
+      ...now, client: { name: c.name, icon: c.icon }, sees_all: owner,
+      ...(owner ? { invoice: invoiceOf(projectMoney(db).filter((p) => p.client === c.id && p.month === params.month)), methods: usedMethods() } : {}), can_add: atLeast(me, 'manager'),
       projects: now.projects.map(({ money: cents, counts, budget: _, costs, ...p }) => ({
         ...p,
         people: p.people.map((x) => ({ ...x, can_edit: canEditReport(me, people.get(x.id)) && !x.paid })),
@@ -551,6 +553,16 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       })),
     };
   });
+
+  // The status and payment method of the whole invoice.
+  route('PUT', '/api/clients/:id/months/:month/money', 'owner', ({ params, body }) => db.tx(() => {
+    const c = findClient(params.id);
+    setInvoice(db, c.id, month(params.month), {
+      ...('status' in body ? { status: oneOf(body.status, ['unfinished', 'waiting', 'paid'], 'status') } : {}),
+      ...('method' in body ? { method: freeText(body.method, 'Payment method', 60).trim() } : {}),
+    });
+    return { ok: true };
+  }));
 
   // ---------- the link for a client ----------
   // Whoever has it can look without signing in. Turned off and on again it is another link.
@@ -1119,20 +1131,31 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const isEmptyQuote = ({ data }) => !data.budget && !data.lines.some((l) => l.hours) && !data.extras.some((x) => x.cents);
   // The calculation of a project, made when there is none. An empty one an owner opens is bound right away,
   // unless the project has numbers someone wrote by hand: those only change once the owner says so.
-  const quoteOf = (me, p) => {
-    let id = db.get('SELECT id FROM quotes WHERE project_id=?', p.id)?.id;
-    if (!id) id = Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at, project_id) VALUES (?,0,?,?,?,?)', p.name, JSON.stringify(emptyQuote()), me.id, new Date().toISOString(), p.id).lastInsertRowid);
+  // A client's project that is paid monthly has one for each month, m.
+  const quotesIn = (p, m) => db.all('SELECT * FROM quotes WHERE project_id=? ORDER BY id', p.id)
+    .filter((q) => ownMonth(db, { ...q, sent: q.sent && JSON.parse(q.sent) }, p) === m);
+  const quoteOf = (me, p, m = null) => {
+    const each = p.client_id && isMonthly(p.id) ? m ?? thisMonth() : '';
+    need(!each || (each >= p.start.slice(0, 7) && each <= p.end.slice(0, 7)), 400, `${p.name} does not run in that month.`);
+    let id = quotesIn(p, each)[0]?.id;
+    if (!id) id = Number(db.run('INSERT INTO quotes (name, preset, data, by_id, created_at, project_id, month) VALUES (?,0,?,?,?,?,?)', p.name, JSON.stringify(emptyQuote()), me.id, new Date().toISOString(), p.id, each).lastInsertRowid);
     const q = findQuote(id);
+    const row = each && projectMoney(db).find((x) => x.id === p.id && x.month === each);
     const has = (sql) => !!db.get(sql, p.id);
-    const byHand = !p.for_month && (p.budget > 0 || has('SELECT 1 FROM hours WHERE project_id=?') || has('SELECT 1 FROM costs WHERE project_id=?')
+    const byHand = row ? row.budget > 0 || row.people > 0 || row.extra > 0 : !p.for_month && (p.budget > 0 || has('SELECT 1 FROM hours WHERE project_id=?') || has('SELECT 1 FROM costs WHERE project_id=?')
       || has('SELECT 1 FROM report_lines WHERE project_id=? AND cents>0') || has('SELECT 1 FROM project_months WHERE project_id=? AND budget>0'));
     if (me.role === 'owner' && !q.sent && isEmptyQuote(q) && !byHand) send(db, q, p, thisMonth());
     return id;
   };
   const canDeleteQuote = (me, q) => me.role === 'owner' || q.by_id === me.id;
+  // Which invoice a calculation is a part of. inside: it is of a project, and not of the other work.
+  const inInvoice = (q, p) => {
+    const c = p.client_id && db.get("SELECT id, name, icon FROM live_pages WHERE id=? AND kind='client'", p.client_id);
+    return c ? { client_id: c.id, client: c.name, for_month: p.for_month || ownMonth(db, q, p) || p.end.slice(0, 7), inside: !p.for_month } : {};
+  };
   const quoteCard = (me, id) => {
     const found = findQuote(id);
-    const { by_id: _, project_id: __, sent, ...q } = found;
+    const { by_id: _, project_id: __, month: _m, sent, ...q } = found;
     const p = quoteProject(found);
     const owner = me.role === 'owner';
     const { sells } = quoteDefaults();
@@ -1143,7 +1166,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return {
       ...q, can_delete: canDeleteQuote(me, found), markets: coefs(quoteDefaults()),
       data: owner ? q.data : { ...open, lines: q.data.lines.map(hidden) },
-      project: p && { id: p.id, name: p.name, icon: p.icon, ...(p.for_month && p.client_id ? { client_id: p.client_id, for_month: p.for_month } : {}), ...(plan ? { month: plan.month, on: !!sent, changes: hasChanges(plan), paid: plan.paid } : {}) },
+      project: p && { id: p.id, name: p.name, icon: p.icon, ...inInvoice(found, p), ...(plan ? { month: plan.month, on: !!sent, changes: hasChanges(plan), paid: plan.paid } : {}) },
       people: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map((u) => ({
         id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? null, ...(owner ? { rate: rateNow(u.id), owner: u.role === 'owner' } : { auto: marginPrice(rateNow(u.id), q.data) }),
       })),
@@ -1245,18 +1268,19 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     if (me.role === 'owner') send(db, findQuote(q.id), findProject(id), thisMonth());
     return { project: id };
   }));
-  route('POST', '/api/projects/:id/quote', 'manager', ({ me, params }) => db.tx(() => ({ id: quoteOf(me, findProject(topProjectId(params.id))) })));
+  route('POST', '/api/projects/:id/quote', 'manager', ({ me, params, body }) => db.tx(() => ({ id: quoteOf(me, findProject(topProjectId(params.id)), body.month === undefined ? null : month(body.month)) })));
   const projectFor = (q, id) => {
     need(!q.preset, 400, 'Start a calculation from this preset first.');
     const p = findProject(topProjectId(id));
-    const other = db.get('SELECT name FROM quotes WHERE project_id=? AND id<>?', p.id, q.id);
+    const other = quotesIn(p, ownMonth(db, q.project_id === p.id ? q : { ...q, month: '', sent: null }, p)).find((x) => x.id !== q.id);
     need(!other, 409, `${p.name} already has a calculation: ${other?.name}.`);
     return p;
   };
   // What choosing this project would change.
   route('GET', '/api/quotes/:id/link/:project', 'owner', ({ params }) => {
     const q = findQuote(params.id);
-    const { month, hours, costs, budget, tax, paid } = planSend(db, q, projectFor(q, params.project), thisMonth());
+    const p = projectFor(q, params.project);
+    const { month, hours, costs, budget, tax, paid } = planSend(db, q.project_id === p.id ? q : { ...q, month: '' }, p, thisMonth());
     return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to, pay }) => ({ name, from, to, pay })), costs, budget: budget && !budget.same ? budget : null, tax: tax?.percent ? tax : null, paid };
   });
   // Choose its project, or none. With bind, which only owners can, its numbers go there and follow from then on.
@@ -1269,7 +1293,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       takeBack(db, q.sent);
       db.run('UPDATE quotes SET sent=NULL WHERE id=?', q.id);
     }
-    db.run('UPDATE quotes SET project_id=?, name=?, rev=rev+1 WHERE id=?', p?.id ?? null, p && q.name === 'Untitled' ? p.name : q.name, q.id);
+    db.run("UPDATE quotes SET month=CASE WHEN project_id IS ? THEN month ELSE '' END, project_id=?, name=?, rev=rev+1 WHERE id=?", p?.id ?? null, p?.id ?? null, p && q.name === 'Untitled' ? p.name : q.name, q.id);
     if (p && body.bind) send(db, findQuote(q.id), p, thisMonth());
     return quoteCard(me, q.id);
   }));
@@ -1292,6 +1316,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const old = db.get('SELECT method, status, monthly FROM project_money WHERE project_id=?', p.id) || { method: '', status: 'unfinished', monthly: 0 };
     need(!('monthly' in body) || typeof body.monthly === 'boolean', 400, 'Choose one time or monthly.');
     const monthly = 'monthly' in body ? Number(body.monthly) : old.monthly;
+    need(monthly || !old.monthly || db.get('SELECT COUNT(*) AS n FROM quotes WHERE project_id=?', p.id).n < 2, 409, `${p.name} has calculations for more than one month. Delete the ones you don’t need first.`);
     const method = 'method' in body ? freeText(body.method, 'Payment method', 60).trim() : old.method;
     const status = 'status' in body ? oneOf(body.status, ['unfinished', 'waiting', 'paid'], 'status') : old.status;
     if (monthly && 'status' in body) {
@@ -1326,7 +1351,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       running: db.all(`SELECT id, name, icon, end FROM live_projects WHERE parent_id IS NULL AND start<=? AND end>?
         AND id NOT IN (SELECT project_id FROM project_money WHERE monthly=1) ORDER BY end, id`,
         `${params.period}-31`, `${params.period}-31`),
-      methods: db.all("SELECT DISTINCT method FROM project_money WHERE method<>'' ORDER BY method COLLATE NOCASE").map((r) => r.method),
+      methods: usedMethods(),
       comments: db.all(`SELECT c.id, c.user_id, c.text, c.created_at, u.name AS user_name FROM earning_comments c
         JOIN users u ON u.id=c.user_id WHERE c.month=? ORDER BY c.id`, params.period),
     };

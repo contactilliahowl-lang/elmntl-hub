@@ -3,14 +3,15 @@ import { addDays, api, attempt, dialog, field, h, money, monthName, num, numberI
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
+import { invoiceHash } from './invoice.js';
 import { fitBudget, followBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice, settleQuote } from './quote.js';
 
-export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0], /^20\d{2}-\d{2}$/.test(args[1] || '') ? args[1] : null) : showList(box, me));
+export const showCalculator = (box, { me, args, inClient }) => (args[0] ? showOne(box, me, args[0], inClient, /^20\d{2}-\d{2}$/.test(args[1] || '') ? args[1] : null) : showList(box, me));
 
 // From a month in Earnings to the calculation of a project there. The address keeps the month, for the way back.
 export async function openFromEarnings(p, month) {
   const made = await attempt(() => api('POST', `/projects/${p.id}/quote`));
-  if (made) location.hash = p.client ? `#/client/${p.client}/calculation/${made.id}/${month}` : `#/calculator/${made.id}/${month}`;
+  if (made) location.hash = `#/calculator/${made.id}/${month}`;
 }
 const open = (id) => { location.hash = `#/calculator/${id}`; };
 const start = (from) => attempt(async () => open((await api('POST', '/quotes', from ? { from } : {})).id));
@@ -75,7 +76,7 @@ function editDefaults({ defaults: now, people }, done) {
 }
 
 // ---------- one calculation ----------
-async function showOne(box, me, id, earned) {
+async function showOne(box, me, id, inClient, earned) {
   let q;
   let saving = 0;
   let saves = 0; // how many there were, to notice one that happened during a load
@@ -86,13 +87,10 @@ async function showOne(box, me, id, earned) {
     const fresh = await api('GET', `/quotes/${id}`);
     if (!saving && before === saves) { q = fresh; draw(); }
   };
-  // A client's month belongs to that client: it goes back there, and its project can't be changed.
-  const client = () => (q.project?.for_month ? q.project.client_id : null);
-  const back = () => (earned && owner ? `#/earnings/${earned}` : client() ? `#/client/${client()}/reports` : '#/calculator');
-  const openReport = async () => {
-    const made = await attempt(() => api('POST', `/clients/${client()}/months`, { month: q.project.for_month }));
-    if (made) location.hash = `#/client/${client()}/reports/${made.id}`;
-  };
+  // client: the other work in a client's month, which has no project to show or change. inside: a project in that month's invoice, opened from there.
+  const client = () => (q.project?.for_month && !q.project.inside ? q.project.client_id : null);
+  const inside = () => !!inClient && !!q.project?.inside;
+  const back = () => (earned && owner ? `#/earnings/${earned}` : client() || inside() ? invoiceHash(q.project.client_id, q.project.for_month) : '#/calculator');
   // For a moment after new numbers went into reports, the text about them is green.
   let green = 0;
   const sentText = () => `${green ? 'Updated in' : 'Its numbers are in'} reports and Earnings, ${monthName(q.project.month)}.`;
@@ -508,10 +506,10 @@ async function showOne(box, me, id, earned) {
     };
 
     swap(box,
-      h('a', { class: 'link quote-back', href: back() }, earned && owner ? `‹ Earnings, ${monthName(earned)}` : client() ? '‹ Monthly reports' : '‹ Calculator'),
+      h('a', { class: 'link quote-back', href: back() }, earned && owner ? `‹ Earnings, ${monthName(earned)}` : client() || inside() ? `‹ ${q.project.client} - ${monthName(q.project.for_month)}` : '‹ Calculator'),
       h('div', { class: 'report-head' },
-        client() ? h('h1', { class: 'quote-month' }, pageIcon(q.project.icon), h('span', {}, q.name)) : h('h1', {}, nameCell()),
-        client() ? h('button', { class: 'btn quote-link', onclick: openReport }, icon('note'), 'Report') : !q.preset && h('button', { class: 'btn quote-link', 'aria-label': 'Project of this calculation', onclick: chooseProject }, q.project ? [pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)] : 'Choose a project'),
+        client() || inside() ? h('h1', { class: 'quote-month' }, client() ? icon('list') : pageIcon(q.project.icon), h('span', { class: 'cut' }, client() ? 'Other work' : q.project.name), h('span', { class: 'muted quote-when' }, monthName(q.project.for_month))) : h('h1', {}, nameCell()),
+        !client() && !inside() && !q.preset && h('button', { class: 'btn quote-link', 'aria-label': 'Project of this calculation', onclick: chooseProject }, q.project ? [pageIcon(q.project.icon), h('span', { class: 'cut' }, q.project.name)] : 'Choose a project'),
         q.preset && h('button', { class: 'btn', onclick: async () => { await queue; start(q.id); } }, 'Use this preset'),
         h('button', { class: 'tool', 'aria-label': 'More', title: 'More', onclick: more }, icon('more'))),
       q.preset && h('p', { class: 'muted' }, 'This is a preset. Changes here count for new calculations only.'),

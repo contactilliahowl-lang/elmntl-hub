@@ -948,6 +948,20 @@ table.tasks.sized { min-width: 0; }
 .quote-link { display: flex; align-items: center; gap: 7px; max-width: min(260px, 42vw); }
 .quote-find { width: 100%; margin-bottom: 4px; }
 .quote-plan { display: grid; gap: 2px; }
+.quote-when { flex: none; font-weight: 400; }
+/* A client's month as an invoice */
+.invoice-props { margin: 4px 0 18px; }
+.invoice-props .prop-label { width: 140px; }
+.hub-table.invoice th:first-child { width: auto; }
+.hub-table.invoice.paid th:first-child { width: 36%; }
+.hub-table.invoice .month-name { font-weight: 500; }
+.hub-table.invoice .later { color: var(--muted); }
+.hub-table.invoice .later .month-name { color: inherit; font-weight: 400; }
+.hub-table .invoice-total td { height: 44px; border-top: 1px solid var(--line); font-size: 15px; font-weight: 500; }
+.invoice-name { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -8px; }
+.invoice-name .task-name { min-width: 0; }
+.earn .inside td:first-child { padding-left: 34px; }
+.earn .inside .task-name { font-weight: 400; }
 .quote-back { display: inline-block; margin-bottom: 10px; color: var(--muted); }
 .report-head h1 > input { width: 100%; height: 38px; margin-left: -8px; padding: 0 8px; border-color: transparent; background: none; font-size: 26px; font-weight: 500; }
 .report-head h1 > input:hover { background: #ffffff0a; }
@@ -1129,6 +1143,7 @@ dialog > * + * { margin-top: 12px; }
   .client-side { display: contents; }
   .hub-table th:first-child, .hub-table.reports th:first-child { width: auto; }
   .hub-table.reports td:first-child { max-width: none; }
+  .hub-table.invoice td:first-child { min-width: 150px; }
   .cover { height: 120px; }
   .cover-tool, .inline .add-icon, .inline .text-tool { opacity: 1; }
   .crumbs { overflow: hidden; }

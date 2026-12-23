@@ -119,7 +119,7 @@ function monthsBetween(start, end) {
 
 // What every project brings in and costs, by month. Paid once: all of it in the month the project ends.
 // Paid monthly: its budget in every month it runs, with what was spent in that month.
-function projectMoney(db) {
+export function projectMoney(db) {
   const spent = { people: new Map(), extra: new Map() };
   const add = (kind, id, month, cents) => {
     if (!spent[kind].has(id)) spent[kind].set(id, []);
@@ -141,10 +141,11 @@ function projectMoney(db) {
   const byMonth = Map.groupBy(db.all('SELECT * FROM project_months ORDER BY month'), (r) => r.project_id);
 
   const out = [];
-  const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, p.for_month, p.client_id, COALESCE(m.method,'') AS method,
+  const projects = db.all(`SELECT p.id, p.name, p.icon, p.start, p.end, p.budget, p.for_month, c.id AS client, COALESCE(m.method,'') AS method,
     COALESCE(m.status,'unfinished') AS status, COALESCE(m.monthly,0) AS monthly, COALESCE(m.tax,0) AS percent
-    FROM live_projects p LEFT JOIN project_money m ON m.project_id=p.id WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
-  for (const { monthly, percent, for_month: forMonth, client_id: client, ...p } of projects) {
+    FROM live_projects p LEFT JOIN project_money m ON m.project_id=p.id LEFT JOIN live_pages c ON c.id=p.client_id AND c.kind='client'
+    WHERE p.parent_id IS NULL ORDER BY p.end DESC, p.id DESC`);
+  for (const { monthly, percent, for_month: forMonth, client, ...p } of projects) {
     const months = monthly ? monthsBetween(p.start, p.end) : [p.end.slice(0, 7)];
     const own = (monthly && byMonth.get(p.id)) || [];
     // Something spent before the project started or after it ended goes to its first or last month.
@@ -155,16 +156,36 @@ function projectMoney(db) {
     for (const month of months) {
       const [people, extra] = [sum('people', month), sum('extra', month)];
       const budget = own.findLast((r) => r.budget !== null && r.month <= month)?.budget ?? p.budget;
-      const status = monthly ? own.find((r) => r.month === month)?.status ?? 'unfinished' : p.status;
+      const here = own.find((r) => r.month === month);
+      const status = monthly ? here?.status ?? 'unfinished' : p.status;
+      const method = here?.method ?? p.method;
       if (forMonth && !budget && !people && !extra) continue; // nothing is calculated for this month yet
-      const tax = Math.round((Math.max(0, budget - extra) * percent) / 100); // extra costs only pass through, as in the calculator
-      out.push({ ...p, ...(forMonth ? { client } : {}), monthly: !!monthly, month, budget, status, people, tax, extra, profit: budget - people - tax - extra });
+      const tax = Math.round((Math.max(0, budget - extra) * (here?.tax ?? percent)) / 100); // extra costs only pass through, as in the calculator
+      out.push({ ...p, ...(client ? { client } : {}), ...(forMonth ? { other: true } : {}), monthly: !!monthly, month, budget, status, method, people, tax, extra, profit: budget - people - tax - extra });
     }
   }
   return out;
 }
 
 // ---------- a client, month by month ----------
+// Everything a client pays for in one month is one invoice. It has a status and a payment method, which are kept with each project in it,
+// so a project knows by itself that it is paid. Something new in a paid invoice is not paid yet.
+export function invoiceOf(rows) {
+  const counted = rows.some((p) => p.budget || p.people || p.extra) ? rows.filter((p) => p.budget || p.people || p.extra) : rows;
+  const [first, ...rest] = new Set(counted.map((p) => p.status));
+  return { status: first && !rest.length ? first : 'unfinished', method: counted.find((p) => p.method)?.method ?? '' };
+}
+export function setInvoice(db, client, month, { status, method }) {
+  for (const p of projectMoney(db).filter((x) => x.client === client && x.month === month)) {
+    if (p.monthly) {
+      db.run(`INSERT INTO project_months (project_id, month, status, method) VALUES (?,?,?,?)
+              ON CONFLICT (project_id, month) DO UPDATE SET status=excluded.status, method=excluded.method`, p.id, month, status ?? p.status, method ?? p.method);
+    } else {
+      db.run(`INSERT INTO project_money (project_id, status, method) VALUES (?,?,?)
+              ON CONFLICT (project_id) DO UPDATE SET status=excluded.status, method=excluded.method`, p.id, status ?? p.status, method ?? p.method);
+    }
+  }
+}
 const OWN = '(SELECT id FROM live_projects WHERE client_id=? AND parent_id IS NULL)';
 const sumBy = (list, key, value) => {
   const out = new Map();
@@ -239,6 +260,17 @@ export function setMonthlyBudget(db, project, month, cents) {
           ON CONFLICT (project_id, month) DO UPDATE SET budget=excluded.budget`, project.id, month, cents);
 }
 
+// What a client pays in this one month. The months after it stay as they are.
+export function setBudgetIn(db, project, month, cents) {
+  const [y, m] = month.split('-').map(Number);
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  const rows = db.all('SELECT month, budget FROM project_months WHERE project_id=? AND budget IS NOT NULL ORDER BY month', project.id);
+  const set = (at, n) => db.run(`INSERT INTO project_months (project_id, month, budget) VALUES (?,?,?)
+    ON CONFLICT (project_id, month) DO UPDATE SET budget=excluded.budget`, project.id, at, n);
+  if (!rows.some((r) => r.month === next)) set(next, rows.findLast((r) => r.month < next)?.budget ?? project.budget);
+  set(month, cents);
+}
+
 const studioCosts = (db) => db.all(`SELECT c.*, u.name AS user_name FROM costs c LEFT JOIN users u ON u.id=c.user_id
   WHERE c.cents>0 AND c.project_id IS NULL ORDER BY c.month DESC, c.id DESC`);
 
@@ -304,6 +336,11 @@ export function buildEarnings(db, period) {
   return {
     period,
     projects,
+    // (only for one month: a longer time has many invoices)
+    ...(period.length === 7 ? { invoices: [...Map.groupBy(projects.filter((p) => p.client), (p) => p.client)].map(([client, rows]) => ({
+      client, ...db.get('SELECT name, icon FROM live_pages WHERE id=?', client), ...invoiceOf(rows),
+      ...Object.fromEntries(['budget', 'people', 'tax', 'extra', 'profit'].map((key) => [key, sum(rows, key)])),
+    })) } : {}),
     studio,
     totals: {
       budget: sum(projects, 'budget'),

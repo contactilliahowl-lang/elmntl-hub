@@ -1,16 +1,15 @@
 import { api, attempt, dayNumber, fadeOut, fromDayNumber, h, money, monthName, parseNumber, shiftMonth, swap, thisMonth, toast, today } from './util.js';
 import { atMouse, closePop, icon, pageIcon, pop } from './pop.js';
+import { STATUSES, chooseMethod, methodPill, statusPill } from './paid.js';
+import { invoiceHash, lineMenu, openLine, openMonthReport } from './invoice.js';
 import { newProject, openCard } from './card.js';
+import { clientMark } from './client.js';
 import { openFromEarnings } from './calculator.js';
 import { createTalk } from './talk.js';
 import { chooseMonth, choosePill, moneyCell, showSide, sideLayout, sizable } from './months.js';
 
 const BALANCE_FROM = 2027; // the studio's balance adds up profits from this year on
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
-export const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
-export const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
-const METHODS = { Crypto: 'm-orange', FOP: 'm-purple', 'USD cash': 's-done', 'UAH cash': 's-done', PayPal: 's-in_progress' };
-const methodPill = (m) => h('span', { class: `pill plain ${METHODS[m] || 's-not_started'}` }, h('span', { class: 'cut' }, m));
 
 // Months on the left, the open month with its projects on the right.
 export async function showEarnings(box, { me, args }) {
@@ -19,6 +18,7 @@ export async function showEarnings(box, { me, args }) {
   let months = [];
   let e = null; // the open month
   let talk = null;
+  const unfolded = new Set(); // the invoices whose projects are shown
 
   const left = h('div', { class: 'report-list' });
   const right = h('aside', { class: 'report-side', hidden: true, 'aria-label': 'Month' });
@@ -79,18 +79,6 @@ export async function showEarnings(box, { me, args }) {
         h('span', { class: 'balance-sum' }, signed(months.filter((m) => m.month >= `${BALANCE_FROM}-01`).reduce((s, m) => s + m.profit, 0)))));
   }
 
-  function chooseMethod(ev, p) {
-    const save = (m) => { closePop(); if (m !== p.method) attempt(() => change('PUT', `/projects/${p.id}/money`, { method: m })); };
-    const list = [...new Set([...Object.keys(METHODS), ...e.methods])];
-    const typed = h('input', {
-      placeholder: 'Or type a new one', 'aria-label': 'New payment method', maxLength: 60,
-      onkeydown: (k) => { if (k.key === 'Enter' && typed.value.trim()) save(typed.value.trim()); },
-    });
-    pop(ev.currentTarget, () => [typed, h('div', { class: 'pop-list' }, list.map((m) => h('button', { class: 'pop-item', onclick: () => save(m) },
-      methodPill(m), h('span', { class: 'grow' }), m === p.method && icon('todo'))),
-    p.method && h('button', { class: 'pop-item muted', onclick: () => save('') }, 'Clear'))], { label: 'Payment method' });
-  }
-
   function projectCosts(p) {
     const shown = month;
     const list = h('div');
@@ -114,18 +102,14 @@ export async function showEarnings(box, { me, args }) {
     me, onChange: load, start: month === thisMonth() ? today() : `${month}-01`, end: fromDayNumber(dayNumber(`${shiftMonth(month, 1)}-01`) - 1),
   });
 
-  // A click opens the calculation, and the right button also offers the project.
-  const openReport = async (p) => {
-    const made = await attempt(() => api('POST', `/clients/${p.client}/months`, { month }));
-    if (made) location.hash = `#/client/${p.client}/reports/${made.id}`;
-  };
-  const menuOf = (p) => (ev) => {
-    if (ev.target.closest('input')) return; // a field keeps its own menu, to paste
+  // A click opens the calculation, and the right button also offers the project. A client's month opens as an invoice.
+  const calculate = (p) => (p.client ? openLine({ client: p.client, month, id: p.id, other: p.other, earned: month }) : openFromEarnings(p, month));
+  const menuOf = (p) => (ev) => lineMenu(ev, p.name, () => calculate(p), !p.other && (() => openCard(p.id, { me, onChange: load })));
+  const invoiceMenu = (x) => (ev) => {
     ev.preventDefault();
     const item = (picture, label, run) => h('button', { class: 'pop-item', onclick: () => { closePop(); run(); } }, icon(picture), label);
     pop(atMouse(ev), () => h('div', { class: 'pop-list' },
-      item('list', 'Open calculation', () => openFromEarnings(p, month)),
-      p.client ? item('note', 'View report', () => openReport(p)) : item('file', 'View project', () => openCard(p.id, { me, onChange: load }))), { label: p.name });
+      item('list', 'Open invoice', () => { location.hash = invoiceHash(x.client, month, true); }), item('note', 'View report', () => openMonthReport(x.client, month))), { label: x.name });
   };
 
   function drawMonth() {
@@ -140,7 +124,39 @@ export async function showEarnings(box, { me, args }) {
     talk.draw(e.comments, `earnings/${month}`);
     const total = (label, cents, note) => h('div', { class: 'peek-prop' }, h('span', { class: 'prop-label' }, label),
       h('div', { class: 'value' }, signed(cents), note && h('span', { class: 'muted small' }, note)));
-    const name = (p, tag) => h('button', { class: 'task-name', title: p.name, onclick: () => openFromEarnings(p, month) }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name), tag);
+    const name = (p, tag) => h('button', { class: 'task-name', title: p.name, onclick: () => calculate(p) }, p.client && p.other ? icon('list') : pageIcon(p.icon), h('span', { class: 'cut' }, p.client && p.other ? 'Other work' : p.name), tag);
+    const methodCell = (method, label, save) => h('td', {}, h('button', { class: 'pill-button', 'aria-label': `Payment method of ${label}`, onclick: (ev) => chooseMethod(ev.currentTarget, { now: method, used: e.methods, save: (m) => attempt(() => save(m)) }) },
+      method ? methodPill(method) : h('span', { class: 'empty-value' }, 'Empty')));
+    const statusCell = (status, label, save) => h('td', {}, h('button', {
+      class: 'pill-button', 'aria-label': `Status of ${label}`,
+      onclick: (ev) => choosePill(ev.currentTarget, { list: Object.keys(STATUSES), now: status, look: statusPill, label: 'Status', save }),
+    }, statusPill(status)));
+    const costCell = (x) => h('td', { class: 'num', title: x.tax ? `People ${money(x.people)}, taxes ${money(x.tax)}` : null }, money(x.people + x.tax));
+    // One project. Inside an invoice it has no status and method: those are the invoice's.
+    const projectRow = (p) => h('tr', { class: p.client ? 'inside' : '', oncontextmenu: menuOf(p) },
+      h('td', {}, name(p, p.monthly && !p.client && h('span', { class: 'pay-tag', title: 'The client pays every month. A new budget counts from this month on.' }, 'Monthly'))),
+      h('td', { class: 'num' }, moneyCell({
+        cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars${p.monthly ? ', from this month on' : ''}`,
+        save: (n) => change('PUT', `/projects/${p.id}/budget`, { budget: n, month }),
+      })),
+      costCell(p),
+      h('td', { class: 'num' }, h('button', { class: 'link strong', title: 'See and add extra costs', 'aria-label': `Extra costs of ${p.name}`, onclick: () => projectCosts(p) }, money(p.extra))),
+      h('td', { class: 'num strong' }, signed(p.profit)),
+      p.client ? h('td', { colSpan: 2 }) : [
+        methodCell(p.method, p.name, (method) => change('PUT', `/projects/${p.id}/money`, { method })),
+        statusCell(p.status, p.name, (status) => change('PUT', `/projects/${p.id}/money`, { status, month }))]);
+    const invoiceRows = (x) => {
+      const shown = unfolded.has(x.client);
+      const title = `${x.name} - ${monthName(month)}`;
+      const save = (body) => change('PUT', `/clients/${x.client}/months/${month}/money`, body);
+      return [h('tr', { class: 'invoice-row', oncontextmenu: invoiceMenu(x) },
+        h('td', {}, h('div', { class: 'invoice-name' },
+          h('button', { class: `tree-fold${shown ? ' on' : ''}`, 'aria-expanded': String(shown), 'aria-label': `Projects in ${title}`, onclick: () => { if (!unfolded.delete(x.client)) unfolded.add(x.client); drawMonth(); } }, icon('right')),
+          h('button', { class: 'task-name', title, onclick: () => { location.hash = invoiceHash(x.client, month, true); } }, clientMark({ ...x, id: x.client }), h('span', { class: 'cut' }, title)))),
+        h('td', { class: 'num' }, money(x.budget)), costCell(x), h('td', { class: 'num strong' }, money(x.extra)), h('td', { class: 'num strong' }, signed(x.profit)),
+        methodCell(x.method, title, (method) => save({ method })), statusCell(x.status, title, (status) => save({ status }))),
+      shown && e.projects.filter((p) => p.client === x.client).sort((a, b) => Number(!!a.other) - Number(!!b.other)).map(projectRow)];
+    };
 
     swap(right,
       h('div', { class: 'peek-top' },
@@ -164,23 +180,8 @@ export async function showEarnings(box, { me, args }) {
           h('thead', {}, h('tr', {}, h('th', {}, 'Project name'), h('th', { class: 'num' }, 'Budget'), h('th', { class: 'num' }, 'Cost'), h('th', { class: 'num' }, 'Extra costs'),
             h('th', { class: 'num' }, 'Profit'), h('th', {}, 'Payment method'), h('th', {}, 'Status'))),
           h('tbody', {},
-            e.projects.map((p) => h('tr', { oncontextmenu: menuOf(p) },
-              h('td', {}, name(p, p.monthly && h('span', { class: 'pay-tag', title: 'The client pays every month. A new budget counts from this month on.' }, 'Monthly'))),
-              h('td', { class: 'num' }, moneyCell({
-                cents: p.budget, key: `b${p.id}`, label: `Budget of ${p.name} in dollars${p.monthly ? ', from this month on' : ''}`,
-                save: (n) => change('PUT', `/projects/${p.id}/budget`, { budget: n, month }),
-              })),
-              h('td', { class: 'num', title: p.tax ? `People ${money(p.people)}, taxes ${money(p.tax)}` : null }, money(p.people + p.tax)),
-              h('td', { class: 'num' }, h('button', { class: 'link strong', title: 'See and add extra costs', 'aria-label': `Extra costs of ${p.name}`, onclick: () => projectCosts(p) }, money(p.extra))),
-              h('td', { class: 'num strong' }, signed(p.profit)),
-              h('td', {}, h('button', { class: 'pill-button', 'aria-label': `Payment method of ${p.name}`, onclick: (ev) => chooseMethod(ev, p) },
-                p.method ? methodPill(p.method) : h('span', { class: 'empty-value' }, 'Empty'))),
-              h('td', {}, h('button', {
-                class: 'pill-button', 'aria-label': `Status of ${p.name}`,
-                onclick: (ev) => choosePill(ev.currentTarget, {
-                  list: Object.keys(STATUSES), now: p.status, look: statusPill, label: 'Status', save: (s) => change('PUT', `/projects/${p.id}/money`, { status: s, month }),
-                }),
-              }, statusPill(p.status))))),
+            e.projects.filter((p) => !p.client).map(projectRow),
+            e.invoices.map(invoiceRows),
             e.running.map((p) => h('tr', { class: 'later', oncontextmenu: menuOf(p) }, h('td', {}, name(p)),
               h('td', { colSpan: 6, class: 'muted' }, 'Still running, counts in ',
                 h('button', { class: 'link', onclick: () => open(p.end.slice(0, 7)) }, monthName(p.end.slice(0, 7))))))),

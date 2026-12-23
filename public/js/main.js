@@ -241,7 +241,7 @@ async function start() {
       clientLinks.hidden = !c;
       studioLinks.hidden = !!c;
     }
-    for (const a of clientLinks.children) if (a.dataset.tab === (tab === 'calculation' ? 'reports' : tab ?? 'overview')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    for (const a of clientLinks.children) if (a.dataset.tab === (tab === 'calculation' || tab === 'invoice' ? 'reports' : tab ?? 'overview')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   };
   // The pages of the client, each with the ones inside it. Which ones are open is kept in this browser.
   const tree = h('div', { class: 'page-tree' });
@@ -311,6 +311,7 @@ async function start() {
     if (client) await attempt(() => loadPages(clientId));
     showInTree();
     const def = client ? { label: client.name, show: showClient } : PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
+    if (!client && def !== PAGES[key]) rest = []; // a page this person can't open: what followed its name means nothing on the timeline
     for (const a of [bell, ...links]) {
       if (PAGES[a.dataset.page] === def) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }

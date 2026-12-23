@@ -294,6 +294,74 @@ test('a project in Earnings opens its calculation, and numbers written by hand s
   // A manager opens one without binding it.
   assert.equal((await open(await project({ name: 'Opened by a manager', ...dates }), as.manager)).project.on, undefined);
 });
+test('a month of a client is one invoice, and every project in it has a price of its own each month', async () => {
+  const { id: c } = ok(await as.manager('POST', '/api/clients', { name: 'Invoiced' }));
+  const dates = { start: '2013-01-10', end: '2013-04-20', client_id: c };
+  const [app, site] = [await project({ name: 'App', ...dates }), await project({ name: 'Site', ...dates })];
+  for (const p of [app, site]) ok(await as.owner('PUT', `/api/projects/${p.id}/money`, { monthly: true }));
+  const film = await project({ name: 'Film', ...dates, end: '2013-02-20' });
+  const open = async (p, m, who = as.owner) => ok(await who('GET', `/api/quotes/${ok(await who('POST', `/api/projects/${p.id}/quote`, { month: m })).id}`));
+  const write = async (q, hours, tax = 0) => ok(await as.owner('PUT', `/api/quotes/${q.id}`, { rev: q.rev, name: q.name, data: { ...q.data, tax, lines: [{ user_id: ids.mia, hours, sell: 5000, rate: 2000 }] } }));
+  const earned = async (m) => ok(await as.owner('GET', `/api/earnings/${m}`));
+  const invoice = async (m) => (await earned(m)).invoices.find((x) => x.client === c);
+  const row = async (p, m) => (await earned(m)).projects.find((x) => x.id === p.id);
+  assert.equal((await as.mia('POST', `/api/projects/${app.id}/quote`, { month: '2013-02' })).status, 403);
+  assert.equal((await as.owner('POST', `/api/projects/${app.id}/quote`, { month: '2013-05' })).status, 400); // it doesn't run then
+
+  // Two months of one project are two calculations, and neither changes the other.
+  const feb = await open(app, '2013-02');
+  assert.deepEqual([feb.project.on, feb.project.month, feb.project.for_month, feb.project.client, feb.project.inside, (await open(app, '2013-02')).id], [true, '2013-02', '2013-02', 'Invoiced', true, feb.id]);
+  await write(feb, 1000, 10);
+  const mar = await open(app, '2013-03');
+  assert.notEqual(mar.id, feb.id);
+  assert.deepEqual([mar.project.on, mar.data.lines, (await row(app, '2013-03')).budget, (await row(app, '2013-01')).budget], [true, [], 0, 0]);
+  await write(mar, 200, 0);
+  let x = await row(app, '2013-02');
+  assert.deepEqual([x.budget, x.people, x.tax, x.profit], [50000, 20000, 5000, 25000]);
+  x = await row(app, '2013-03');
+  assert.deepEqual([x.budget, x.people, x.tax, (await row(app, '2013-04')).budget], [10000, 4000, 0, 0]);
+  await write(ok(await as.owner('GET', `/api/quotes/${feb.id}`)), 1100, 10);
+  assert.deepEqual([(await row(app, '2013-02')).budget, (await row(app, '2013-03')).budget], [55000, 10000]);
+  const hours = async (m) => ok(await as.owner('GET', `/api/reports/${ids.mia}/${m}`)).rows.filter((r) => ['App', 'Site', 'Film'].includes(r.name)).map((r) => [r.name, r.hours]);
+  assert.deepEqual([await hours('2013-02'), await hours('2013-03')], [[['App', 11]], [['App', 2]]]);
+
+  // The invoice adds up its projects and the other work.
+  await write(await open(site, '2013-02'), 100);
+  await write(await open(film, '2013-02'), 300);
+  await write(ok(await as.owner('GET', `/api/quotes/${ok(await as.owner('POST', `/api/clients/${c}/months/2013-02/quote`)).id}`)), 400);
+  const whole = await earned('2013-02');
+  x = await invoice('2013-02');
+  assert.deepEqual([x.name, x.budget, x.people, x.tax, x.profit, x.status], ['Invoiced', 95000, 38000, 5500, 51500, 'unfinished']);
+  assert.equal(whole.totals.budget, whole.projects.reduce((s, p) => s + p.budget, 0)); // nothing is counted twice
+  assert.deepEqual(whole.projects.filter((p) => p.client === c).map((p) => !!p.other).sort(), [false, false, false, true]);
+  const seen = ok(await as.owner('GET', `/api/clients/${c}/months/2013-02`));
+  assert.deepEqual([seen.projects.reduce((s, p) => s + p.money.budget, 0), seen.invoice.status], [95000, 'unfinished']);
+  assert.ok(!/"invoice"|"methods"|95000/.test(JSON.stringify(ok(await as.manager('GET', `/api/clients/${c}/months/2013-02`)))));
+
+  // One status and method for the whole invoice, only in that month. What is paid stays as it is.
+  assert.equal((await as.manager('PUT', `/api/clients/${c}/months/2013-02/money`, { status: 'paid' })).status, 403);
+  ok(await as.owner('PUT', `/api/clients/${c}/months/2013-02/money`, { status: 'paid', method: 'FOP' }));
+  assert.deepEqual([(await invoice('2013-02')).status, (await invoice('2013-02')).method, (await invoice('2013-03')).status, (await invoice('2013-03')).method], ['paid', 'FOP', 'unfinished', '']);
+  await write(ok(await as.owner('GET', `/api/quotes/${feb.id}`)), 5000, 10);
+  assert.equal((await row(app, '2013-02')).budget, 55000);
+  ok(await as.owner('PUT', `/api/clients/${c}/months/2013-02/money`, { status: 'unfinished' }));
+
+  // Deleting the numbers of one month leaves the others, and it can't become paid once while it has several.
+  assert.equal((await as.owner('PUT', `/api/projects/${app.id}/money`, { monthly: false })).status, 409);
+  ok(await as.owner('POST', `/api/quotes/${feb.id}/clear`));
+  x = await row(app, '2013-02');
+  assert.deepEqual([x.budget, x.people, x.tax, (await row(app, '2013-03')).budget], [0, 0, 0, 10000]);
+
+  // A budget someone typed stays until the calculation is bound.
+  ok(await as.owner('PUT', `/api/projects/${site.id}/budget`, { budget: 700, month: '2013-04' }));
+  const april = await open(site, '2013-04');
+  assert.equal(april.project.on, false);
+  await write(april, 100);
+  assert.equal((await row(site, '2013-04')).budget, 70000);
+  ok(await as.owner('PUT', `/api/clients/${c}/months/2013-02/money`, { method: '' }));
+  ok(await as.manager('DELETE', `/api/projects/${c}`));
+  ok(await as.owner('DELETE', `/api/trash/${c}`));
+});
 test('a month of a client is calculated like a project, and is in no list of projects', async () => {
   const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Calculated' }));
   const [m, at] = ['2015-02', `/api/clients/${id}/months/2015-02`];
