@@ -127,7 +127,9 @@ async function showOne(box, me, id) {
     return now.length || hoursOf(leadId()) || !picked ? now : picked.filter((uid) => uid !== leadId());
   };
   const before = []; // budget, lead and hours before each roll or reset, to go back
-  const remember = () => before.push({ budget: q.data.budget ?? null, lead: q.data.lead ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, l.hours])) });
+  const remember = () => before.push({ budget: q.data.budget ?? null, lead: q.data.lead ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, { hours: l.hours, fixed: l.fixed }])) });
+  // Hours someone typed while there is a client budget. The cube leaves them, until they are cleared.
+  const isFixed = (uid) => !!q.data.budget && q.data.lines.some((l) => l.user_id === uid && l.fixed && l.hours);
   const between = (from, to, at = Math.random()) => from + at * (to - from);
   // roll: another mix. Otherwise helpers keep their share of the hours, or start in the middle of what is usual.
   const fit = async (budget, { lead = leadId(), helpers = helperIds(), roll = false } = {}) => {
@@ -136,9 +138,11 @@ async function showOne(box, me, id) {
       helpers = q.people.filter((u) => u.active && u.id !== lead).sort((a, b) => sellPrice(newLine(a), q.data) - sellPrice(newLine(b), q.data)).slice(0, 2).map((u) => u.id);
     }
     const ids = [lead, ...helpers];
+    const typed = ids.filter(isFixed);
+    if (roll && typed.length === ids.length) { toast('You typed all of these hours yourself, so the cube has nothing to change.'); return null; }
     const old = ids.map(hoursOf);
     const work = ids.reduce((s, uid, i) => s + old[i] * sellPrice(line(uid), q.data), 0) / 100;
-    const fitted = (wished) => fitBudget(q.data, budget, sellPrice(line(lead), q.data), helpers.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), hours: wished(n) })));
+    const fitted = (wished) => fitBudget(q.data, budget, sellPrice(line(lead), q.data), helpers.map((uid, n) => ({ sell: sellPrice(line(uid), q.data), ...(isFixed(uid) ? { hours: hoursOf(uid) / 100, fixed: true } : { hours: wished(n) }) })), isFixed(lead) ? hoursOf(lead) / 100 : null);
     // When the usual hours are too many for this budget: somewhat fewer than the most that fits, so the lead still does most.
     const most = fitted(() => HELPER_HOURS[0])?.slice(1).map((n) => n / 100);
     const small = most?.some((n) => n < HELPER_HOURS[0]);
@@ -149,12 +153,15 @@ async function showOne(box, me, id) {
       hours = fitted(wish);
       if (hours?.some((n, k) => n !== old[k])) break;
     }
-    if (!hours) { toast('That budget is too small for one hour of everyone.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
+    if (!hours) {
+      toast(typed.length ? 'The hours you typed leave nothing in this budget for the others.' : 'That budget is too small for one hour of everyone.', 'error');
+      return act((d) => Object.assign(d, { budget, lead }));
+    }
     remember();
     picked = helpers;
     return act((d) => {
       Object.assign(d, { budget, lead });
-      for (const l of d.lines) l.hours = 0;
+      for (const l of d.lines) { l.hours = 0; l.fixed = typed.includes(l.user_id); }
       ids.forEach((uid, i) => {
         let l = d.lines.find((x) => x.user_id === uid);
         if (!l) d.lines.push(l = newLine(person(uid)));
@@ -168,7 +175,7 @@ async function showOne(box, me, id) {
     picked = helpers;
     return act((d) => {
       Object.assign(d, { budget, lead });
-      for (const l of d.lines) l.hours = hours.get(l.user_id) ?? 0;
+      for (const l of d.lines) Object.assign(l, { hours: 0, fixed: false }, hours.get(l.user_id));
     });
   };
   // Prices, settings and extra costs stay.
@@ -178,7 +185,7 @@ async function showOne(box, me, id) {
     picked = null;
     return act((d) => {
       Object.assign(d, { budget: null, lead: null });
-      for (const l of d.lines) l.hours = 0;
+      for (const l of d.lines) Object.assign(l, { hours: 0, fixed: false });
     });
   };
   const chooseHelper = (uid) => {
@@ -188,7 +195,7 @@ async function showOne(box, me, id) {
     picked = helpers;
     return draw();
   };
-  const chooseLead = (uid) => (goal() ? fit(goal(), { lead: uid, helpers: helperIds().filter((x) => x !== uid) }) : act((d) => { d.lead = uid; }));
+  const chooseLead = (uid) => (goal() ? fit(goal(), { lead: uid, helpers: [...helperIds(), ...[leadId()].filter(isFixed)].filter((x) => x !== uid) }) : act((d) => { d.lead = uid; }));
 
   function budgetBox(t) {
     const { budget } = q.data; // the most the client pays, whatever the hours come to
@@ -198,7 +205,7 @@ async function showOne(box, me, id) {
     return h('div', { class: 'quote-budget' },
       h('div', { class: 'quote-budget-row' },
         h('label', { class: 'quote-goal' }, h('span', { class: 'muted small' }, 'Client budget'),
-          moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100)) : save((d) => { d.budget = null; })) })),
+          moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100)) : save((d) => { d.budget = null; for (const l of d.lines) l.fixed = false; })) })),
         h('div', {}, h('div', { class: 'muted small' }, 'Most of the work'),
           h('button', { class: 'btn', 'aria-label': 'Who does most of the work', onclick: (e) => choosePill(e.currentTarget, {
             list: q.people.filter((u) => u.active || u.id === lead).map((u) => u.id), now: lead, label: 'Most of the work', look: (uid) => person(uid).name, save: chooseLead,
@@ -214,7 +221,7 @@ async function showOne(box, me, id) {
           onclick: () => { if (goal()) fit(goal(), { roll: true }); else { toast('Type the client budget first.'); box.querySelector('[data-key="budget"]')?.focus(); } },
         }, icon('dice'))),
       h('div', { class: `small ${over > 0 ? 'danger-text' : 'muted'}` }, !budget ? 'Type what the client can pay and it fills in the hours. The cube gives another mix.'
-        : over > 0 ? `These hours cost ${money(over)} more than the client can pay.` : over ? `${money(-over)} under the budget.` : 'Exactly the budget.'));
+        : over > 0 ? `These hours cost ${money(over)} more than the client can pay.` : !t.hours ? 'No hours yet. The cube fills them in, or type them yourself.' : over ? `These hours come to ${money(t.full)}. The other ${money(-over)} stays with the studio.` : 'Exactly the budget.'));
   }
 
   const addExtra = async () => {
@@ -394,12 +401,27 @@ async function showOne(box, me, id) {
       list: Object.keys(q.markets), now: d.market, label: 'Client from', look: (m) => `${m} × ${num(q.markets[m])}`,
       save: (m) => save((now) => { now.market = m; now.coef = q.markets[m]; }),
     });
+    const hoursCell = (u, l) => {
+      const locked = isFixed(u.id);
+      // Clearing typed hours only gives them back to the cube. The number stays until it rolls, and so does the helper.
+      const write = (n) => setLine(u, (x) => {
+        if (n || !locked) x.hours = Math.round(n * 100);
+        x.fixed = !!(q.data.budget && n);
+      });
+      const input = numberInput({ value: l.hours / 100, key: `h${u.id}`, label: `Hours of ${u.name}`, save: write });
+      let typed = false;
+      input.addEventListener('input', () => { typed = true; });
+      // Typing the number that is already there keeps it from the cube too.
+      input.addEventListener('blur', () => { if (typed && !locked && d.budget && l.hours && parseNumber(input.value) * 100 === l.hours) { typed = false; attempt(() => write(l.hours / 100)); } });
+      if (locked) { input.classList.add('typed'); input.title = 'You typed this, so the cube leaves it. Clear it to give it back to the cube.'; }
+      return cell(input);
+    };
     const teamRow = (u) => {
       const l = d.lines.find((x) => x.user_id === u.id) ?? newLine(u);
       const loses = paid && l.hours > 0 && sellPrice(l, d) < l.rate;
       return h('tr', {},
         h('td', {}, h('div', { class: 'cut' }, u.name)),
-        cell(numberInput({ value: l.hours / 100, key: `h${u.id}`, label: `Hours of ${u.name}`, save: (n) => setLine(u, (x) => { x.hours = Math.round(n * 100); }) })),
+        hoursCell(u, l),
         paid && soft(moneyCell({ cents: l.rate, key: `r${u.id}`, label: `Studio price of ${u.name}`, save: (n) => setLine(u, (x) => { x.rate = Math.round(n * 100) || u.rate; }) })),
         priced && soft(moneyCell({ cents: sellPrice(l, d), key: `s${u.id}`, label: `Sell price of ${u.name}`, save: (n) => setLine(u, (x) => { x.sell = n ? (n * 100) / q.data.coef : u.sell; }) })),
         paid && (t.rest?.user_id === u.id ? h('td', { class: 'num', title: `What is left of the budget. Usually ${money(lineCost(l))}.` }, money(t.rest.cents)) : cell(money(lineCost(l)))),
@@ -453,7 +475,7 @@ async function showOne(box, me, id) {
             !owner ? h('p', { class: 'muted small' }, 'An owner can bind its numbers to this project.')
               : !q.project.on ? h('button', { class: 'btn primary', onclick: () => attempt(() => askLink(q.project)) }, 'Bind calculations to this project')
                 : q.project.changes ? h('button', { class: 'btn', onclick: () => attempt(() => askLink(q.project)) }, 'Put the changes in reports')
-                  : h('p', { class: `muted small quote-sent${t.hours && green ? ' good' : ''}`, role: 'status' }, t.hours ? sentText() : 'It is bound. Reports and Earnings change once someone has hours here.'),
+                  : h('p', { class: `muted small quote-sent${(t.hours || d.budget) && green ? ' good' : ''}`, role: 'status' }, t.hours || d.budget ? sentText() : 'It is bound. Reports and Earnings change once someone has hours here.'),
             owner && q.project.on && q.project.paid.length > 0 && h('p', { class: 'muted small' }, `Already paid, so it stays as it is: ${q.project.paid.join(', ')}.`),
           ] : h('button', { class: 'btn primary', onclick: createProject }, 'Create project'))));
   }

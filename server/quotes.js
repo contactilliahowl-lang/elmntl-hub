@@ -37,7 +37,7 @@ export function cleanQuote(d) {
   const [budget, lead] = [d.budget ?? null, d.lead ?? null];
   if ((budget !== null && !whole(budget, 10_000_000_000)) || (lead !== null && !whole(lead, 1e9))) return null;
   return {
-    lines: d.lines.map((l) => ({ user_id: l.user_id, hours: l.hours, sell: l.sell, rate: l.rate })),
+    lines: d.lines.map((l) => ({ user_id: l.user_id, hours: l.hours, sell: l.sell, rate: l.rate, ...(l.fixed ? { fixed: true } : {}) })), // fixed: typed by someone, so the cube leaves it
     extras: d.extras.map((x) => ({ name: x.name.trim(), cents: x.cents })),
     ...Object.fromEntries(Object.keys(LIMITS).map((k) => [k, Math.round(d[k] * 100) / 100])),
     hour: d.hour, market: d.market, coef: d.coef, rush_on: d.rush_on, budget, lead,

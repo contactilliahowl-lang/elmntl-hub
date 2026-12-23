@@ -32,12 +32,13 @@ export function planSend(db, q, p, now) {
   const sent = last?.month === month ? last : { hours: {}, extras: [], price: null, tax: null };
   const next = { project_id: p.id, month, hours: { ...sent.hours }, extras: sent.extras, price: sent.price, tax: sent.tax ?? null };
   const out = { month, hours: [], costs: null, budget: null, tax: null, paid: [], next };
-  // Without anyone's hours it is empty or was just reset. That never clears a report.
-  if (!q.data.lines.some((l) => l.hours)) return out;
+  // Without anyone's hours it is empty or was just reset. That never clears a report. A client's budget counts also before there are hours.
+  const worked = q.data.lines.some((l) => l.hours);
+  if (!worked && !q.data.budget) return out;
 
   const { price, tax, rest } = settleQuote(q.data, ownerIds(db));
   const lines = new Map(q.data.lines.map((l) => [l.user_id, l]));
-  for (const uid of new Set([...lines.keys(), ...Object.keys(sent.hours).map(Number)])) {
+  for (const uid of worked ? new Set([...lines.keys(), ...Object.keys(sent.hours).map(Number)]) : []) {
     const was = sent.hours[uid];
     const { hours, rate } = lines.get(uid) ?? { hours: 0, rate: was.rate };
     const pay = hours && rest?.user_id === uid ? rest.cents : null;

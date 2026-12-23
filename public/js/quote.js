@@ -9,7 +9,7 @@ export function priceQuote(d) {
   const rush = d.rush_on ? part(work, d.rush) : 0;
   const extra = total(d.extras, (x) => x.cents);
   const full = work + rush + extra; // what it should cost
-  const price = d.budget ? Math.min(full, d.budget) : full; // a client never pays more than their budget
+  const price = d.budget || full; // a budget someone typed is what the client pays, whatever the hours come to
   const own = price - extra; // extra costs only pass through: they change neither the taxes nor what the studio keeps
   const tax = part(Math.max(0, own), d.tax);
   const keep = own - people - tax;
@@ -43,28 +43,31 @@ export function settleQuote(d, owners) {
 export const HELPER_HOURS = [9, 20];
 // Hours for a client's budget: as close to it as whole hours get, and never above it. Prices are what an hour costs the client.
 // helpers: { sell, hours }, with the hours wished for each. The one who does most of the work gets the rest.
+// Hours that someone typed stay: those of a helper with fixed, and leadHours for the one who does most.
 // A small budget gives helpers fewer hours than wished, so that nobody has more than the one who does most.
 // Null when it doesn't even pay for one hour of everyone.
-export function fitBudget(d, budget, leadSell, helpers) {
+export function fitBudget(d, budget, leadSell, helpers, leadHours = null) {
   const [least, most] = HELPER_HOURS;
   const extra = d.extras.reduce((s, x) => s + x.cents, 0);
   const room = (budget - extra) / (1 + (d.rush_on ? d.rush / 100 : 0));
   const within = (n, low = 1) => Math.min(most, Math.max(low, Math.round(n)));
   const rest = (hours) => room - hours.reduce((s, n, i) => s + n * helpers[i].sell, 0);
-  const own = (hours) => Math.floor(rest(hours) / leadSell);
-  const fits = (hours) => own(hours) >= Math.max(1, ...hours);
-  const wish = helpers.map((p) => within(p.hours));
+  const own = (hours) => leadHours ?? Math.floor(rest(hours) / leadSell);
+  const over = (hours) => rest(hours) - own(hours) * leadSell;
+  const free = helpers.flatMap((p, i) => (p.fixed ? [] : [i]));
+  const fits = (hours) => (leadHours === null ? own(hours) >= Math.max(1, ...free.map((i) => hours[i])) : over(hours) >= 0);
+  const wish = helpers.map((p) => (p.fixed ? p.hours : within(p.hours)));
   while (!fits(wish)) { // too much help for this budget: take an hour from whoever has the most
-    const top = Math.max(0, ...wish);
-    if (top <= 1) return null;
-    wish[wish.indexOf(top)]--;
+    const top = Math.max(0, ...free.map((i) => wish[i]));
+    // Typed hours can cost more than the budget. The others then get what they would without them.
+    if (top <= 1) return leadHours !== null && leadSell ? fitBudget(d, budget, 0, helpers, leadHours) : null;
+    wish[free.find((i) => wish[i] === top)]--;
   }
   // A few hours more or less for the first helper can bring the sum closer to the budget.
   let best = null;
-  for (const by of helpers.length ? [0, 1, -1, 2, -2, 3, -3] : [0]) {
-    const hours = wish.map((n, i) => (i ? n : within(n + by, Math.min(least, n))));
-    const over = rest(hours) - own(hours) * leadSell;
-    if (fits(hours) && (!best || over < best.over)) best = { over, hours: [own(hours), ...hours] };
+  for (const by of free.length && leadHours === null ? [0, 1, -1, 2, -2, 3, -3] : [0]) {
+    const hours = wish.map((n, i) => (i === free[0] ? within(n + by, Math.min(least, n)) : n));
+    if (fits(hours) && (!best || over(hours) < best.over)) best = { over: over(hours), hours: [own(hours), ...hours] };
   }
-  return best.hours.map((n) => n * 100);
+  return best.hours.map((n) => Math.round(n * 100));
 }

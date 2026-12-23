@@ -629,6 +629,20 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   assert.deepEqual(await earned(other, '2038-02'), [151000, usual * 30, 1000]);
   ok(await as.owner('DELETE', `/api/quotes/${second}`));
 
+  // Only the client's budget is known yet: it goes there too, and typed hours stay marked.
+  ok(await link(null));
+  ({ id } = ok(await as.owner('POST', '/api/quotes', {})));
+  await save({ budget: 120000, tax: 10 });
+  const fresh = await make('Fresh');
+  assert.equal(ok(await as.owner('GET', `/api/quotes/${id}/link/${fresh}`)).budget.to, 120000);
+  ok(await link(fresh));
+  assert.deepEqual([await earned(fresh), await taxed(fresh)], [[120000, 0, 0], 12000]);
+  assert.equal((await save({ lines: [{ ...line(200), fixed: true }] })).project.changes, false);
+  assert.equal(ok(await as.owner('GET', `/api/quotes/${id}`)).data.lines[0].fixed, true);
+  assert.deepEqual(await earned(fresh), [120000, usual * 2, 0]); // these hours alone would be less
+  ok(await link(null));
+  ok(await link(other));
+
   // Deleting the numbers sets them to 0 everywhere and removes the calculation. The project stays.
   const clear = (who = as.owner) => who('POST', `/api/quotes/${id}/clear`);
   assert.equal((await clear(as.manager)).status, 403);
@@ -660,13 +674,14 @@ test('sell prices follow the margin, and older calculations are carried over', (
   assert.equal(splitLines(next), next);
 });
 
-test('a client never pays more than their budget', () => {
+test('a client pays their budget, whatever the hours come to', () => {
   const d = { extras: [{ cents: 10000 }], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 10, budget: 110000, lines: [{ hours: 2000, rate: 5000, sell: 6000 }] };
   const over = priceQuote(d);
   assert.deepEqual([over.full, over.price, over.tax, over.keep, over.share], [130000, 110000, 10000, -10000, -10]);
   const under = priceQuote({ ...d, budget: 200000 });
-  assert.deepEqual([under.full, under.price, under.keep], [130000, 130000, 8000]);
-  assert.deepEqual(priceQuote({ ...d, budget: null }), under);
+  assert.deepEqual([under.full, under.price, under.tax, under.keep], [130000, 200000, 19000, 71000]);
+  assert.deepEqual([null, 130000].map((budget) => priceQuote({ ...d, budget }).keep), [8000, 8000]);
+  assert.deepEqual([priceQuote({ ...d, lines: [] }).price, priceQuote({ ...d, lines: [] }).keep], [110000, 90000]);
   assert.deepEqual([priceQuote({ ...d, budget: 5000 }).price, priceQuote({ ...d, budget: 5000 }).tax], [5000, 0]);
 });
 
@@ -704,6 +719,15 @@ test('hours from a budget come close to it and never above', () => {
   assert.deepEqual(fitBudget(d, 60000, 6000, [{ sell: 2200, hours: 9 }]), [700, 700]);
   assert.deepEqual(fitBudget(d, 20000, 6000, [{ sell: 2200, hours: 15 }, { sell: 2200, hours: 12 }]), [200, 100, 200]);
   assert.equal(fitBudget({ ...d, extras: [{ cents: 90000 }] }, 50000, 6000, [{ sell: 2200, hours: 9 }]), null);
+  // Typed hours stay as they are, and the others get the rest.
+  const typed = (hours) => ({ sell: 2200, hours, fixed: true });
+  assert.deepEqual(fitBudget(d, 350000, 7000, [typed(30.5), { sell: 2200, hours: 10 }]), [3700, 3050, 1000]);
+  assert.deepEqual(fitBudget(d, 90000, 7400, [typed(2)]), [1100, 200]);
+  assert.deepEqual(fitBudget(d, 90000, 7400, [{ sell: 2200, hours: 12 }, typed(3)], 5), [500, 1200, 300]);
+  assert.deepEqual(fitBudget(d, 90000, 7400, [{ sell: 2200, hours: 12 }], 10), [1000, 700]);
+  // They can cost more than the client pays. The helpers then still get theirs.
+  assert.deepEqual(fitBudget(d, 90000, 7400, [{ sell: 2200, hours: 12 }, { sell: 2200, hours: 15 }], 38), [3800, 1200, 1500]);
+  assert.equal(fitBudget(d, 90000, 7400, [typed(50)]), null);
 });
 
 test('a calculation of V1.21.0 opens without its tasks and manager share, and its standard prices follow the margin', async () => {
