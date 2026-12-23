@@ -42,7 +42,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 
 ## How the rules work
 
-- A tagged project appears in a person's report in every month it runs. Being tagged on a subtask counts too.
+- A project appears in the report of its Task Lead and of everyone under Makers, in every month it runs. Being on a sub-item counts too.
 - Price = hours x that month's rate. A new rate applies from the month you set it, onward.
 - Marking a month as paid locks its hours, rate and payment method. An owner can unlock it.
 - A subscription counts once it has a start date. The studio's count in Earnings. The ones at **Personal subscriptions** are seen only by the person who added them and count nowhere.

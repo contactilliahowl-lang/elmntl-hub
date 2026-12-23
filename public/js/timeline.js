@@ -298,7 +298,7 @@ export async function showTimeline(box, { me, args }) {
     const shown = projects.filter((p) => {
       if (p.parent_id || !visible(p)) return false;
       const family = [p, ...(kids.get(p.id) || [])];
-      return (!view.mine || family.some((x) => x.members.includes(me.id))) && (!q || family.some((x) => x.name.toLowerCase().includes(q)));
+      return (!view.mine || family.some((x) => x.lead_id === me.id || x.members.includes(me.id))) && (!q || family.some((x) => x.name.toLowerCase().includes(q)));
     });
     const add = (p) => {
       const children = kids.get(p.id) || [];

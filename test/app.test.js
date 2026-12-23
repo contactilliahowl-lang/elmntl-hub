@@ -109,6 +109,24 @@ test('tagging on a subtask puts the main project in the report', async () => {
   assert.deepEqual([(await at('2026-04')).rows[0].project_id, (await at('2026-05')).rows.length], [p.id, 0]);
 });
 
+test('the task lead has the project in the report like the makers', async () => {
+  const report = async (m) => ok(await as.owner('GET', `/api/reports/${ids.mia}/${m}`));
+  const p = await project({ start: '2034-03-01', end: '2034-05-10' });
+  ok(await as.manager('PATCH', `/api/projects/${p.id}`, { lead_id: ids.mia, members: [] }));
+  assert.deepEqual((await report('2034-05')).rows.map((x) => x.project_id), [p.id]);
+  assert.deepEqual((await report('2034-04')).running.map((x) => x.id), [p.id]);
+  assert.ok(ok(await as.mia('GET', `/api/reports/${ids.mia}/months`)).some((x) => x.month === '2034-05'));
+  // Lead and maker at once is still one row, and leading a sub-item brings in the main project.
+  ok(await as.manager('PATCH', `/api/projects/${p.id}`, { members: [ids.mia] }));
+  assert.equal((await report('2034-05')).rows.length, 1);
+  ok(await as.manager('PATCH', `/api/projects/${p.id}`, { lead_id: null, members: [] }));
+  assert.equal((await report('2034-05')).rows.length, 0);
+  const kid = await project({ start: '2034-03-01', end: '2034-04-10', parent_id: p.id });
+  ok(await as.manager('PATCH', `/api/projects/${kid.id}`, { lead_id: ids.mia, members: [] }));
+  assert.deepEqual((await report('2034-05')).rows.map((x) => x.project_id), [p.id]);
+  ok(await as.owner('DELETE', `/api/projects/${p.id}`));
+});
+
 test('hours survive untagging, and unrelated projects are refused', async () => {
   const p = await project({ start: '2026-06-01', end: '2026-06-02', members: [ids.mia] });
   const url = `/api/reports/${ids.mia}/2026-06/hours`;

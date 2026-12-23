@@ -232,7 +232,7 @@ async function showOne(box, me, id, month) {
               h('td', {}, h('small', {}, 'TASKS'), ` ${count}`),
               h('td', { class: 'num' }, r.hours ? num(r.hours) : ''),
               h('td', { class: 'num' }, h('small', {}, 'SUM'), ` ${money(r.total)}`), h('td', { colSpan: 2 })))))),
-        !r.rows.length && !r.running.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects this person is tagged on in the timeline appear here by themselves.')));
+        !r.rows.length && !r.running.length && !r.extras.length && h('p', { class: 'muted small' }, 'Projects where this person is Task Lead or one of the Makers appear here by themselves.')));
     showSide(box, right, month);
   }
 

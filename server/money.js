@@ -20,6 +20,9 @@ export function setRate(db, userId, month, cents) {
     userId, hasRate ? month : '0000-00', cents);
 }
 
+// Everyone who works on a project: its makers and its task lead. Someone who is both counts once.
+const ON_PROJECT = `(SELECT project_id, user_id FROM project_members UNION SELECT id, lead_id FROM projects WHERE lead_id IS NOT NULL)`;
+
 export function buildReport(db, user, month) {
   const paid = db.get('SELECT * FROM paid_months WHERE user_id=? AND month=?', user.id, month);
   const rate = rateFor(db, user.id, month);
@@ -36,7 +39,7 @@ export function buildReport(db, user, month) {
   if (!paid) {
     const tagged = db.all(
       `SELECT t.id, t.name, t.icon, t.end, COALESCE(y.monthly, 0) AS monthly, MAX(p.start<=? AND p.end>=?) AS runs FROM projects p
-       JOIN project_members m ON m.project_id = p.id
+       JOIN ${ON_PROJECT} m ON m.project_id = p.id
        JOIN projects t ON t.id = COALESCE(p.parent_id, p.id)
        LEFT JOIN project_money y ON y.project_id = t.id
        WHERE m.user_id=? GROUP BY t.id ORDER BY t.end, t.id`, `${month}-31`, `${month}-01`, user.id);
@@ -88,7 +91,7 @@ export function reportMonths(db, user, now) {
   for (const r of db.all('SELECT DISTINCT month FROM report_comments WHERE report_user=?', user.id)) months.add(r.month);
   // Paid monthly has a page for every month it runs, also the coming ones. Paid once: the months so far, and the one where it counts.
   const tagged = db.all(`SELECT p.start, p.end, t.end AS counts, COALESCE(y.monthly, 0) AS monthly FROM projects p
-    JOIN project_members m ON m.project_id=p.id JOIN projects t ON t.id=COALESCE(p.parent_id, p.id)
+    JOIN ${ON_PROJECT} m ON m.project_id=p.id JOIN projects t ON t.id=COALESCE(p.parent_id, p.id)
     LEFT JOIN project_money y ON y.project_id=t.id WHERE m.user_id=?`, user.id);
   for (const p of tagged) {
     for (const m of monthsBetween(p.start, p.end)) if (p.monthly || m <= now) months.add(m);
