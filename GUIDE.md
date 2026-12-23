@@ -71,7 +71,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 
 ## Writing in projects
 
-- **@** tags a person or a project, in the text and in comments. The person gets a red number at **Mentions**. Tagging never adds anyone to Makers. In reports and earnings, only people who can open that page can be tagged.
+- **@** tags a person or a project, in the text and in comments. The person gets a red number on the bell next to the logo, which opens **Mentions**. Tagging never adds anyone to Makers. In reports and earnings, only people who can open that page can be tagged.
 - **/** opens the menu: headings, lists, note box, foldable section, divider, today's date, photos.
 - **Tab** puts a point inside the one above, **Shift+Tab** takes it out.
 - **Alt+Up / Alt+Down** moves a line, or drag it by the dots on its left. The points inside it come along.

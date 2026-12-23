@@ -12,7 +12,7 @@ import { icon, pageIcon } from './pop.js';
 import { onLive, startLive } from './live.js';
 
 const app = document.getElementById('app');
-// In the order of the menu. group: the divider a page is under.
+// In the order of the menu, except Mentions: that is the bell next to the logo. group: the divider a page is under.
 const PAGES = {
   timeline: { label: 'Timeline', roles: ['member', 'lead', 'manager', 'owner'], show: showTimeline },
   mentions: { label: 'Mentions', roles: ['member', 'lead', 'manager', 'owner'], show: showMentions },
@@ -120,14 +120,18 @@ async function start() {
     .map(([key, p]) => h('a', { href: `#/${key}`, data: { page: key } }, p.label));
   // ---------- where you were tagged ----------
   const count = h('span', { class: 'count', hidden: true });
-  links.find((a) => a.dataset.page === 'mentions').append(count);
+  const bell = links.splice(links.findIndex((a) => a.dataset.page === 'mentions'), 1)[0];
+  bell.className = 'bell';
+  bell.title = 'Mentions';
+  bell.setAttribute('aria-label', 'Mentions');
+  bell.replaceChildren(icon('bell'), count);
   let newest = null; // the last mention this page knows of
   const drawCount = async () => {
     const list = await api('GET', '/mentions');
     const n = list.filter((m) => !m.seen).length;
     count.hidden = !n;
     count.textContent = n > 99 ? '99+' : String(n);
-    count.setAttribute('aria-label', `${n} new`);
+    bell.setAttribute('aria-label', n ? `Mentions, ${n} new` : 'Mentions');
     if (newest !== null) for (const m of list.filter((x) => x.id > newest && !x.seen).slice(0, 3)) toast(`${m.by_name} tagged you in ${m.title}`);
     newest = list[0]?.id ?? 0;
   };
@@ -205,7 +209,7 @@ async function start() {
   drawSide();
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
-      h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 }), dev && h('span', { class: 'dev-tag' }, 'DEV')),
+      h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 }), dev && h('span', { class: 'dev-tag' }, 'DEV'), bell),
       h('div', { class: 'side-main' }, h('div', { class: 'links' }, links.flatMap((a, i) => {
         const group = PAGES[a.dataset.page].group;
         return [group === 'Personal' && favorites, group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
@@ -219,7 +223,7 @@ async function start() {
     if (key === 'team') { history.replaceState(null, '', '#/timeline'); setTimeout(() => settings('team')); } // where it used to be
     if (key === 'project') key = 'timeline'; else if (key === 'timeline') rest = []; // #/project/12 opens that card
     const def = PAGES[key]?.roles.includes(me.role) ? PAGES[key] : PAGES.timeline;
-    for (const a of links) {
+    for (const a of [bell, ...links]) {
       if (PAGES[a.dataset.page] === def) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
     markPerson();
