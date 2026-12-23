@@ -94,7 +94,7 @@ fn shape(corners: &[Corner; 6], at: Pos2, scale: f32) -> Vec<Pos2> {
 
 /// On or off, with its name beside it. The same toggle as in the app.
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    const SCALE: f32 = 0.8;
+    const SCALE: f32 = 0.7;
     let (w, h) = (46.0 * SCALE, 25.0 * SCALE);
     let color = if ui.is_enabled() { WHITE } else { GREY };
     let g = ui.painter().layout_no_wrap(label.to_string(), font(14.0), color);
