@@ -65,9 +65,8 @@ export function createShared(el) {
     const home = place.at === 'home';
     const page = home ? c : c.pages.find((p) => p.id === place.id);
     const crumb = (to, picture, name) => h('button', { class: 'crumb', onclick: () => go(to) }, picture, h('span', { class: 'cut' }, name));
-    const top = h('div', { class: 'peek-top' }, h('nav', { class: 'crumbs' }, crumb({ at: 'home' }, clientMark(c), c.name),
-      place.at === 'page' && pathTo(place.id).map((x) => [h('span', { class: 'muted' }, '/'), crumb({ at: 'page', id: x.id }, pageIcon(x.icon), x.name)])),
-    h('span', { class: 'grow' }), h('img', { class: 'share-logo', src: '/logo.png', alt: 'ELMNTL Studio' }));
+    const top = h('div', { class: 'peek-top' }, h('img', { class: 'share-logo', src: '/logo.png', alt: 'ELMNTL Studio' }), h('nav', { class: 'crumbs' }, crumb({ at: 'home' }, clientMark(c), c.name),
+      place.at === 'page' && pathTo(place.id).map((x) => [h('span', { class: 'muted' }, '/'), crumb({ at: 'page', id: x.id }, pageIcon(x.icon), x.name)])));
     const cover = page && (page.cover || home) && h('div', { class: 'cover' }, page.cover && h('img', { src: photoUrl(page.cover), alt: '' }));
     if (cover && home) cover.style.setProperty('--tint', clientColor(c));
     const rows = page && inside(page.body, home ? null : page.id);

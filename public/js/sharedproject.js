@@ -26,7 +26,7 @@ export function createSharedProject(el, files) {
       p.master && part('archive', 'Master export drive', h('div', { class: 'master' }, icon('link'), h('a', { class: 'cut', href: p.master, title: p.master, ...out }, shortLink(p.master)))),
       p.body.length > 0 && [h('hr'), h('div', { class: 'peek-text' }, showText(p.body, { name: 'share-project' }))]));
     el.replaceChildren(h('div', { class: 'share' }, h('div', { class: 'peek inline' },
-      h('div', { class: 'peek-top' }, h('span', { class: 'grow' }), h('img', { class: 'share-logo', src: '/logo.png', alt: 'ELMNTL Studio' })), scroll)));
+      h('div', { class: 'peek-top' }, h('img', { class: 'share-logo', src: '/logo.png', alt: 'ELMNTL Studio' })), scroll)));
     scroll.scrollTop = at;
   }
   return {

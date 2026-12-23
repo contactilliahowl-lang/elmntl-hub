@@ -249,6 +249,7 @@ a.hub-title:hover { color: var(--accent); }
 .share .peek-page { padding-bottom: 80px; }
 .share .of-project > hr { margin-top: 24px; }
 .share .hub { width: min(920px, calc(100% - 40px)); margin: 0 auto; padding: 34px 0 80px; }
+.share > .peek > .peek-top { gap: 20px; height: auto; padding: 24px 28px 18px; }
 .share-logo { flex: none; width: 104px; height: auto; opacity: .55; }
 .share .hub-row > .ico, .share .hub-row > svg { flex: none; }
 .hub-row.still:hover { background: none; }
@@ -1160,7 +1161,8 @@ dialog > * + * { margin-top: 12px; }
   .hub-link > .tool { opacity: 1; }
   .hub-links { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .share .hub { padding-top: 26px; }
-  .share-logo { width: 72px; }
+  .share > .peek > .peek-top { gap: 14px; padding: 18px 16px 14px; }
+  .share-logo { width: 84px; }
   .share .hub-name { font-size: 21px; }
   .hub-extra, .hub .faces, .page-tree { display: none; }
   .client-side { display: contents; }
