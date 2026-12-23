@@ -8,6 +8,7 @@ import { openTrash } from './trash.js';
 // How long a new sub-item is, and where the line to sub-items leaves the project's bar.
 const SUB_DAYS = 5;
 const TRUNK = 13;
+const GROW = 710; // how long bars take to grow in, with the wait before it (style.css has it too)
 
 const ZOOMS = { days: 40, months: 16, year: 5 };
 const ZOOM_LABELS = [['days', 'Days'], ['months', 'Months'], ['year', 'Year']];
@@ -108,6 +109,28 @@ export async function showTimeline(box, { me, args }) {
     bar.classList.toggle('going', gone > 0 && gone < days && stage !== 'frozen');
   }
 
+  // Bars are uncovered from left to right when the timeline opens, and sub-items when their project does.
+  // Only the part on the screen counts, or a long bar would be there at once.
+  let growing = { at: -Infinity };
+  function grow() {
+    const gone = performance.now() - growing.at;
+    if (gone > GROW) return;
+    const left = scroller.scrollLeft;
+    const right = left + scroller.clientWidth - nameWidth();
+    const list = rows.filter((r) => !growing.id || r.up?.p.id === growing.id).map((r) => {
+      const a = xOf(r.p.start);
+      const from = Math.max(0, left - a);
+      const to = Math.min(right - a, Math.max(r.bar.offsetWidth, r.label.offsetLeft + r.label.offsetWidth + (from && from + 24)));
+      return [r.bar, from, to];
+    }).filter(([, from, to]) => to > from);
+    for (const [bar, from, to] of list) {
+      bar.style.setProperty('--from', `${from}px`);
+      bar.style.setProperty('--to', `${to}px`);
+      bar.style.setProperty('--gone', `${-Math.round(gone)}ms`);
+      bar.classList.add('grow');
+    }
+  }
+
   // The lines from an open project down to each of its sub-items.
   function placeWires() {
     const left = (r) => parseFloat(r.bar.style.left);
@@ -178,6 +201,7 @@ export async function showTimeline(box, { me, args }) {
     } else {
       view.open.add(p.id);
       unfolding = p.id;
+      growing = { at: performance.now(), id: p.id };
       draw();
       unfolding = null;
     }
@@ -374,6 +398,7 @@ export async function showTimeline(box, { me, args }) {
     goTo(view.leftDay ?? dayNumber(now) - 7);
     scroller.scrollTop = view.top;
     drawVisible();
+    grow();
   }
 
   async function load() {
@@ -435,7 +460,7 @@ export async function showTimeline(box, { me, args }) {
   let frame = 0;
   scroller.addEventListener('scroll', () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(drawVisible); });
   new ResizeObserver(() => { if (!dragging) draw(); }).observe(scroller);
-  box.addEventListener('shown', draw);
+  box.addEventListener('shown', () => { growing = { at: performance.now() }; draw(); });
   await load();
   if (args[0]) box.addEventListener('shown', () => openCard(Number(args[0]), { me, onChange: load }), { once: true });
   return load;

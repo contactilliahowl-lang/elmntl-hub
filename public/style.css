@@ -965,6 +965,12 @@ dialog:not([open]) { translate: 0 16px; }
 .unfold { animation: unfold var(--t) var(--ease); }
 .fold { animation: fold var(--t) var(--ease) forwards; pointer-events: none; }
 .turn { animation: turn var(--t) var(--ease); }
+/* The wait lets the page fade in first. */
+.bar.grow { animation: grow .56s calc(var(--gone, 0ms) + .15s) cubic-bezier(.3, .7, .25, 1) backwards; }
+@keyframes grow {
+  from { clip-path: inset(0 calc(100% - var(--from)) 0 0 round 6px); }
+  to { clip-path: inset(0 calc(100% - var(--to)) 0 0 round 6px); }
+}
 @keyframes sweep { 15% { opacity: 1; } 75%, 100% { opacity: 1; translate: calc(var(--run) + 120px) 0; } }
 @keyframes appear { from { opacity: 0; } }
 @keyframes unfold { from { height: 0; opacity: 0; } }
