@@ -35,8 +35,8 @@ export async function showInvoice(box, { me, client, month, earned, addProject }
     const cents = (n, strong) => h('td', { class: `num${strong ? ' strong' : ''}` }, n ? h('span', { class: n < 0 ? 'loss' : '' }, money(n)) : h('span', { class: 'muted' }, '$0'));
     const hours = (n) => h('td', { class: 'num' }, n ? `${num(n)}h` : h('span', { class: 'muted' }, '–'));
     const sums = (m) => [cents(m.budget), cents(m.people + m.tax), cents(m.extra), cents(m.profit, true)];
-    const priced = now.projects.filter((p) => !p.calculated && (!owner || p.money));
-    const later = owner ? now.projects.filter((p) => !p.calculated && !p.money) : [];
+    const priced = now.projects.filter((p) => !p.calculated && !p.counts);
+    const later = now.projects.filter((p) => !p.calculated && p.counts);
     const other = now.projects.find((p) => p.calculated && (p.hours || p.money || p.costs?.length));
     const all = [...priced, ...(other ? [other] : [])];
     const total = (key) => all.reduce((s, p) => s + (p.money?.[key] ?? 0), 0);
@@ -62,9 +62,9 @@ export async function showInvoice(box, { me, client, month, earned, addProject }
         h('thead', {}, h('tr', {}, h('th', {}, 'Project'), h('th', { class: 'num' }, 'Hours'),
           owner && ['Client pays', 'Cost', 'Extra costs', 'Profit'].map((x) => h('th', { class: 'num' }, x)))),
         h('tbody', {}, all.map(line),
-          later.map((p) => h('tr', { class: 'later', onclick: () => openLine({ client, month: p.counts?.month ?? month, id: p.id }) },
-            h('td', {}, h('button', { class: 'month-name' }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name))), hours(p.hours),
-            h('td', { class: 'muted', colSpan: 4 }, p.counts?.month ? `Still running, counts in ${monthName(p.counts.month)}` : '')))),
+          later.map((p) => h('tr', { class: 'later', onclick: () => openLine({ client, month: p.counts.month ?? month, id: p.id }) },
+            h('td', {}, h('button', { class: 'month-name' }, pageIcon(p.icon), h('span', { class: 'cut' }, p.name), !owner && p.counts.month && h('span', { class: 'cut muted' }, `counts in ${monthName(p.counts.month)}`))), hours(p.hours),
+            owner && h('td', { class: 'muted', colSpan: 4 }, p.counts.month ? `Still running, counts in ${monthName(p.counts.month)}` : '')))),
         h('tfoot', {}, h('tr', { class: 'invoice-total' }, h('td', {}, 'Total'), hours(all.reduce((s, p) => s + Math.round(p.hours * 100), 0) / 100),
           owner && sums({ budget: total('budget'), people: total('people'), tax: total('tax'), extra: total('extra'), profit: total('profit') }))))),
       h('button', { class: 'new-line', onclick: (e) => addProject(e, load) }, icon('plus'), 'Add project'),

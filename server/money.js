@@ -195,24 +195,30 @@ const sumBy = (list, key, value) => {
 const meetingTime = (db, client) => new Map(db.all(`SELECT substr(start, 1, 7) AS month, SUM(time) AS n FROM live_pages
   WHERE kind='meeting' AND client_id=? GROUP BY 1`, client).map((r) => [r.month, r.n]));
 
-// Every month up to now in which something was done for a client, the newest first. sees(user id): whose hours may be counted.
+// The months of a client, the newest first: those where a project counts, and those with work, meetings, costs or a written report.
+// A project that is paid once is only in the month it ends, also when that is still to come. One that is paid monthly is in each month
+// up to now, or in its first one. sees(user id): whose hours may be counted.
 export function clientMonths(db, client, now, sees) {
   const hours = db.all(`SELECT month, user_id, hundredths FROM hours WHERE project_id IN ${OWN}`, client);
   const meetings = meetingTime(db, client);
   const ids = new Set(db.all('SELECT id FROM live_projects WHERE client_id=? AND parent_id IS NULL', client).map((p) => p.id));
-  const months = new Set([now, ...hours.map((h) => h.month), ...meetings.keys()]);
-  for (const r of db.all("SELECT start FROM live_pages WHERE kind='report' AND client_id=?", client)) months.add(r.start.slice(0, 7));
+  const months = new Set([...hours.map((h) => h.month), ...meetings.keys()]);
+  // (a report that was only opened is not one yet)
+  for (const r of db.all(`SELECT start FROM live_pages r WHERE kind='report' AND client_id=? AND (body<>'[]' OR team_only=0
+    OR EXISTS (SELECT 1 FROM comments WHERE project_id=r.id) OR EXISTS (SELECT 1 FROM assets WHERE project_id=r.id))`, client)) months.add(r.start.slice(0, 7));
   for (const table of ['costs', 'report_lines']) for (const r of db.all(`SELECT DISTINCT month FROM ${table} WHERE project_id IN ${OWN}`, client)) months.add(r.month);
-  for (const p of db.all("SELECT start, end FROM live_projects WHERE client_id=? AND for_month=''", client)) for (const m of monthsBetween(p.start, p.end)) if (m <= now) months.add(m);
   const byMonth = sumBy(hours.filter((h) => sees(h.user_id)), 'month', 'hundredths');
   const earned = new Map();
+  const met = new Set(); // projects whose first month was already there
   for (const p of projectMoney(db)) {
     if (!ids.has(p.id)) continue;
     const row = earned.get(p.month) ?? { budget: 0, people: 0, tax: 0, extra: 0, profit: 0 };
     for (const key of Object.keys(row)) row[key] += p[key];
     earned.set(p.month, row);
-    if (p.month <= now || p.budget || p.people || p.extra) months.add(p.month);
+    if (!met.has(p.id) || p.month <= now || p.budget || p.people || p.extra) months.add(p.month);
+    met.add(p.id);
   }
+  if (!months.size) months.add(now);
   return [...months].sort().reverse().map((month) => ({
     month, hours: (byMonth.get(month) || 0) / 100, meetings: (meetings.get(month) || 0) / 100,
     money: earned.get(month) ?? { budget: 0, people: 0, tax: 0, extra: 0, profit: 0 },

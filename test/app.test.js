@@ -349,6 +349,63 @@ test('a project in Earnings opens its calculation, and numbers written by hand s
   // A manager opens one without binding it.
   assert.equal((await open(await project({ name: 'Opened by a manager', ...dates }), as.manager)).project.on, undefined);
 });
+test('a client has a row for the months its projects count in, and moving the end moves the numbers', async () => {
+  const { id: c } = ok(await as.manager('POST', '/api/clients', { name: 'Ahead' }));
+  const [y, n] = new Date().toISOString().split('-').map(Number);
+  const m = (by) => new Date(Date.UTC(y, n - 1 + by, 1)).toISOString().slice(0, 7);
+  const months = async () => ok(await as.owner('GET', `/api/clients/${c}/months`)).map((x) => x.month);
+  assert.deepEqual(await months(), [m(0)]); // nothing yet
+
+  // Paid once and ending next month: only there, also with a report of this month that was just opened.
+  const film = await project({ name: 'Ahead film', start: `${m(0)}-20`, end: `${m(1)}-01`, client_id: c });
+  await project({ name: 'Ahead brand', start: `${m(1)}-02`, end: `${m(1)}-13`, client_id: c });
+  const page = ok(await as.manager('POST', `/api/clients/${c}/months`, { month: m(0) }));
+  assert.deepEqual(await months(), [m(1)]);
+  assert.deepEqual(ok(await as.owner('GET', `/api/clients/${c}/months/${m(1)}`)).projects.map((x) => x.name), ['Ahead film', 'Ahead brand']);
+  ok(await as.manager('PUT', `/api/projects/${page.id}/body`, { rev: 0, body: [{ t: 'p', s: [{ x: 'Started' }] }] }));
+  assert.deepEqual(await months(), [m(1), m(0)]);
+
+  // Paid monthly and not started: its first month.
+  const app = await project({ name: 'Ahead app', start: `${m(3)}-01`, end: `${m(6)}-10`, client_id: c });
+  ok(await as.owner('PUT', `/api/projects/${app.id}/money`, { monthly: true }));
+  assert.deepEqual(await months(), [m(3), m(1), m(0)]);
+
+  // Back to paid once, the price and hours of its calculation go to the month it ends.
+  const one = ok(await as.owner('GET', `/api/quotes/${ok(await as.owner('POST', `/api/projects/${app.id}/quote`, { month: m(3) })).id}`));
+  ok(await as.owner('PUT', `/api/quotes/${one.id}`, { rev: one.rev, name: one.name, data: { ...one.data, lines: [{ user_id: ids.mia, hours: 500, sell: 5000, rate: 2000 }] } }));
+  const paid = async () => ok(await as.owner('GET', `/api/clients/${c}/months`)).filter((x) => x.money.budget).map((x) => [x.month, x.money.budget, x.hours]);
+  const [[from, price]] = await paid();
+  assert.deepEqual([from, price > 0], [m(3), true]);
+  ok(await as.owner('PUT', `/api/projects/${app.id}/money`, { monthly: false }));
+  assert.deepEqual(await paid(), [[m(6), price, 5]]);
+  ok(await as.owner('POST', `/api/quotes/${one.id}/clear`));
+  ok(await as.owner('PUT', `/api/projects/${app.id}/money`, { monthly: true }));
+
+  // The hours and costs of a calculation follow the end of its project.
+  const q = ok(await as.owner('GET', `/api/quotes/${ok(await as.owner('POST', `/api/projects/${film.id}/quote`)).id}`));
+  const write = (rev, hours, who = as.owner) => who('PUT', `/api/quotes/${q.id}`, { rev, name: q.name, data: { ...q.data, lines: [{ user_id: ids.mia, hours, sell: 5000, rate: 2000 }], extras: [{ name: 'Fonts', cents: 700 }] } });
+  ok(await write(q.rev, 1000));
+  const at = () => [db.all('SELECT month, hundredths FROM hours WHERE project_id=?', film.id), db.all('SELECT month, cents FROM costs WHERE project_id=?', film.id)].map((r) => r.map(Object.values));
+  assert.deepEqual(at(), [[[m(1), 1000]], [[m(1), 700]]]);
+  ok(await as.manager('PATCH', `/api/projects/${film.id}`, { end: `${m(2)}-05` }));
+  assert.deepEqual(at(), [[[m(2), 1000]], [[m(2), 700]]]);
+  assert.deepEqual(await months(), [m(3), m(2), m(1), m(0)]);
+  // What a lead changed in the calculation is not in reports until an owner says so, so a new date does not put it there.
+  ok(await write(q.rev + 1, 3000, as.manager));
+  ok(await as.manager('PATCH', `/api/projects/${film.id}`, { end: `${m(1)}-05` }));
+  assert.deepEqual(at(), [[[m(2), 1000]], [[m(2), 700]]]);
+  // Somebody who was paid keeps what they were paid for.
+  ok(await write(q.rev + 2, 1000));
+  assert.deepEqual(at()[0], [[m(1), 1000]]);
+  ok(await as.owner('PUT', `/api/projects/${film.id}/money`, { status: 'paid' }));
+  db.run("INSERT INTO report_lines (user_id, month, project_id, status) VALUES (?,?,?,'paid') ON CONFLICT (user_id, month, project_id) DO UPDATE SET status='paid'", ids.mia, m(1), film.id);
+  ok(await as.manager('PATCH', `/api/projects/${film.id}`, { end: `${m(2)}-05` }));
+  assert.deepEqual(at()[0], [[m(1), 1000]]);
+  for (const t of ['hours', 'costs', 'report_lines']) db.run(`DELETE FROM ${t} WHERE project_id=?`, film.id);
+  for (const x of ok(await as.owner('GET', `/api/clients/${c}`)).projects) ok(await as.owner('DELETE', `/api/projects/${x.id}`));
+  ok(await as.owner('DELETE', `/api/projects/${c}`));
+});
+
 test('a month of a client is one invoice, and every project in it has a price of its own each month', async () => {
   const { id: c } = ok(await as.manager('POST', '/api/clients', { name: 'Invoiced' }));
   const dates = { start: '2013-01-10', end: '2013-04-20', client_id: c };

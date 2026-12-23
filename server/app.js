@@ -430,9 +430,19 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return card(me, id);
   }));
 
+  // A project that is paid once counts in the month it ends. When that changes, what its calculation put into reports goes along.
+  // Changes in the calculation that did not go there yet stay out of it.
+  const numbersOf = (p) => {
+    if (p.kind !== 'project' || p.parent_id || p.for_month) return null;
+    const row = db.get('SELECT id FROM quotes WHERE project_id=? AND sent IS NOT NULL ORDER BY id', p.id);
+    const q = row && findQuote(row.id);
+    return q && !hasChanges(planSend(db, q, p, thisMonth())) ? q : null;
+  };
   route('PATCH', '/api/projects/:id', 'manager', ({ me, params, body }) => db.tx(() => {
     const old = findPage(params.id);
+    const move = 'end' in body && !isMonthly(old.id) && numbersOf(old);
     saveProject(old, body);
+    if (move) send(db, move, findProject(old.id), thisMonth());
     return card(me, old.id);
   }));
 
@@ -1374,6 +1384,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     need(!('monthly' in body) || typeof body.monthly === 'boolean', 400, 'Choose one time or monthly.');
     const monthly = 'monthly' in body ? Number(body.monthly) : old.monthly;
     need(monthly || !old.monthly || db.get('SELECT COUNT(*) AS n FROM quotes WHERE project_id=?', p.id).n < 2, 409, `${p.name} has calculations for more than one month. Delete the ones you don’t need first.`);
+    const move = old.monthly && !monthly && numbersOf(p); // its one calculation is for the whole project from now on
     const method = 'method' in body ? freeText(body.method, 'Payment method', 60).trim() : old.method;
     const status = 'status' in body ? oneOf(body.status, ['unfinished', 'waiting', 'paid'], 'status') : old.status;
     if (monthly && 'status' in body) {
@@ -1383,6 +1394,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     db.run(`INSERT INTO project_money (project_id, method, status, monthly) VALUES (?,?,?,?)
             ON CONFLICT (project_id) DO UPDATE SET method=excluded.method, status=excluded.status, monthly=excluded.monthly`,
     p.id, method, monthly ? old.status : status, monthly);
+    if (move) send(db, move, findProject(p.id), thisMonth());
     return { method, status, monthly: !!monthly };
   }));
   route('POST', '/api/earnings/:month/comments', 'owner', ({ me, params, body }) => {

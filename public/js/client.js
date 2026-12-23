@@ -1,8 +1,9 @@
 // A client's own place: a main page with links to everything, pages inside pages, meeting notes, monthly reports, projects and links.
 // The menu under the logo goes there and back.
-import { PEOPLE_COLORS, api, attempt, avatar, h, money, monthName, num, numberInput, shiftMonth, showDate, stagePill, swap, thisMonth, toast, today } from './util.js';
+import { PEOPLE_COLORS, api, attempt, avatar, dayNumber, fromDayNumber, h, money, monthName, num, numberInput, shiftMonth, showDate, stagePill, swap, thisMonth, toast, today } from './util.js';
 import { COLORS, atMouse, closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
+import { chooseMonth } from './months.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
 import { askDelete } from './project.js';
 import { showCalculator } from './calculator.js';
@@ -71,18 +72,26 @@ export async function showClient(box, { me, args }) {
     if (made) await open(made);
     if (made && !m?.id) await attempt(load);
   };
-  const addMonth = () => openMonth(months.length ? [shiftMonth(months[0].month, 1), thisMonth()].sort().at(-1) : thisMonth());
-  const addProject = async (e, again = load) => {
+  const addMonth = (e) => chooseMonth(e.currentTarget, { months, name: monthName, hint: (m) => `Open ${monthName(m)}`, pick: (m) => { closePop(); openMonth(m); } });
+  // month: the invoice it is added from. A new project is made so that it counts there, and one that counts elsewhere says so.
+  const addProject = async (e, again = load, month = null) => {
     const rest = (await attempt(() => api('GET', '/projects')))?.filter((x) => !x.parent_id && x.client_id !== p.id);
     if (!rest) return;
     let q = '';
     pop(e, (redraw) => [
-      h('button', { class: 'pop-item', onclick: () => { closePop(); newProject({ me, onChange: again, client: p.id }); } }, icon('plus'), 'New project'),
+      h('button', { class: 'pop-item', onclick: () => { closePop(); newProject({ me, onChange: again, client: p.id, ...(month ? { start: month === thisMonth() ? today() : `${month}-01`, end: fromDayNumber(dayNumber(`${shiftMonth(month, 1)}-01`) - 1) } : {}) }); } }, icon('plus'), 'New project'),
       rest.length > 0 && h('div', { class: 'pop-line' }),
       rest.length > 0 && h('input', { placeholder: 'Or find one you have', 'aria-label': 'Find a project', data: { key: 'q' }, value: q, autocomplete: 'off', oninput: (x) => { q = x.target.value; redraw(); } }),
       h('div', { class: 'pop-list' }, rest.filter((x) => x.name.toLowerCase().includes(q.trim().toLowerCase())).map((x) => h('button', {
         class: 'pop-item',
-        onclick: async () => { closePop(); if (await attempt(() => api('PATCH', `/projects/${x.id}`, { client_id: p.id }))) await attempt(again); },
+        onclick: async () => {
+          closePop();
+          if (!await attempt(() => api('PATCH', `/projects/${x.id}`, { client_id: p.id }))) return;
+          await attempt(again);
+          const here = month && await attempt(() => api('GET', `/clients/${p.id}/months/${month}`));
+          const row = here && here.projects.find((y) => y.id === x.id);
+          if (here && (!row || row.counts)) toast(row?.counts.month ? `${x.name} is added. It ends in ${monthName(row.counts.month)}, so it counts there.` : `${x.name} is added, but it does not count in ${monthName(month)}. It goes from ${showDate(x.start)} to ${showDate(x.end)}.`);
+        },
       }, pageIcon(x.icon), h('span', { class: 'cut' }, x.name))))], { label: 'Add a project' });
   };
 
@@ -102,7 +111,7 @@ export async function showClient(box, { me, args }) {
   });
 
   if (asked === 'invoice' && canEdit && /^20\d{2}-(0[1-9]|1[0-2])$/.test(opened)) {
-    return showInvoice(box, { me, client: p.id, month: opened, earned: earned === 'earnings' && me.role === 'owner', addProject: (e, again) => addProject(e.currentTarget, again) });
+    return showInvoice(box, { me, client: p.id, month: opened, earned: earned === 'earnings' && me.role === 'owner', addProject: (e, again) => addProject(e.currentTarget, again, opened) });
   }
 
   // The main page, and the pages inside it, are written in like any other page.
@@ -125,7 +134,7 @@ export async function showClient(box, { me, args }) {
   function draw() {
     if (tab === 'overview' || inPage) return;
     const links = p.assets.filter((a) => a.url);
-    const projects = p.projects.filter((x) => !x.parent_id);
+    const projects = p.projects.filter((x) => !x.parent_id).sort((a, b) => a.archived - b.archived); // the archive comes last
     const linkCard = (a) => {
       const card = h('div', { class: 'hub-link', oncontextmenu: (e) => { e.preventDefault(); assets.menuAt(e, card, a); } },
         h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer', title: a.url }, icon('link'),
