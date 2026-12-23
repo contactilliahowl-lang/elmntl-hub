@@ -11,7 +11,7 @@ import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, 
 import { clearBudget, hasChanges, listMonth, ownerIds, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
-import { marginPrice, settleQuote } from '../public/js/quote.js';
+import { followBudget, marginPrice, settleQuote } from '../public/js/quote.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -869,6 +869,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const owner = me.role === 'owner';
     const { sells } = quoteDefaults();
     const { margin: ___, keep: ____, ...open } = q.data;
+    if (typeof open.follows === 'number') open.follows = 'studio'; // which percentage it is, only owners see
     const plan = owner && p && planSend(db, found, p, thisMonth());
     const hidden = ({ rate, ...l }) => ({ ...l, auto: marginPrice(rate, q.data) });
     return {
@@ -916,7 +917,9 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('PUT', '/api/quotes/:id', 'manager', ({ me, params, body }) => db.tx(() => {
     const q = findQuote(params.id);
     need(body.rev === q.rev, 409, 'Someone else just changed this. It shows the newest numbers now, so please make your change again.');
-    const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && { ...body.data, margin: q.data.margin, keep: q.data.keep });
+    const clean = cleanQuote(me.role === 'owner' ? body.data : body.data && {
+      ...body.data, margin: q.data.margin, keep: q.data.keep, ...(body.data.follows === 'studio' ? { follows: typeof q.data.follows === 'number' ? q.data.follows : 'price' } : {}),
+    });
     need(clean, 400, 'One of the numbers is not valid.');
     const old = new Map(q.data.lines.map((l) => [l.user_id, l.rate]));
     if (clean.lead) findUser(clean.lead);
@@ -924,6 +927,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       findUser(l.user_id);
       if (me.role !== 'owner' || l.rate === undefined) l.rate = old.get(l.user_id) ?? rateNow(l.user_id);
     }
+    if (typeof clean.follows === 'number') clean.budget = followBudget(clean); // a manager's page can't work this one out
     db.run('UPDATE quotes SET name=?, data=?, rev=rev+1 WHERE id=?', freeText(body.name, 'Name', 200).trim() || 'Untitled', JSON.stringify(q.preset ? presetOf(clean) : clean), q.id);
     // Once its numbers are in a project, every change an owner makes goes there too. updated: something new went there.
     const p = quoteProject(q);

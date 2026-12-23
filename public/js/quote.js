@@ -47,6 +47,16 @@ export function settleQuote(d, owners) {
   return { ...t, people: t.people - usual + cents, keep, share: own > 0 ? Math.round((keep / own) * 100) : 0, rest: { user_id: who, cents } };
 }
 
+// The budget of a calculation. One that someone typed stays (d.follows is null). One that the page filled in follows the rest:
+// 'price' is what everything comes to, a number is the price at which the studio keeps that percentage.
+export function followBudget(d) {
+  const { follows = null } = d;
+  if (follows !== 'price' && typeof follows !== 'number') return d.budget ?? null;
+  const { people, extra, full } = priceQuote({ ...d, budget: null });
+  const part = 1 - (d.tax + follows) / 100;
+  return (people && part > 0.01 ? Math.ceil(people / part / 100) * 100 + extra : full) || null;
+}
+
 // How many hours one helper usually gets. The cube stays within this when the budget allows it.
 export const HELPER_HOURS = [9, 20];
 // Hours for a client's budget: as close to it as whole hours get, and never above it. Prices are what an hour costs the client.

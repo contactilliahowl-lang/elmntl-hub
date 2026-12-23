@@ -3,7 +3,7 @@ import { addDays, api, attempt, dialog, field, h, money, monthName, num, numberI
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
-import { fitBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice, settleQuote } from './quote.js';
+import { fitBudget, followBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice, settleQuote } from './quote.js';
 
 export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0]) : showList(box, me));
 const open = (id) => { location.hash = `#/calculator/${id}`; };
@@ -93,14 +93,20 @@ async function showOne(box, me, id) {
   };
   // Saves go one after another, so moving quickly from field to field never collides with itself.
   // change gets the newest numbers: a field that is drawn anew while someone types in it saves what was typed at that moment.
-  const save = (change) => {
+  // A budget nobody typed goes along when the price changes. set: the change takes care of the budget itself.
+  const save = (change, { set = false } = {}) => {
+    const full = () => priceQuote({ ...q.data, budget: null }).full;
+    const was = full();
     change(q.data);
+    if (!set) aim = null;
+    if (typeof q.data.follows === 'number' || (q.data.follows === 'price' && !set && full() !== was)) q.data.budget = followBudget(q.data);
     saving++;
     saves++;
     const job = queue.then(async () => {
       try {
-        const { rev, project, can_delete: canDelete, updated } = await api('PUT', `/quotes/${id}`, { rev: q.rev, name: q.name, data: q.data });
+        const { rev, project, can_delete: canDelete, updated, data } = await api('PUT', `/quotes/${id}`, { rev: q.rev, name: q.name, data: q.data });
         Object.assign(q, { rev, project, can_delete: canDelete });
+        if (q.data.follows === 'studio' && saving === 1) q.data.budget = data.budget; // worked out by the server
         if (updated) showUpdated();
       } finally { saving--; }
     });
@@ -109,7 +115,7 @@ async function showOne(box, me, id) {
   };
   const slid = new Map(); // how each toggle was last drawn
   let clicked = -Infinity; // when one was
-  const act = (change) => attempt(() => save(change));
+  const act = (change, how) => attempt(() => save(change, how));
   const owner = me.role === 'owner';
   const settle = (d) => settleQuote(d, q.people.filter((u) => u.owner).map((u) => u.id));
   const keeps = (d) => !!d.budget && typeof d.keep === 'number'; // someone typed what the studio keeps
@@ -131,12 +137,16 @@ async function showOne(box, me, id) {
     return now.length || hoursOf(leadId()) || !picked ? now : picked.filter((uid) => uid !== leadId());
   };
   const before = []; // budget, lead and hours before each roll or reset, to go back
-  const remember = () => before.push({ budget: q.data.budget ?? null, lead: q.data.lead ?? null, keep: q.data.keep ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, { hours: l.hours, fixed: l.fixed }])) });
+  const loose = () => (q.data.follows ?? null) !== null; // nobody typed the budget
+  const byShare = () => loose() && q.data.follows !== 'price'; // it is the price that gives the studio its percentage
+  const remember = () => before.push({ budget: q.data.budget ?? null, follows: q.data.follows ?? null, lead: q.data.lead ?? null, keep: q.data.keep ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, { hours: l.hours, fixed: l.fixed }])) });
   // Hours someone typed while there is a client budget. The cube leaves them, until they are cleared.
   const isFixed = (uid) => !!q.data.budget && q.data.lines.some((l) => l.user_id === uid && l.fixed && l.hours);
   const between = (from, to, at = Math.random()) => from + at * (to - from);
   // roll: another mix. Otherwise helpers keep their share of the hours, or start in the middle of what is usual.
-  const fit = async (budget, { lead = leadId(), helpers = helperIds(), roll = false } = {}) => {
+  const fit = async (budget, { lead = leadId(), helpers = helperIds(), roll = false, typed: byHand = false } = {}) => {
+    const follows = byHand || (q.data.budget && !loose()) ? null : q.data.follows ?? 'price';
+    const money = !byHand && byShare() ? {} : { budget };
     const line = (uid) => q.data.lines.find((l) => l.user_id === uid) ?? newLine(person(uid));
     if (!helpers.length && !hoursOf(lead) && !picked) { // nothing to go by: the two who cost the client least help
       helpers = q.people.filter((u) => u.active && u.id !== lead).sort((a, b) => sellPrice(newLine(a), q.data) - sellPrice(newLine(b), q.data)).slice(0, 2).map((u) => u.id);
@@ -159,28 +169,31 @@ async function showOne(box, me, id) {
     }
     if (!hours) {
       toast(typed.length ? 'The hours you typed leave nothing in this budget for the others.' : 'That budget is too small for one hour of everyone.', 'error');
-      return act((d) => Object.assign(d, { budget, lead }));
+      return act((d) => Object.assign(d, { ...money, lead, follows }), { set: true });
     }
     remember();
+    aim = byShare() && !byHand ? budget : null;
     picked = helpers;
     return act((d) => {
-      Object.assign(d, { budget, lead });
+      Object.assign(d, { ...money, lead, follows });
       for (const l of d.lines) { l.hours = 0; l.fixed = typed.includes(l.user_id); }
       ids.forEach((uid, i) => {
         let l = d.lines.find((x) => x.user_id === uid);
         if (!l) d.lines.push(l = newLine(person(uid)));
         l.hours = hours[i];
       });
-    });
+    }, { set: true });
   };
-  const goal = () => q.data.budget || priceQuote(q.data).price; // without a budget, the price it has now
+  // What the hours should come to: the budget, or without one the price it has now.
+  let aim = null; // the same number for one roll after another
+  const goal = () => (byShare() ? aim ?? priceQuote({ ...q.data, budget: null }).full : q.data.budget || priceQuote(q.data).price);
   const goBack = () => {
-    const { hours, budget, lead, keep, picked: helpers } = before.pop();
+    const { hours, budget, follows, lead, keep, picked: helpers } = before.pop();
     picked = helpers;
     return act((d) => {
-      Object.assign(d, { budget, lead, keep });
+      Object.assign(d, { budget, follows, lead, keep });
       for (const l of d.lines) Object.assign(l, { hours: 0, fixed: false }, hours.get(l.user_id));
-    });
+    }, { set: true });
   };
   // Prices, settings and extra costs stay.
   const canReset = () => !!(q.data.budget || q.data.lead || picked?.length || q.data.lines.some((l) => l.hours));
@@ -188,7 +201,7 @@ async function showOne(box, me, id) {
     remember();
     picked = null;
     return act((d) => {
-      Object.assign(d, { budget: null, lead: null, keep: null });
+      Object.assign(d, { budget: null, follows: null, lead: null, keep: null });
       for (const l of d.lines) Object.assign(l, { hours: 0, fixed: false });
     });
   };
@@ -206,10 +219,19 @@ async function showOne(box, me, id) {
     const lead = leadId();
     const helpers = helperIds();
     const over = budget ? t.full - budget : 0;
+    const field = moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100), { typed: true }) : save((d) => { d.budget = null; d.follows = null; d.keep = null; for (const l of d.lines) l.fixed = false; })) });
+    if (budget) {
+      field.classList.toggle('typed', !loose());
+      field.title = loose() ? 'It follows the hours. Type a number to lock it.' : 'You typed this, so it stays. Clear it to let the price follow the hours.';
+    }
+    // Typing the number that is already there locks it too.
+    let written = null;
+    field.addEventListener('input', () => { written = field.value; });
+    field.addEventListener('blur', () => { if (written !== null && budget && loose() && Math.round(parseNumber(written) * 100) === budget) act((d) => { d.follows = null; }, { set: true }); });
     return h('div', { class: 'quote-budget' },
       h('div', { class: 'quote-budget-row' },
         h('label', { class: 'quote-goal' }, h('span', { class: 'muted small' }, 'Client budget'),
-          moneyCell({ cents: budget ?? 0, key: 'budget', label: 'Client budget', save: (n) => (n ? fit(Math.round(n * 100)) : save((d) => { d.budget = null; d.keep = null; for (const l of d.lines) l.fixed = false; })) })),
+          field),
         h('div', {}, h('div', { class: 'muted small' }, 'Most of the work'),
           h('button', { class: 'btn', 'aria-label': 'Who does most of the work', onclick: (e) => choosePill(e.currentTarget, {
             list: q.people.filter((u) => u.active || u.id === lead).map((u) => u.id), now: lead, label: 'Most of the work', look: (uid) => person(uid).name, save: chooseLead,
@@ -225,29 +247,31 @@ async function showOne(box, me, id) {
           onclick: () => { if (goal()) fit(goal(), { roll: true }); else { toast('Type the client budget first.'); box.querySelector('[data-key="budget"]')?.focus(); } },
         }, icon('dice'))),
       h('div', { class: `small ${over > 0 ? 'danger-text' : 'muted'}` }, !budget ? 'Type what the client can pay and it fills in the hours. The cube gives another mix.'
+        : loose() ? 'Nobody typed this budget, so it follows the hours. Type one to lock it.'
         : over > 0 ? `These hours cost ${money(over)} more than the client can pay.` : !t.hours ? 'No hours yet. The cube fills them in, or type them yourself.' : over ? `These hours come to ${money(t.full)}, ${money(-over)} less than the client pays.` : 'Exactly the budget.'));
   }
 
   // The percentage the studio keeps. With a client's budget the rest goes to an owner; without one it sets the price that gives it.
   const saveKeep = async (v) => {
-    if (v === '') return save((d) => { d.keep = null; });
+    if (v === '') return save((d) => { d.keep = null; if (byShare()) { d.follows = 'price'; d.budget = followBudget(d); } }, { set: true });
     const n = parseNumber(v);
     if (!(n >= 0 && n <= 100)) throw new Error('Type a percentage from 0 to 100.');
-    if (!q.data.budget) {
-      const { people, extra } = priceQuote(q.data);
+    if (!q.data.budget || loose()) {
+      const { people } = priceQuote(q.data);
       const part = 1 - (q.data.tax + n) / 100;
       if (!people) throw new Error('Type the client budget or someone\'s hours first.');
       if (part <= 0.01) throw new Error('That leaves nothing to pay people with.');
       remember();
-      return save((d) => { d.budget = Math.ceil(people / part / 100) * 100 + extra; });
+      return save((d) => { d.follows = Math.round(n * 100) / 100; d.keep = null; }, { set: true });
     }
     const most = settle({ ...q.data, keep: 100 }).share;
     if (n > most) throw new Error(`The studio can keep ${Math.max(0, most)}% at most here. Taxes, costs and the others take the rest.`);
     return save((d) => { d.keep = Math.round(n * 100) / 100; });
   };
   function keepLine(t) {
-    const typed = keeps(q.data);
-    const now = typed && Math.round(q.data.keep) === t.share ? q.data.keep : t.share;
+    const chosen = keeps(q.data) ? q.data.keep : q.data.budget && byShare() ? q.data.follows : null;
+    const typed = chosen !== null;
+    const now = typed && Math.round(chosen) === t.share ? chosen : t.share;
     const input = textCell({ value: String(now), key: 'keep', label: 'Studio keeps, in percent', maxLength: 6, save: (v) => saveKeep(v).catch((e) => { draw(); throw e; }) }); // (a refused number goes back)
     input.inputMode = 'decimal';
     input.classList.toggle('typed', typed);

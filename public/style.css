@@ -761,7 +761,7 @@ table.tasks.sized { min-width: 0; }
 .tasks.quote-lines.preset { min-width: 0; }
 .tasks.quote-lines th:nth-child(2) { width: 74px; }
 .tasks.quote-lines th:nth-child(n+3) { width: 104px; }
-.tasks.quote-lines input.typed { color: var(--accent); }
+.tasks.quote-lines input.typed, .quote-goal input.typed { color: var(--accent); }
 .tasks.quote-lines .soft input { color: var(--muted); }
 .quote-lines .danger-text, .quote-sum.danger-text { color: var(--red); }
 .quote-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }

@@ -37,10 +37,13 @@ export function cleanQuote(d) {
   // keep: the percentage the studio keeps of that budget, when an owner chose it.
   const [budget, lead, keep] = [d.budget ?? null, d.lead ?? null, d.budget ? d.keep ?? null : null];
   if ((budget !== null && !whole(budget, 10_000_000_000)) || (lead !== null && !whole(lead, 1e9)) || (keep !== null && !upTo(keep, 100))) return null;
+  // follows: null when someone typed the budget, otherwise what it goes by (followBudget in quote.js).
+  const follows = d.follows ?? null;
+  if (follows !== null && follows !== 'price' && !upTo(follows, 100)) return null;
   return {
     lines: d.lines.map((l) => ({ user_id: l.user_id, hours: l.hours, sell: l.sell, rate: l.rate, ...(l.fixed ? { fixed: true } : {}) })), // fixed: typed by someone, so the cube leaves it
     extras: d.extras.map((x) => ({ name: x.name.trim(), cents: x.cents })),
     ...Object.fromEntries(Object.keys(LIMITS).map((k) => [k, Math.round(d[k] * 100) / 100])),
-    hour: d.hour, market: d.market, coef: d.coef, rush_on: d.rush_on, budget, lead, keep,
+    hour: d.hour, market: d.market, coef: d.coef, rush_on: d.rush_on, budget, lead, keep, follows,
   };
 }

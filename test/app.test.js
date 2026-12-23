@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../server/db.js';
-import { fitBudget, marginPrice, priceQuote, settleQuote } from '../public/js/quote.js';
+import { fitBudget, followBudget, marginPrice, priceQuote, settleQuote } from '../public/js/quote.js';
 import { splitLines } from '../server/quotes.js';
 
 let server, base, db;
@@ -672,6 +672,14 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   await save({ keep: null });
   assert.equal(await boss(), 0);
   assert.equal((await as.owner('PUT', `/api/quotes/${id}`, { rev: q.rev, name: q.name, data: { ...q.data, keep: 101 } })).status, 400);
+  // Nobody typed the budget: the one that gives the studio its percentage follows, also when a manager changes hours.
+  const follow = (await save({ budget: null, tax: 7, follows: 20, extras: [], lines: [line(1000)] })).data;
+  assert.equal(follow.budget, Math.ceil((usual * 10) / 0.73 / 100) * 100);
+  const seen = (await save({ lines: [{ ...line(2000), rate: undefined }] }, as.manager)).data;
+  assert.deepEqual([seen.follows, seen.budget], ['studio', Math.ceil((usual * 20) / 0.73 / 100) * 100]);
+  await save({ follows: 'studio' }, as.manager);
+  assert.equal(ok(await as.owner('GET', `/api/quotes/${id}`)).data.follows, 20);
+  for (const follows of ['studio', 101, true]) assert.equal((await as.owner('PUT', `/api/quotes/${id}`, { rev: q.rev, name: q.name, data: { ...q.data, follows } })).status, 400);
   ok(await link(null));
   ok(await link(other));
 
@@ -715,6 +723,15 @@ test('a client pays their budget, whatever the hours come to', () => {
   assert.deepEqual([null, 130000].map((budget) => priceQuote({ ...d, budget }).keep), [8000, 8000]);
   assert.deepEqual([priceQuote({ ...d, lines: [] }).price, priceQuote({ ...d, lines: [] }).keep], [110000, 90000]);
   assert.deepEqual([priceQuote({ ...d, budget: 5000 }).price, priceQuote({ ...d, budget: 5000 }).tax], [5000, 0]);
+});
+
+test('a budget nobody typed follows the price, a typed one stays', () => {
+  const d = { extras: [{ name: '', cents: 5000 }], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 7, budget: 90000, lines: [{ user_id: 1, hours: 1000, rate: 5000, sell: 7400 }] };
+  assert.deepEqual([followBudget(d), followBudget({ ...d, follows: null }), followBudget({ ...d, follows: 'studio' })], [90000, 90000, 90000]);
+  assert.equal(followBudget({ ...d, follows: 'price' }), 79000);
+  assert.equal(followBudget({ ...d, follows: 'price', lines: [], extras: [] }), null);
+  const budget = followBudget({ ...d, follows: 20 });
+  assert.equal(priceQuote({ ...d, budget }).share, 20);
 });
 
 test('a budget that is too small leaves the studio nothing and the owner the rest', () => {
