@@ -11,8 +11,7 @@ import { BLOCKS, COLORS, as, DEEPEST, LISTS, SHORTCUTS, insert, lengthOf, linkif
 const TAGS = { c: 'code', s: 's', u: 'u', i: 'i', b: 'b' };
 const isList = (b) => LISTS.includes(b?.t);
 const STEP = 26; // px a level of a list goes in, the same as --step in style.css
-const TODO = 14; // the toggle of a to-do is this much wider
-const boxHit = (e, el, n = 0, w = STEP) => { const x = e.clientX - el.getBoundingClientRect().left - STEP * n; return x >= 0 && x < w; };
+const boxHit = (e, el, n = 0) => { const x = e.clientX - el.getBoundingClientRect().left - STEP * n; return x >= 0 && x < STEP; };
 
 // ---------- text to page and back ----------
 function drawSpans(spans) {
@@ -65,7 +64,7 @@ export function showText(blocks, { name, onTick } = {}) {
     const i = [...el.childNodes].indexOf(line);
     if (i < 0 || e.target.closest('a')) return;
     if (folds && now[i].t === 'fold' && getSelection().isCollapsed) { folds.toggle(now, i); folds.apply(el, now); }
-    if (onTick && now[i].t === 'todo' && boxHit(e, line, now[i].n, STEP + TODO)) {
+    if (onTick && now[i].t === 'todo' && boxHit(e, line, now[i].n)) {
       const done = !now[i].d;
       line.classList.toggle('done', done);
       onTick(i, textOf(now[i].s), done);
@@ -922,7 +921,7 @@ export function createEditor({ blocks: start, onChange, onCaret, label, savePhot
     const link = e.target.closest('a');
     if (link && getSelection().isCollapsed) { e.preventDefault(); window.open(link.href, '_blank', 'noopener,noreferrer'); return; }
     const el = e.target.closest('.b-todo');
-    if (el && boxHit(e, el, blocks[indexOf(el)].n, STEP + TODO)) {
+    if (el && boxHit(e, el, blocks[indexOf(el)].n)) {
       const i = indexOf(el);
       remember('style');
       if (blocks[i].d) delete blocks[i].d; else blocks[i].d = 1;
