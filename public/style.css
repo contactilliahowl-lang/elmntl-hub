@@ -389,8 +389,10 @@ a.hub-title:hover { color: var(--accent); }
 .tl-days > .now::before {
   content: ""; position: absolute; z-index: -1; left: 50%; top: -1px; width: 24px; height: 20px; margin-left: -12px; border-radius: 6px; background: #b3423a;
 }
-.tl-shade { position: absolute; inset: 58px 0 0; pointer-events: none; }
-.tl-shade i { position: absolute; top: 0; bottom: 0; background: #17171a; }
+.tl-shade { position: absolute; z-index: 0; inset: 58px 0 0; pointer-events: none; }
+/* The column of names goes on under the last row, with its line down to the bottom. */
+.tl-shade::before { content: ""; box-sizing: border-box; position: sticky; left: 0; z-index: 1; display: block; width: var(--name-w); height: 100%; background: var(--bg); border-right: 1px solid var(--line); }
+.tl-shade i { position: absolute; top: 0; bottom: 0; background: linear-gradient(#17171a, transparent); }
 .tl-shade .today { width: 1px; background: #b3423a; }
 .today-dot { position: absolute; top: 53px; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; background: #e5564c; }
 .tl-shade .month { width: 1px; background: #1c1c1f; }
