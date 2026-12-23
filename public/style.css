@@ -258,10 +258,11 @@ select.pill option { background: var(--raised); }
   content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--fill, 0px) - var(--run) - 120px); width: 120px; opacity: 0;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--dot) 30%, #ffffff30), transparent); animation: sweep 3s var(--beat, 0ms) infinite ease-in-out;
 }
-/* The name is bright on the filled part and quiet after it. */
-.what {
+/* The name and its arrow are bright on the filled part and quiet after it. */
+.what, .bar .twist {
   --at: calc(var(--fill, 0px) - var(--what, 0px) - var(--shift, 0px));
-  color: transparent; background: linear-gradient(90deg, color-mix(in srgb, var(--dot) 70%, #fff) var(--at), color-mix(in srgb, var(--dot) 72%, #4a4a4d) var(--at)) text;
+  --ink: linear-gradient(90deg, color-mix(in srgb, var(--dot) 70%, #fff) var(--at), color-mix(in srgb, var(--dot) 72%, #4a4a4d) var(--at));
+  color: transparent; background: var(--ink) text;
 }
 .what .dates { margin-left: 8px; }
 .bar:hover { filter: brightness(1.15); }
@@ -271,7 +272,8 @@ select.pill option { background: var(--raised); }
   display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; white-space: nowrap; pointer-events: none;
   position: relative; translate: var(--shift, 0) 0;
 }
-.bar .twist { width: 20px; height: 24px; margin: 0 -6px 0 -7px; pointer-events: auto; cursor: pointer; }
+.bar .twist { width: 20px; height: 24px; margin: 0 -6px 0 -7px; pointer-events: auto; cursor: pointer; --at: calc(var(--fill, 0px) - var(--shift, 0px) - 3px); opacity: 1; }
+.bar .twist:hover { background: var(--ink) text, linear-gradient(#ffffff1c, #ffffff1c); }
 .bar .dates { font-size: 12px; }
 .bar .avatar { width: 20px; height: 20px; margin-right: -4px; background: #6a6a66; }
 .edge { position: absolute; z-index: 1; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
@@ -306,7 +308,7 @@ dialog.trash { width: min(560px, calc(100vw - 32px)); padding: 0; }
 .archived .tl-name, .archived .bar { --c: #191a1b; color: #a3a09b; }
 .archived .bar { background: var(--c); }
 .archived .fill { display: none; }
-.archived .what { background: none; color: inherit; }
+.archived .what, .archived .bar .twist { background: none; color: inherit; }
 .archived .bar .avatar { opacity: .6; }
 .name.none-here { display: block; line-height: var(--row); }
 .name.none-here:hover { text-decoration-color: transparent; }
