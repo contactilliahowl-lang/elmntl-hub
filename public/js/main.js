@@ -1,4 +1,4 @@
-import { PAGE, api, attempt, field, h, setPeople, thisMonth, toast } from './util.js';
+import { PAGE, api, attempt, colorOf, field, h, setPeople, thisMonth, toast } from './util.js';
 import { showTimeline } from './timeline.js';
 import { showReports } from './reports.js';
 import { showEarnings } from './earnings.js';
@@ -98,18 +98,20 @@ async function start() {
   if (!me) return showLogin();
   // ---------- people ----------
   const myName = h('span', { class: 'account-name' }, me.name);
+  const account = h('div', { class: 'account' }, myName, h('button', { class: 'tool', 'aria-label': 'Settings', title: 'Settings', onclick: () => settings() }, icon('settings')));
+  const drawMe = () => { myName.textContent = me.name; account.style.setProperty('--me', colorOf(me.id)); };
   const loadPeople = () => {
     knowPeople = api('GET', '/users').then((users) => {
       setPeople(users);
       me.name = users.find((u) => u.id === me.id).name;
-      myName.textContent = me.name;
+      drawMe();
     }).catch(() => {});
     return knowPeople;
   };
   onLive((e) => { if (e.people || e.type === 'open') loadPeople(); });
   await loadPeople();
   const settings = (tab) => openSettings({
-    me, tab, install: installRow, changed: () => { myName.textContent = me.name; },
+    me, tab, install: installRow, changed: drawMe,
     onClose: () => { if (refresh) attempt(refresh); attempt(async () => refreshCard()); window.dispatchEvent(new Event('favorites')); },
   });
 
@@ -172,12 +174,12 @@ async function start() {
   app.replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side', 'aria-label': 'Main' },
       h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 }), dev && h('span', { class: 'dev-tag' }, 'DEV')),
-      h('div', { class: 'links' }, links.flatMap((a, i) => {
+      h('div', { class: 'side-main' }, h('div', { class: 'links' }, links.flatMap((a, i) => {
         const group = PAGES[a.dataset.page].group;
         return [group && group !== PAGES[links[i - 1]?.dataset.page]?.group && h('div', { class: 'links-group' }, group), a, a.dataset.page === 'reports' && people];
       }).filter(Boolean)),
-      favorites,
-      h('div', { class: 'account' }, myName, h('button', { class: 'tool', 'aria-label': 'Settings', title: 'Settings', onclick: () => settings() }, icon('settings')))),
+      favorites),
+      account),
     page));
 
   let run = 0;

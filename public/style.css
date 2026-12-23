@@ -139,17 +139,26 @@ select.pill option { background: var(--raised); }
 .mention.new .dot { background: #e5484d; }
 
 /* Frame */
-.shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); height: 100dvh; }
-.side { display: flex; flex-direction: column; gap: 14px; padding: 14px 10px; background: var(--raised); border-right: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 9px; padding: 5px 10px; }
-.brand img { flex: 0 1 auto; min-width: 0; width: 136px; height: auto; }
+/* The menu is an island of its own, and the page beside it keeps the same distance from the window's edges. */
+.shell { display: grid; grid-template: minmax(0, 1fr) / 200px minmax(0, 1fr); gap: 14px; height: 100dvh; padding: 7px; }
+.side { display: flex; flex-direction: column; overflow: hidden; border-radius: 7px; background: var(--raised); }
+.side-main { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 0 14px 14px; overflow: hidden auto; scrollbar-width: thin; }
+.brand { flex: none; display: flex; align-items: center; gap: 9px; padding: 20px 20px 35px; }
+.brand img { flex: 0 1 auto; min-width: 0; width: 160px; height: auto; }
 .links { display: grid; gap: 2px; }
 .links a { padding: 6px 10px; border-radius: 6px; color: var(--muted); }
 .links a:hover { background: var(--hover); }
 .links a[aria-current] { background: #28292f; color: var(--text); }
 .links-group { display: flex; align-items: center; gap: 14px; margin-top: 12px; padding: 4px 0 4px 10px; color: #6f7480; font-size: 12.5px; }
 .links-group::after { content: ""; flex: 1; height: 1px; background: #ffffff24; }
-.account { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 0 0 0 10px; }
+/* Glows in your own color: --me only gives the hue, the light comes from the gradient under it. */
+.account {
+  flex: none; display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 14px;
+  background: linear-gradient(var(--me, #3e8ef7), var(--me, #3e8ef7)),
+    linear-gradient(#1b1b1d00, #5414241a 17%, #8d0e2a33 34%, #c607304d 52%, #ff003766 68.75%, #ff3661bb 86.5%, #ff6183),
+    var(--raised);
+  background-blend-mode: hue, normal;
+}
 .account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 #page { overflow: auto; min-width: 0; }
 .page-box { padding: 20px 28px 60px; max-width: 1180px; display: grid; gap: 18px; }
@@ -537,7 +546,7 @@ td input.num { width: 90px; }
 td .prefixed input { width: 110px; }
 
 /* Reports: months on the left, the open one on the right */
-.people { display: grid; gap: 1px; max-height: 40vh; overflow: auto; scrollbar-width: thin; }
+.people { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; max-height: 40vh; overflow: hidden auto; scrollbar-width: thin; }
 .people:empty { display: none; }
 .links .people a { display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 18px; font-size: 13px; }
 /* --base: the open month's share of the width beside the list, 0 without room for both. --part: what it takes now. */
@@ -835,8 +844,9 @@ dialog > * + * { margin-top: 12px; }
 }
 @media (max-width: 760px) {
   :root { --name-w: 150px; }
-  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .shell { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0; }
+  .side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-radius: 0; border-bottom: 1px solid var(--line); }
+  .side-main { display: contents; }
   .brand { display: none; }
   .links { display: flex; order: 2; width: 100%; overflow-x: auto; scrollbar-width: none; }
   .links a { white-space: nowrap; }
@@ -846,7 +856,7 @@ dialog > * + * { margin-top: 12px; }
   .settings-close { top: 10px; right: 10px; }
   .settings-page { padding: 16px; }
   .links-group { display: none; }
-  .account { margin: 0; padding: 0; width: 100%; }
+  .account { width: 100%; height: auto; padding: 0; background: none; }
   .page-box { padding: 16px 14px 50px; }
   .full .bar-top { padding: 10px 12px; }
   .chips { margin: 0; order: 5; }
