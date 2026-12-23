@@ -3,7 +3,7 @@ import { addDays, api, attempt, dialog, field, h, money, monthName, num, numberI
 import { closePop, icon, pageIcon, pop } from './pop.js';
 import { choosePill, moneyCell, sizable, textCell } from './months.js';
 import { openCard } from './card.js';
-import { fitBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice } from './quote.js';
+import { fitBudget, HELPER_HOURS, lineCost, lineSell, marginPrice, priceQuote, sellPrice, settleQuote } from './quote.js';
 
 export const showCalculator = (box, { me, args }) => (args[0] ? showOne(box, me, args[0]) : showList(box, me));
 const open = (id) => { location.hash = `#/calculator/${id}`; };
@@ -267,7 +267,7 @@ async function showOne(box, me, id) {
       text: `These numbers go into reports and Earnings, ${monthName(plan.month)}. After that, what you change here changes there too.`,
       fields: [
         h('div', { class: 'quote-plan' },
-          plan.hours.map((x) => line(x.name, change(x.from, x.to, hrs))),
+          plan.hours.map((x) => line(x.name, x.pay === null ? change(x.from, x.to, hrs) : `${x.from ? `${hrs(x.from)} → ` : ''}${money(x.pay)}`)),
           plan.costs && line('Extra costs', money(plan.costs.reduce((s, x) => s + x.cents, 0))),
           plan.budget && line(`Budget${plan.budget.monthly ? ' a month' : ''}`, change(plan.budget.from, plan.budget.to, money)),
           !plan.hours.length && !plan.costs && !plan.budget && h('p', { class: 'muted' }, 'Nothing changes yet. The numbers go in as you write them.')),
@@ -353,7 +353,7 @@ async function showOne(box, me, id) {
     late = !!at && box.contains(at) && at.dataset.key === 'name' && at.value !== at.defaultValue;
     if (late) return;
     const { data: d } = q;
-    const t = priceQuote(d);
+    const t = owner ? settleQuote(d, q.people.filter((u) => u.owner).map((u) => u.id)) : priceQuote(d);
     const set = (key) => (v) => save((now) => { now[key] = v; });
     const share = (key, label) => h('span', { class: 'percent' }, numberInput({ value: d[key], key, label, save: set(key) }), '%');
     const option = (label, hint, ...controls) => h('div', { class: 'quote-option' }, h('div', { class: 'grow' }, h('div', {}, label), h('div', { class: 'muted small' }, hint)), controls);
@@ -365,8 +365,9 @@ async function showOne(box, me, id) {
     const paid = priced && owner; // what the studio pays is only for owners
     const team = q.people.filter((u) => u.active || d.lines.some((l) => l.user_id === u.id && l.hours));
     // What is left of the price for the one who does most of the work, once everyone else, costs and taxes are paid.
-    const lead = paid && d.lines.find((l) => l.user_id === leadId() && l.hours);
-    const left = lead && Math.round(((t.keep + lineCost(lead)) * 100) / lead.hours);
+    // When the budget is small that is an owner's pay, and the studio keeps nothing.
+    const lead = paid && d.lines.find((l) => l.user_id === (t.rest?.user_id ?? leadId()) && l.hours);
+    const left = lead && Math.round(((t.keep + (t.rest?.cents ?? lineCost(lead))) * 100) / lead.hours);
     const pickMarket = (e) => choosePill(e.currentTarget, {
       list: Object.keys(q.markets), now: d.market, label: 'Client from', look: (m) => `${m} × ${num(q.markets[m])}`,
       save: (m) => save((now) => { now.market = m; now.coef = q.markets[m]; }),
@@ -379,7 +380,7 @@ async function showOne(box, me, id) {
         cell(numberInput({ value: l.hours / 100, key: `h${u.id}`, label: `Hours of ${u.name}`, save: (n) => setLine(u, (x) => { x.hours = Math.round(n * 100); }) })),
         paid && soft(moneyCell({ cents: l.rate, key: `r${u.id}`, label: `Studio price of ${u.name}`, save: (n) => setLine(u, (x) => { x.rate = Math.round(n * 100) || u.rate; }) })),
         priced && soft(moneyCell({ cents: sellPrice(l, d), key: `s${u.id}`, label: `Sell price of ${u.name}`, save: (n) => setLine(u, (x) => { x.sell = n ? (n * 100) / q.data.coef : u.sell; }) })),
-        paid && cell(money(lineCost(l))),
+        paid && (t.rest?.user_id === u.id ? h('td', { class: 'num', title: `What is left of the budget. Usually ${money(lineCost(l))}.` }, money(t.rest.cents)) : cell(money(lineCost(l)))),
         priced && h('td', { class: `num ${loses ? 'danger-text' : ''}`, title: loses ? 'Sold for less than the studio pays' : null }, money(lineSell(l, d))));
     };
 
@@ -418,11 +419,11 @@ async function showOne(box, me, id) {
           t.extra > 0 && sum('Extra costs', t.extra),
           h('div', { class: 'quote-total' }, sum('Client price', t.price, 'total'), t.full > t.price && h('div', { class: 'muted' }, `(should cost ${money(t.full)})`)),
           paid && [
-            sum('Studio pays people', t.people, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
+            !t.rest && sum('Studio pays people', t.people, 'muted'), t.extra > 0 && sum('Extra costs', t.extra, 'muted'),
             t.tax > 0 && sum(`Taxes ${percent(d.tax)}`, t.tax, 'muted'),
-            sum(`Studio keeps${t.work ? `, ${percent(t.share)}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
-            sum('Lowest without losing money', t.least, 'muted'),
-            lead && h('div', { class: 'quote-left' }, sum(`Left per hour for ${person(lead.user_id).name}`, left, left < 0 ? 'danger-text' : ''),
+            !t.rest && sum(`Studio keeps${t.work ? `, ${percent(t.share)}` : ''}`, t.keep, t.keep < 0 ? 'danger-text' : ''),
+            !t.rest && sum('Lowest without losing money', t.least, 'muted'),
+            lead && h('div', { class: `quote-left ${t.rest && !t.extra && !t.tax ? 'first' : ''}` }, t.rest && sum(`Left for ${person(lead.user_id).name}`, t.rest.cents), sum(`Left per hour for ${person(lead.user_id).name}`, left, left < 0 ? 'danger-text' : ''),
               h('div', { class: 'muted small' }, `After helpers, costs and taxes.${lead.rate ? ` Usual rate: ${money(lead.rate)}.` : ''}`)),
           ],
           q.project ? [

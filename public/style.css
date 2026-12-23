@@ -697,6 +697,7 @@ table.tasks.sized { min-width: 0; }
 .quote-dice .ico { width: 20px; height: 20px; transition: transform var(--t) var(--ease); }
 .quote-budget .danger-text { color: var(--red); }
 .quote-left { padding-top: 10px; border-top: 1px solid var(--line); }
+.quote-left.first { padding-top: 0; border-top: 0; }
 .quote-extra { display: flex; align-items: center; gap: 8px; min-height: 38px; border-bottom: 1px solid var(--line); }
 .quote-extra input { height: 30px; border-color: transparent; background: none; }
 .quote-extra input:hover { background: #ffffff0a; }

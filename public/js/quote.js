@@ -27,6 +27,18 @@ export const sellPrice = (l, d) => Math.round((l.sell ?? l.auto ?? marginPrice(l
 export const lineCost = (l) => Math.round((l.hours * (l.rate ?? 0)) / 100);
 export const lineSell = (l, d) => Math.round((l.hours * sellPrice(l, d)) / 100);
 
+// The same, for when the client's budget doesn't cover what everyone usually gets. Then the studio keeps nothing: the others are paid
+// as always, and the owner with the most hours gets what is left. rest is that, { user_id, cents }, or null when there is enough.
+// owners: ids of those who can get less. Nobody else's pay ever gets smaller by itself.
+export function settleQuote(d, owners) {
+  const t = priceQuote(d);
+  const own = d.budget && t.keep < 0 && d.lines.filter((l) => l.hours && owners.includes(l.user_id)).sort((a, b) => b.hours - a.hours)[0];
+  if (!own) return { ...t, rest: null };
+  const usual = lineCost(own);
+  const cents = Math.max(0, usual + t.keep);
+  return { ...t, people: t.people - usual + cents, keep: t.keep + usual - cents, rest: { user_id: own.user_id, cents } };
+}
+
 // How many hours one helper gets on a project when the hours come from a budget.
 export const HELPER_HOURS = [9, 20];
 // Hours for a client's budget: as close to it as whole hours get, and never above it. Prices are what an hour costs the client.

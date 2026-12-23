@@ -1,7 +1,7 @@
 // A calculation puts its numbers into its project: hours into people's reports, the client price and extra costs into Earnings.
 // quotes.sent keeps what was put there last. Only what changed in the calculation since then is put again, so a number
 // that someone corrected by hand stays. What is already paid is never touched.
-import { priceQuote } from '../public/js/quote.js';
+import { settleQuote } from '../public/js/quote.js';
 import { priceOf, rateFor, setMonthlyBudget } from './money.js';
 
 const MOST = 74_400; // hours in a month, as in reports
@@ -16,7 +16,15 @@ const hoursIn = (db, uid, month, id) => db.get('SELECT hundredths FROM hours WHE
 const lineIn = (db, uid, month, id) => db.get('SELECT cents, status FROM report_lines WHERE user_id=? AND month=? AND project_id=?', uid, month, id);
 const isPaid = (db, uid, month, id) => !!db.get('SELECT 1 FROM paid_months WHERE user_id=? AND month=?', uid, month) || lineIn(db, uid, month, id)?.status === 'paid';
 
+export const ownerIds = (db) => db.all("SELECT id FROM users WHERE role='owner'").map((u) => u.id);
+// What this person got for the project in other months than this one.
+const earlierPay = (db, uid, month, id) => db.all(`SELECT h.month, h.hundredths, NULL AS cents FROM hours h WHERE h.user_id=? AND h.project_id=? AND h.month<>?
+    AND NOT EXISTS (SELECT 1 FROM report_lines l WHERE l.user_id=h.user_id AND l.project_id=h.project_id AND l.month=h.month AND l.cents IS NOT NULL)
+  UNION ALL SELECT month, 0, cents FROM report_lines WHERE user_id=? AND project_id=? AND month<>? AND cents IS NOT NULL`, uid, id, month, uid, id, month)
+  .map((x) => ({ month: x.month, cents: x.cents ?? priceOf(x.hundredths, rateFor(db, uid, x.month)) }));
+
 // What would change. Someone's hours are { name, from, to }, the budget is { from, to }, costs are the new list.
+// Who gets what is left of a small budget has pay, an amount instead of hours.
 export function planSend(db, q, p, now) {
   const { status, monthly } = moneyOf(db, p);
   const month = monthFor(p, monthly, now);
@@ -27,32 +35,35 @@ export function planSend(db, q, p, now) {
   // Without anyone's hours it is empty or was just reset. That never clears a report.
   if (!q.data.lines.some((l) => l.hours)) return out;
 
+  const { price, rest } = settleQuote(q.data, ownerIds(db));
   const lines = new Map(q.data.lines.map((l) => [l.user_id, l]));
   for (const uid of new Set([...lines.keys(), ...Object.keys(sent.hours).map(Number)])) {
     const was = sent.hours[uid];
     const { hours, rate } = lines.get(uid) ?? { hours: 0, rate: was.rate };
-    if (was ? was.hours === hours && was.rate === rate : !hours) continue;
+    const pay = hours && rest?.user_id === uid ? rest.cents : null;
+    if (was ? was.hours === hours && was.rate === rate && (was.pay ?? null) === pay : !hours) continue;
     const user = db.get('SELECT name FROM users WHERE id=?', uid);
     if (!user) continue;
     if (isPaid(db, uid, month, p.id)) { out.paid.push(user.name); continue; }
     // The calculation is for the whole project, so hours already in other months count as part of it.
     let other = 0;
+    let got = 0;
     if (!monthly) {
       other = db.get('SELECT COALESCE(SUM(hundredths),0) AS n FROM hours WHERE user_id=? AND project_id=? AND month<>?', uid, p.id, month).n;
-      const moves = last && last.month !== month && last.hours[uid]; // (its end date changed: these come along)
-      if (moves && hoursIn(db, uid, last.month, p.id) === moves.put && !isPaid(db, uid, last.month, p.id)) other -= moves.put;
+      const comes = last && last.month !== month && last.hours[uid] && hoursIn(db, uid, last.month, p.id) === last.hours[uid].put && !isPaid(db, uid, last.month, p.id);
+      got = earlierPay(db, uid, month, p.id).reduce((s, x) => (comes && x.month === last.month ? s : s + x.cents), 0);
+      if (comes) other -= last.hours[uid].put; // (its end date changed: these come along)
     }
-    const to = Math.min(MOST, Math.max(0, hours - other));
+    const to = pay !== null ? 0 : Math.min(MOST, Math.max(0, hours - other));
     const from = hoursIn(db, uid, month, p.id);
-    const cents = to && rate && rate !== rateFor(db, uid, month) ? priceOf(to, rate) : null;
-    if (hours) next.hours[uid] = { hours, rate, put: to, cents }; else delete next.hours[uid];
-    out.hours.push({ user_id: uid, name: user.name, from, to, cents, same: from === to && (lineIn(db, uid, month, p.id)?.cents ?? null) === cents });
+    const cents = pay !== null ? Math.max(0, pay - got) || null : to && rate && rate !== rateFor(db, uid, month) ? priceOf(to, rate) : null;
+    if (hours) next.hours[uid] = { hours, rate, pay, put: to, cents }; else delete next.hours[uid];
+    out.hours.push({ user_id: uid, name: user.name, from, to, cents, pay: pay === null ? null : cents ?? 0, same: from === to && (lineIn(db, uid, month, p.id)?.cents ?? null) === cents });
   }
 
   const costs = q.data.extras.filter((x) => x.cents).map((x) => ({ label: x.name || 'Extra cost', cents: x.cents }));
   if (JSON.stringify(costs) !== JSON.stringify(sent.extras.map(({ label, cents }) => ({ label, cents })))) out.costs = costs;
 
-  const { price } = priceQuote(q.data);
   if (price !== sent.price) {
     const own = monthly ? db.all('SELECT month, budget, status FROM project_months WHERE project_id=? ORDER BY month', p.id) : [];
     const done = monthly ? own.find((r) => r.month === month)?.status : status;
@@ -100,7 +111,7 @@ export function send(db, q, p, now) {
               ON CONFLICT (user_id, month, project_id) DO UPDATE SET cents=excluded.cents`, uid, month, p.id, cents);
       tidy(db, uid, month);
     }
-    if (to && uid !== p.lead_id && db.get('SELECT 1 FROM users WHERE id=? AND active=1', uid)) db.run('INSERT OR IGNORE INTO project_members VALUES (?,?)', p.id, uid);
+    if ((to || cents) && uid !== p.lead_id && db.get('SELECT 1 FROM users WHERE id=? AND active=1', uid)) db.run('INSERT OR IGNORE INTO project_members VALUES (?,?)', p.id, uid);
   }
   if (plan.costs) {
     // Each cost keeps its line: first the one that is the same, then the one with its name, then any that is left.

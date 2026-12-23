@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../server/db.js';
-import { fitBudget, marginPrice, priceQuote } from '../public/js/quote.js';
+import { fitBudget, marginPrice, priceQuote, settleQuote } from '../public/js/quote.js';
 import { splitLines } from '../server/quotes.js';
 
 let server, base, db;
@@ -580,6 +580,22 @@ test('a calculation puts its numbers into reports and earnings', async () => {
   assert.deepEqual([(await row('2038-04')).hours, await earned(film, '2038-04')], [30, [151000, usual * 30, 1000]]);
   assert.equal(db.get('SELECT COUNT(*) AS n FROM hours WHERE project_id=?', film).n, 1);
 
+  // A budget that is too small: the owner gets what is left, as an amount. Others are paid as always.
+  const tight = [line(1000), { user_id: ids.owner, hours: 4000, rate: 5000, sell: 7400 }];
+  const mine = async () => ok(await as.owner('GET', `/api/reports/${ids.owner}/2038-04`)).rows.find((r) => r.project_id === film);
+  const budget = usual * 10 + 50000;
+  await save({ lines: tight, extras: [], tax: 0, budget });
+  assert.deepEqual([(await row('2038-04')).hours, (await mine()).hours, (await mine()).price], [10, 0, 50000]);
+  assert.deepEqual(await earned(film, '2038-04'), [budget, budget, 0]);
+  assert.equal(ok(await as.owner('GET', '/api/quotes')).quotes.find((x) => x.id === id).keep, 0);
+  await save({ budget: budget + 10000 });
+  assert.equal((await mine()).price, 60000);
+  await save({ budget: null });
+  assert.deepEqual([(await mine()).hours, (await mine()).price], [40, 200000]);
+  await save({ budget, lines: [line(3000), { ...tight[1], hours: 0 }], extras: [{ name: 'Fonts', cents: 1000 }] });
+  await save({ budget: null, tax: 7 });
+  assert.equal((await mine())?.price ?? 0, 0);
+
   // One calculation for a project. Choosing another one takes the numbers along.
   const second = ok(await as.owner('POST', '/api/quotes', {})).id;
   assert.equal((await as.owner('PUT', `/api/quotes/${second}/link`, { project_id: film })).status, 409);
@@ -616,6 +632,18 @@ test('a client never pays more than their budget', () => {
   assert.deepEqual([under.full, under.price, under.keep], [130000, 130000, 8000]);
   assert.deepEqual(priceQuote({ ...d, budget: null }), under);
   assert.deepEqual([priceQuote({ ...d, budget: 5000 }).price, priceQuote({ ...d, budget: 5000 }).tax], [5000, 0]);
+});
+
+test('a budget that is too small leaves the studio nothing and the owner the rest', () => {
+  const line = (user_id, hours, rate, sell) => ({ user_id, hours, rate, sell });
+  const d = { extras: [], rush: 25, rush_on: false, hour: 3200, margin: 32, coef: 1, tax: 7, budget: 90000, lines: [line(1, 4000, 5000, 7400), line(2, 1200, 1500, 2200), line(3, 1500, 1500, 2200)] };
+  const t = settleQuote(d, [1]);
+  assert.deepEqual([t.price, t.full, t.people, t.tax, t.keep, t.rest], [90000, 355400, 83700, 6300, 0, { user_id: 1, cents: 43200 }]);
+  // Enough for everyone, no budget, or no owner in it: as always.
+  for (const [x, owners] of [[{ ...d, budget: 300000 }, [1]], [{ ...d, budget: null }, [1]], [d, [9]]]) assert.deepEqual(settleQuote(x, owners), { ...priceQuote(x), rest: null });
+  // Not even enough for the others.
+  const none = settleQuote({ ...d, budget: 30000 }, [1]);
+  assert.deepEqual([none.rest.cents, none.keep], [0, 30000 - 2100 - 40500]);
 });
 
 test('hours from a budget come close to it and never above', () => {

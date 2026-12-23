@@ -8,10 +8,10 @@ import {
 import { cleanCaret, createLive } from './live.js';
 import { cleanBody, createFiles, isImage, safeLink, plainComment, taggedIn, taggedInComment } from './card.js';
 import { buildEarnings, buildReport, earningMonths, listSubscriptions, rateFor, reportMonths, setMonthlyBudget, setRate, setSubscriptionPrice } from './money.js';
-import { hasChanges, planSend, send, takeBack } from './send.js';
+import { hasChanges, ownerIds, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
-import { marginPrice, priceQuote } from '../public/js/quote.js';
+import { marginPrice, settleQuote } from '../public/js/quote.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = {
@@ -876,15 +876,16 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       data: owner ? q.data : { ...open, lines: q.data.lines.map(hidden) },
       project: p && { id: p.id, name: p.name, icon: p.icon, ...(plan ? { month: plan.month, on: !!sent, changes: hasChanges(plan), paid: plan.paid } : {}) },
       people: db.all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map((u) => ({
-        id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? null, ...(owner ? { rate: rateNow(u.id) } : { auto: marginPrice(rateNow(u.id), q.data) }),
+        id: u.id, name: u.name, active: !!u.active, sell: sells[u.id] ?? null, ...(owner ? { rate: rateNow(u.id), owner: u.role === 'owner' } : { auto: marginPrice(rateNow(u.id), q.data) }),
       })),
     };
   };
   route('GET', '/api/quotes', 'manager', ({ me }) => {
+    const owners = ownerIds(db);
     const all = db.all('SELECT q.id, u.name AS by_name FROM quotes q LEFT JOIN users u ON u.id=q.by_id ORDER BY q.id DESC').map(({ id, by_name }) => {
       const q = findQuote(id);
       const p = quoteProject(q);
-      const { price, hours, keep } = priceQuote(q.data);
+      const { price, hours, keep } = settleQuote(q.data, owners);
       return { id, name: q.name, preset: q.preset, by_name, created_at: q.created_at, hours, price, ...(me.role === 'owner' ? { keep } : {}), project: p && { id: p.id, name: p.name, icon: p.icon } };
     });
     return {
@@ -968,7 +969,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   route('GET', '/api/quotes/:id/link/:project', 'owner', ({ params }) => {
     const q = findQuote(params.id);
     const { month, hours, costs, budget, paid } = planSend(db, q, projectFor(q, params.project), thisMonth());
-    return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to }) => ({ name, from, to })), costs, budget: budget && !budget.same ? budget : null, paid };
+    return { month, hours: hours.filter((x) => !x.same).map(({ name, from, to, pay }) => ({ name, from, to, pay })), costs, budget: budget && !budget.same ? budget : null, paid };
   });
   // Choose its project, or none. With bind, which only owners can, its numbers go there and follow from then on.
   route('PUT', '/api/quotes/:id/link', 'manager', ({ me, params, body }) => db.tx(() => {
