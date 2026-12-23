@@ -114,7 +114,8 @@ async function showOne(box, me, id) {
     const now = q.data.lines.filter((l) => l.hours && l.user_id !== leadId()).map((l) => l.user_id);
     return now.length || hoursOf(leadId()) || !picked ? now : picked.filter((uid) => uid !== leadId());
   };
-  const before = []; // the hours before each roll, to go back
+  const before = []; // budget, lead and hours before each roll or reset, to go back
+  const remember = () => before.push({ budget: q.data.budget ?? null, lead: q.data.lead ?? null, picked, hours: new Map(q.data.lines.map((l) => [l.user_id, l.hours])) });
   const between = (from, to, at = Math.random()) => from + at * (to - from);
   // roll: another mix. Otherwise helpers keep their share of the hours, or start in the middle of what is usual.
   const fit = async (budget, { lead = leadId(), helpers = helperIds(), roll = false } = {}) => {
@@ -135,7 +136,7 @@ async function showOne(box, me, id) {
       if (hours?.some((n, k) => n !== old[k])) break;
     }
     if (!hours) { toast(helpers.length ? `That budget is too small: a helper gets at least ${HELPER_HOURS[0]} hours. Try fewer helpers.` : 'That budget is too small.', 'error'); return act((d) => Object.assign(d, { budget, lead })); }
-    before.push(q.data.lines.map((l) => [l.user_id, l.hours]));
+    remember();
     picked = helpers;
     return act((d) => {
       Object.assign(d, { budget, lead });
@@ -149,8 +150,22 @@ async function showOne(box, me, id) {
   };
   const goal = () => q.data.budget || priceQuote(q.data).price; // without a budget, the price it has now
   const goBack = () => {
-    const last = new Map(before.pop());
-    return act(({ lines }) => { for (const l of lines) l.hours = last.get(l.user_id) ?? 0; });
+    const { hours, budget, lead, picked: helpers } = before.pop();
+    picked = helpers;
+    return act((d) => {
+      Object.assign(d, { budget, lead });
+      for (const l of d.lines) l.hours = hours.get(l.user_id) ?? 0;
+    });
+  };
+  // Prices, settings and extra costs stay.
+  const canReset = () => !!(q.data.budget || q.data.lead || picked?.length || q.data.lines.some((l) => l.hours));
+  const reset = () => {
+    remember();
+    picked = null;
+    return act((d) => {
+      Object.assign(d, { budget: null, lead: null });
+      for (const l of d.lines) l.hours = 0;
+    });
   };
   const chooseHelper = (uid) => {
     const now = helperIds();
@@ -178,7 +193,8 @@ async function showOne(box, me, id) {
           h('div', { class: 'quote-helpers' }, q.people.filter((u) => u.id !== lead && (u.active || helpers.includes(u.id))).map((u) => h('button', {
             class: 'quote-helper', 'aria-pressed': String(helpers.includes(u.id)), onclick: () => chooseHelper(u.id),
           }, u.name)))),
-        before.length > 0 && h('button', { class: 'btn quote-dice', title: 'Back to the hours before', 'aria-label': 'Back to the hours before', onclick: goBack }, icon('undo')),
+        before.length > 0 && h('button', { class: 'btn quote-dice', title: 'Go back one step', 'aria-label': 'Go back one step', onclick: goBack }, icon('undo')),
+        h('button', { class: 'btn quote-dice', title: 'Reset budget, helpers and hours', 'aria-label': 'Reset budget, helpers and hours', disabled: !canReset(), onclick: reset }, icon('reset')),
         h('button', {
           class: 'btn primary quote-dice', title: 'Another mix of hours for the same money', 'aria-label': 'Roll another mix',
           onclick: () => { if (goal()) fit(goal(), { roll: true }); else { toast('Type the client budget first.'); box.querySelector('[data-key="budget"]')?.focus(); } },
