@@ -4,6 +4,7 @@ import { newProject, openCard } from './card.js';
 import { createTalk } from './talk.js';
 import { chooseMonth, choosePill, moneyCell, showSide, sideLayout, sizable } from './months.js';
 
+const BALANCE_FROM = 2027; // the studio's balance adds up profits from this year on
 const signed = (cents) => h('span', { class: cents < 0 ? 'loss' : '' }, money(cents));
 const STATUSES = { unfinished: ['Unfinished', 's-frozen'], waiting: ['Done & waiting', 's-in_review'], paid: ['Paid', 's-done'] };
 const statusPill = (s) => h('span', { class: `pill ${STATUSES[s][1]}` }, STATUSES[s][0]);
@@ -71,7 +72,10 @@ export async function showEarnings(box, { me, args }) {
             cells(m))),
           h('tr', { class: 'year-sum' }, h('td', {}, `All of ${year}`), cells({ budget: sum('budget'), people: sum('people'), tax: sum('tax'), extra: sum('extra'), profit: sum('profit') }, true)));
         }))),
-      h('button', { class: 'new-line', onclick: pickMonth }, icon('plus'), 'New month'));
+      h('button', { class: 'new-line', onclick: pickMonth }, icon('plus'), 'New month'),
+      h('div', { class: 'balance' },
+        h('span', { class: 'muted' }, 'Balance ', h('span', { class: 'small' }, `starting from ${BALANCE_FROM}`)),
+        h('span', { class: 'balance-sum' }, signed(months.filter((m) => m.month >= `${BALANCE_FROM}-01`).reduce((s, m) => s + m.profit, 0)))));
   }
 
   function chooseMethod(ev, p) {

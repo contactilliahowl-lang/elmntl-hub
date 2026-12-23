@@ -746,6 +746,10 @@ table.tasks.sized { min-width: 0; }
 .m-purple { --c: #4b3566; --dot: #b18be0; }
 .pill.plain { max-width: 100%; }
 span.pill.plain::before { display: none; }
+.earn .report-list { display: flex; flex-direction: column; }
+.earn .report-list > * { flex: none; }
+.balance { display: grid; gap: 2px; margin-top: auto; padding: 32px 10px 0; }
+.balance-sum { font-size: 26px; font-weight: 500; line-height: 34px; font-variant-numeric: tabular-nums; }
 .earn .months { white-space: nowrap; }
 .earn .months th:first-child { width: 34%; }
 .months .year-sum { cursor: default; }
