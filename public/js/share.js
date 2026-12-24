@@ -1,5 +1,5 @@
 // What a client opens with their link: /client#key. It is their hub, or one project.
-import { h, photosFrom } from './util.js';
+import { api, h, photosFrom } from './util.js';
 import { createShared } from './shared.js';
 import { createSharedProject } from './sharedproject.js';
 
@@ -7,7 +7,21 @@ const app = document.getElementById('app');
 const key = /^#([0-9a-f]{64})$/.exec(location.hash)?.[1];
 const from = `/api/share/${key}`;
 photosFrom(`${from}/photos/`);
-const hub = createShared(app);
+// This browser can remove the files it added itself. The keys for that came with them.
+const MINE = 'provided-mine';
+const mine = () => { try { return JSON.parse(localStorage.getItem(MINE)) || {}; } catch { return {}; } };
+const keep = (all) => { try { localStorage.setItem(MINE, JSON.stringify(all)); } catch { /* full or blocked: the studio can still remove it */ } };
+const hub = createShared(app, {
+  from: `${from}/files/`, to: `${from}/files`,
+  took: ({ mine: { id, key: own }, ...c }) => { keep({ ...mine(), [id]: own }); hub.show(c); },
+  canRemove: (a) => !!mine()[a.id],
+  remove: async (a) => {
+    const { [a.id]: own, ...rest } = mine();
+    const c = await api('DELETE', `/share/${key}/files/${a.id}`, { key: own });
+    keep(rest);
+    hub.show(c);
+  },
+});
 const project = createSharedProject(app, `${from}/files/`);
 
 const get = async () => {

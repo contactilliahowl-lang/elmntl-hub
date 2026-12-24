@@ -1,9 +1,11 @@
-// A client's hub as the client sees it: behind their link, and in Client view. It only shows, nothing here changes anything.
+// A client's hub as the client sees it: behind their link, and in Client view. It only shows, except that the client can add files.
 import { fadeOut, h, num, photoUrl, showDate, stagePill } from './util.js';
 import { icon, pageIcon } from './pop.js';
 import { redrawText, showText } from './editor.js';
 import { TABS, clientColor, clientMark, hostOf, shortDay } from './client.js';
 import { shortLink } from './assets.js';
+import { createProvided } from './provided.js';
+import { createRoadmap } from './roadmap.js';
 import { pagesIn, pathTo, quickBox, setPages } from './pages.js';
 
 // Hours of a month, when the studio shows them.
@@ -12,10 +14,13 @@ const workList = (work) => (work && (work.projects.length || work.meetings) ? h(
   work.meetings > 0 && h('div', { class: 'work-head' }, icon('note'), h('span', {}, 'Meetings'), h('span', { class: 'work-hours' }, `${num(work.meetings)}h`))) : '');
 const title = (m, meeting) => (meeting && m.name === 'Untitled' ? shortDay(m.start) : m.name);
 
-// el gets the page. show(c) draws what the server says the client may see.
-export function createShared(el) {
+const tabName = (at) => { const [, name, , long] = TABS.find(([key]) => key === at); return long ?? name; };
+
+// el gets the page. show(c) draws what the server says the client may see. files: what createProvided needs to know about the files.
+export function createShared(el, files) {
   let now = null; // what the studio shows
   let drawn = '';
+  let shownAt = '';
   let open = null; // the meeting or report being read: { id, fill, close }
   // Where they are: { at: 'home' }, { at: 'page', id } or { at: 'meetings' } and so on. The address stays the same, so this goes with the history.
   const placeNow = () => (history.state?.at ? history.state : { at: 'home' });
@@ -23,6 +28,8 @@ export function createShared(el) {
   const go = (to) => { history.pushState(to, ''); place = to; draw(); };
   const back = () => { open?.close(); place = placeNow(); if (now) draw(); };
   addEventListener('popstate', back);
+  const provided = createProvided({ ...files, client: () => ({ name: now.name, mark: () => clientMark(now) }), most: 500 * 1024 ** 2, mostSaid: '500 MB' });
+  let roadmap = null;
 
   function read(m, meeting) {
     const before = document.activeElement;
@@ -57,11 +64,19 @@ export function createShared(el) {
     const parts = {
       meetings: () => list(c.meetings.map((m) => h('button', { class: 'hub-row', onclick: () => read(m, true) }, m.icon ? pageIcon(m.icon) : icon('note'), words(title(m, true), m.first), h('span', { class: 'muted small' }, showDate(m.start))))),
       reports: () => list(c.reports.map((m) => h('button', { class: 'hub-row', onclick: () => read(m) }, m.icon ? pageIcon(m.icon) : icon('date'), words(m.name, m.first)))),
-      projects: () => list(c.projects.map((p) => h('div', { class: 'hub-row still' }, pageIcon(p.icon), words(p.name, `${showDate(p.start)} → ${showDate(p.end)}`), stagePill(p.stage)))),
+      projects: () => {
+        roadmap ??= createRoadmap({ mark: () => clientMark(now) });
+        roadmap.show({ client: c, projects: c.projects });
+        return [list(c.projects.map((p) => h('div', { class: 'hub-row still' }, pageIcon(p.icon), words(p.name, `${showDate(p.start)} → ${showDate(p.end)}`), stagePill(p.stage)))), roadmap.el];
+      },
       links: () => h('div', { class: 'hub-links' }, c.links.map((a) => h('div', { class: 'hub-link' }, h('a', { href: a.url, title: a.url, ...out }, icon('link'), words(a.name === a.url ? shortLink(a.url) : a.name, hostOf(a.url)))))),
     };
     const tabs = TABS.filter(([key]) => c[key]?.length);
     if (parts[place.at] && !c[place.at]?.length) place = { at: 'home' };
+    if (place.at !== 'projects') roadmap = null;
+    const spot = JSON.stringify(place);
+    const scrolled = spot === shownAt ? el.querySelector('.peek-scroll')?.scrollTop ?? 0 : 0; // news don't move what is being read
+    shownAt = spot;
     const home = place.at === 'home';
     const page = home ? c : c.pages.find((p) => p.id === place.id);
     const crumb = (to, picture, name) => h('button', { class: 'crumb', onclick: () => go(to) }, picture, h('span', { class: 'cut' }, name));
@@ -74,10 +89,15 @@ export function createShared(el) {
       (page.icon || home) && h('div', { class: 'page-icon' }, home ? clientMark(c) : pageIcon(page.icon)),
       h('h1', { class: 'peek-title' }, page.name),
       page.body.length > 0 && h('div', { class: 'peek-text' }, showText(page.body, { name: `share-${page.id ?? 'home'}` })),
-      (rows.length || (home && tabs.length)) ? h('div', { class: 'quick-box' }, quickBox(home ? 'Quick Links' : 'Pages', [rows, home && tabs.map(([key, name, look]) => row({ at: key }, icon(look), name))]))
+      (rows.length || (home && tabs.length)) ? h('div', { class: 'quick-box' }, quickBox(home ? 'Quick Links' : 'Pages', [rows, home && tabs.map(([key, name, look, long]) => row({ at: key }, icon(look), long ?? name))]))
         : home && !page.body.length && h('p', { class: 'muted' }, 'Nothing here yet.'))
-      : h('main', { class: 'hub' }, h('section', { class: 'hub-part' }, h('h1', { class: 'hub-title' }, TABS.find(([key]) => key === place.at)[1]), parts[place.at]()));
-    el.replaceChildren(h('div', { class: 'share' }, h('div', { class: 'peek inline' }, top, h('div', { class: 'peek-scroll' }, cover, content))));
+      : h('main', { class: `hub${place.at === 'projects' ? ' wide' : ''}` }, h('section', { class: 'hub-part' }, h('h1', { class: 'hub-title' }, tabName(place.at)), parts[place.at]()));
+    if (home) provided.draw(c);
+    const scroll = h('div', { class: 'peek-scroll' }, cover, home ? h('div', { class: 'with-provided' }, h('div', { class: 'beside' }, content, provided.el)) : content);
+    // A file that is dropped next to the box would open instead of the page.
+    const drag = (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); };
+    el.replaceChildren(h('div', { class: 'share', ondragover: drag, ondrop: (e) => { drag(e); if (home) provided.drop(e); } }, h('div', { class: 'peek inline' }, top, scroll)));
+    scroll.scrollTop = scrolled;
   }
 
   return {

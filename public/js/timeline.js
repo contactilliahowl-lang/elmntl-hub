@@ -5,6 +5,7 @@ import { newProject, openCard, refreshCard } from './card.js';
 import { clientMark } from './client.js';
 import { atMouse, closePop, icon, pageIcon, pop } from './pop.js';
 import { addressOf, askDelete, copyLink, offerUndo, replaced } from './project.js';
+import { fillBar, isReached, sized, stageOf } from './roadmap.js';
 import { openTrash } from './trash.js';
 
 // How long a new sub-item is, and where the line to sub-items leaves the project's bar.
@@ -121,26 +122,9 @@ export async function showTimeline(box, { me, args }) {
     bar.style.width = `${(dayNumber(end) - dayNumber(start) + 1) * dw()}px`;
   }
 
-  // A bar is filled up to the line of today. Done is full, and what has not started stays empty, also when it should have.
-  function fill(bar, stage, start, end) {
-    const days = dayNumber(end) - dayNumber(start) + 1;
-    const gone = stage === 'done' ? days : stage === 'not_started' ? 0 : Math.max(0, Math.min(days, dayNumber(today()) - dayNumber(start) + 0.5));
-    bar.style.setProperty('--fill', `${gone * dw()}px`);
-    bar.classList.toggle('going', gone > 0 && gone < days && stage !== 'frozen');
-  }
+  const fill = (bar, stage, start, end) => fillBar(bar, stage, start, end, dw());
 
-  // A client is as long as the projects inside. Its edges can be pulled further out, and then they stay there.
   const isClient = (p) => p.kind === 'client';
-  function sized(c, list) {
-    const fit = { start: list.map((p) => p.start).sort()[0], end: list.map((p) => p.end).sort().at(-1) };
-    return { fit, start: c.from_day && c.from_day < fit.start ? c.from_day : fit.start, end: c.to_day && c.to_day > fit.end ? c.to_day : fit.end };
-  }
-  function stageOf(list) {
-    const all = new Set(list.map((p) => p.stage));
-    if (all.size === 1) return list[0].stage;
-    if (all.has('in_progress') || all.has('not_started')) return 'in_progress';
-    return all.has('in_review') ? 'in_review' : 'frozen'; // what is left when the rest is done
-  }
   const asProject = (c, list) => ({
     id: c.id, kind: 'client', name: c.name, icon: c.icon, parent_id: null, client_id: null, archived: false, comments: 0, from_day: c.from_day, to_day: c.to_day,
     projects: list, stage: stageOf(list), members: [...new Set(list.flatMap((p) => p.members))], ...sized(c, list),
@@ -562,7 +546,7 @@ export async function showTimeline(box, { me, args }) {
       if (q && named.get(p.client_id)?.toLowerCase().includes(q)) return !view.mine || family.some((x) => x.lead_id === me.id || x.members.includes(me.id));
       return (!view.mine || family.some((x) => x.lead_id === me.id || x.members.includes(me.id))) && (!q || family.some((x) => x.name.toLowerCase().includes(q)));
     });
-    const litOf = (p, children) => children.map((c) => !p.archived && (c.stage === 'done' || (c.stage !== 'not_started' && c.start <= now)));
+    const litOf = (p, children) => children.map((c) => !p.archived && isReached(c, now));
     const add = (p, over = null, isLast = false, lit = []) => {
       const children = isClient(p) ? shown.filter((x) => x.client_id === p.id && !x.archived) : kids.get(p.id) || [];
       const up = row(p, children, over, isLast, lit);

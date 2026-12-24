@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 30; // the newest one below
+const VERSION = 31; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -456,6 +456,30 @@ export function openDb(file, { beforeUpgrade } = {}) {
   }
   // Version 30: one project can have a link too (share). share_files says whether its assets and export link are shown there.
   if (version < 30) db.exec('BEGIN; ALTER TABLE projects ADD COLUMN share_files INTEGER NOT NULL DEFAULT 1; PRAGMA user_version = 30; COMMIT;');
+  // Version 31: files that a client and the studio give each other (provided), next to the client's main page, with a log of who added and
+  // removed what. by_id is empty for the client. take_back is what lets the browser that added a file behind the client's link remove it again.
+  // client_adds and log_shared: whether the client can add files, and sees the log.
+  if (version < 31) {
+    db.exec(`BEGIN;
+      ALTER TABLE assets ADD COLUMN provided INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE assets ADD COLUMN added_at TEXT;
+      ALTER TABLE assets ADD COLUMN take_back TEXT;
+      ALTER TABLE projects ADD COLUMN client_adds INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE projects ADD COLUMN log_shared INTEGER NOT NULL DEFAULT 1;
+      CREATE TABLE provided_log (
+        id INTEGER PRIMARY KEY,
+        client_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        asset_id INTEGER NOT NULL,
+        by_id INTEGER REFERENCES users(id),
+        action TEXT NOT NULL CHECK (action IN ('add','remove')),
+        name TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        team_only INTEGER NOT NULL DEFAULT 0,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX provided_log_client ON provided_log (client_id, id);
+      PRAGMA user_version = 31; COMMIT;`);
+  }
   // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
   // a page with every page it is in, and what a client has with the client.
   // Read projects from live_projects: the other pages have nothing to do with time and money.

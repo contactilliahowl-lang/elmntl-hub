@@ -10,8 +10,10 @@ import { showCalculator } from './calculator.js';
 import { invoiceHash, showInvoice } from './invoice.js';
 import { createShare } from './sharebox.js';
 import { showPreview, viewToggle } from './preview.js';
+import { createRoadmap } from './roadmap.js';
 
-export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive'], ['links', 'Links', 'link']];
+// The last ones have a longer name where there is room for it.
+export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive', 'Projects & roadmap'], ['links', 'Links', 'link', 'Master Links']];
 export const clientColor = (c) => COLORS[c.icon?.split(':')[2]] || PEOPLE_COLORS[c.id % PEOPLE_COLORS.length];
 // The icon someone picked, or the first letter.
 export const clientMark = (c) => (c.icon ? pageIcon(c.icon)
@@ -31,7 +33,7 @@ export async function showClient(box, { me, args }) {
   let users = new Map();
   let months = [];
   const canEdit = p.can_edit;
-  const page = h('div', { class: 'hub' });
+  const page = h('div', { class: `hub${tab === 'projects' ? ' wide' : ''}` });
   const tell = () => window.dispatchEvent(new Event('favorites')); // the menu shows clients and their pages too
 
   async function load() {
@@ -96,13 +98,17 @@ export async function showClient(box, { me, args }) {
   };
 
   // ---------- what the client sees ----------
+  const setShare = async (change) => { Object.assign(p, await api('PUT', `/clients/${p.id}/share`, change)); return true; };
+  const choice = (redraw, key, what, label) => h('label', { class: 'share-files' }, h('input', { type: 'checkbox', checked: p[key], onchange: async (e) => { if (!(await attempt(() => setShare({ [what]: e.target.checked })))) redraw(); } }), label);
   const share = canEdit && createShare({
     me, key: () => p.share,
-    turn: async (on) => { p.share = (await api('PUT', `/clients/${p.id}/share`, { on })).share; return true; },
-    about: ['Whoever has it sees this main page, its pages, meetings and links, without an account. They can’t change anything. Comments, people and money are never shown, and of a project only its name, dates and status.',
+    turn: (on) => setShare({ on }),
+    about: ['Whoever has it sees this main page, its pages, meetings and links, without an account. All they can do is add files to Provided assets. Comments, people and money are never shown, and of projects and their sub-items only the name, dates and status.',
       'Monthly reports stay hidden until you show them, one by one. To keep something else for the team, right-click it and choose “Hide from the client”.'],
+    extra: (redraw) => [choice(redraw, 'client_adds', 'adds', 'Client can add files'), choice(redraw, 'log_shared', 'log', 'Client sees the activity log')],
   });
   // Right-click on a meeting or a project.
+  const roadmap = tab === 'projects' && createRoadmap({ mark: () => clientMark(p), open: (x) => open(x), menu: (e, x) => { if (canEdit) hide(x)(e); }, extra: (x) => x.team_only && teamOnly() });
   const hide = (x) => canEdit && ((e) => {
     e.preventDefault();
     pop(atMouse(e), () => h('div', { class: 'pop-list' }, h('button', {
@@ -116,7 +122,7 @@ export async function showClient(box, { me, args }) {
 
   // The main page, and the pages inside it, are written in like any other page.
   if (tab === 'overview' || inPage) {
-    const home = !inPage && { view: () => canEdit && viewToggle(false, () => { location.hash = `#/client/${p.id}/preview`; }), buttons: () => share?.button || '', rows: () => TABS.slice(1).map(([key, name, look]) => [`#/client/${p.id}/${key}`, icon(look), name]) };
+    const home = !inPage && { view: () => canEdit && viewToggle(false, () => { location.hash = `#/client/${p.id}/preview`; }), buttons: () => share?.button || '', rows: () => TABS.slice(1).map(([key, name, look, long]) => [`#/client/${p.id}/${key}`, icon(look), long ?? name]) };
     const refresh = await openCard(inPage ? Number(opened) || 0 : p.id, { me, into: box, home, onChange: tell });
     if (!refresh) throw new Error('This page is not here anymore. It may be in the Trash.');
     return refresh;
@@ -180,10 +186,11 @@ export async function showClient(box, { me, args }) {
       newLine('New month', addMonth)];
 
     swap(page,
-      part('links', 'Links', addLink, 'New link', () => (links.length ? h('div', { class: 'hub-links' }, links.map(linkCard)) : none('Figma, Drive, Discord, brand kit: everything you keep looking for.'))),
+      part('links', 'Master Links', addLink, 'New link', () => (links.length ? h('div', { class: 'hub-links' }, links.map(linkCard)) : none('Figma, Drive, Discord, brand kit: everything you keep looking for.'))),
       part('meetings', 'Meeting notes', addMeeting, 'New meeting', meetings),
       part('reports', 'Monthly reports', addMonth, 'New month', reports),
-      part('projects', 'Projects', (e) => addProject(e.currentTarget), 'Add project', () => (projects.length ? h('div', { class: 'hub-list' }, projects.map(projectRow)) : none('No projects yet.'))));
+      part('projects', 'Projects & roadmap', (e) => addProject(e.currentTarget), 'Add project', () => (projects.length ? [h('div', { class: 'hub-list' }, projects.map(projectRow)), roadmap.el] : none('No projects yet.'))));
+    if (roadmap) roadmap.show({ client: p, projects: projects.filter((x) => !x.archived).map((x) => ({ ...x, subs: p.projects.filter((y) => y.parent_id === x.id) })) });
   }
 
   box.append(page);

@@ -14,6 +14,7 @@ import { addressOf, askDelete, copyLink, offerUndo, replaced } from './project.j
 import { makePage, newPageRow, pageHash, pageRows, pathTo, quickBox, quickRow } from './pages.js';
 import { createWork } from './work.js';
 import { createShare } from './sharebox.js';
+import { createProvided } from './provided.js';
 
 let current = null; // the open card
 let below = null; // the page in the main area, when it is one of these
@@ -371,6 +372,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
         : canEdit ? h('button', { class: 'empty-button', onclick: assets.add }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
     if (isProject) drawMaster();
     drawPages();
+    provided?.draw({ ...p, adds: canEdit });
 
     talk.draw(p.comments, `project/${p.id}`);
   }
@@ -390,6 +392,12 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
 
   // ---------- assets ----------
   const assets = createAssets({ p, took, draw: () => draw(), canEdit });
+  // What the client and the studio give each other, next to the client's main page.
+  const provided = isHome && createProvided({
+    from: '/api/files/', to: `/api/clients/${p.id}/provided`, took, client: () => ({ name: p.name, mark: () => clientMark(p) }),
+    menu: (e, box, a) => assets.menuAt(e, box, a), canRemove: () => canEdit, remove: async (a) => took(await api('DELETE', `/assets/${a.id}`)),
+    most: 1024 ** 3, mostSaid: '1 GB',
+  });
   // The link to the final exports. While it is being typed, nothing else draws over it.
   let masterOpen = false;
   function drawMaster(edit = false) {
@@ -583,14 +591,14 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   const card = h('article', {
     class: into ? 'peek inline' : 'peek', ...(into ? {} : { role: 'dialog', 'aria-modal': 'true' }), 'aria-label': p.name, tabIndex: -1,
     ondragover: (e) => { if (canEdit && e.dataTransfer.types.includes('Files')) e.preventDefault(); },
-    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); if (!isHome) assets.uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
+    ondrop: (e) => { if (canEdit && e.dataTransfer.files.length) { e.preventDefault(); if (isHome) { if (!textEl.contains(e.target)) provided.drop(e); } else assets.uploadAll([...e.dataTransfer.files].filter((f) => !textEl.contains(e.target) || !isPhoto(f))); } },
     onpaste: (e) => { // with nothing being written, a pasted photo goes to the end of the text
       const photos = [...e.clipboardData.files].filter(isPhoto);
       if (!editor || !photos.length || e.target.closest('input, textarea, .text')) return;
       e.preventDefault();
       editor.addPhotos(photos);
     },
-  }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, isPage && coverBox, page), assets.input);
+  }, top, h('div', { class: 'peek-scroll', onscroll: () => { closePop(); } }, isPage && coverBox, provided ? h('div', { class: 'with-provided' }, h('div', { class: 'beside' }, page, provided.el)) : page), assets.input);
   const wrap = into ? h('div', { class: 'page-wrap' }, card, editor && editor.popups)
     : h('div', { class: 'peek-wrap', onpointerdown: (e) => { if (e.target === wrap && !popIsOpen()) closeCard(); } }, card, editor && editor.popups);
 

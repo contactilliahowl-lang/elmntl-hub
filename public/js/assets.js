@@ -4,7 +4,45 @@ import { atMouse, closePop, icon, pop } from './pop.js';
 
 export const shortLink = (v) => v.replace(/^https?:\/\/(www\.)?/, '');
 export const asLink = (v) => (!v || /^[a-z]+:/i.test(v) ? v : `https://${v}`);
-const fileSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
+export const fileSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
+
+let sending = 0; // files on their way, in the whole page
+addEventListener('beforeunload', (e) => { if (sending) e.preventDefault(); });
+// Uploads files one after another. uploads holds those that are on their way: { name, size, done }.
+export function createUploads({ to, took, draw, most, mostSaid }) {
+  const uploads = [];
+  const upload = (file, u) => new Promise((done) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', to);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.setRequestHeader('X-Page', PAGE);
+    x.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    x.upload.onprogress = (e) => { u.done = Math.floor((e.loaded / e.total) * 100); draw(); };
+    x.onloadend = async () => {
+      sending--;
+      uploads.splice(uploads.indexOf(u), 1);
+      let answer = {};
+      try { answer = JSON.parse(x.responseText); } catch { /* the connection broke */ }
+      u.ok = x.status === 200;
+      u.over = true;
+      if (u.ok) await took(answer);
+      else { toast(answer.error || `Could not upload ${file.name}.`, 'error'); draw(); }
+      done();
+    };
+    x.send(file);
+  });
+  const uploadAll = async (list) => {
+    const all = list.filter((f) => {
+      if (most && f.size > most) { toast(`${f.name} is over ${mostSaid}.`, 'error'); return false; }
+      return true;
+    }).map((file) => [file, { name: file.name, size: file.size, done: 0 }]);
+    sending += all.length;
+    uploads.push(...all.map(([, u]) => u));
+    draw();
+    for (const [file, u] of all) await upload(file, u);
+  };
+  return { uploads, uploadAll };
+}
 
 export const teamOnly = () => h('span', { class: 'team-only', title: 'Hidden from the client' }, 'Team only');
 
@@ -79,28 +117,7 @@ export function createAssets({ p, took, draw, canEdit }) {
     input.select();
   }
 
-  const uploads = [];
-  const upload = (file) => new Promise((done) => {
-    const u = { name: file.name, done: 0 };
-    uploads.push(u);
-    const x = new XMLHttpRequest();
-    x.open('POST', `/api/projects/${p.id}/files`);
-    x.setRequestHeader('Content-Type', 'application/octet-stream');
-    x.setRequestHeader('X-Page', PAGE);
-    x.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-    x.upload.onprogress = (e) => { u.done = Math.floor((e.loaded / e.total) * 100); draw(); };
-    x.onloadend = async () => {
-      uploads.splice(uploads.indexOf(u), 1);
-      let answer = {};
-      try { answer = JSON.parse(x.responseText); } catch { /* the connection broke */ }
-      if (x.status === 200) await took(answer);
-      else { toast(answer.error || `Could not upload ${file.name}.`, 'error'); draw(); }
-      done();
-    };
-    x.send(file);
-    draw();
-  });
-  const uploadAll = async (list) => { for (const f of list) await upload(f); };
+  const { uploads, uploadAll } = createUploads({ to: `/api/projects/${p.id}/files`, took, draw });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { uploadAll([...fileInput.files]); fileInput.value = ''; } });
   function addAsset(e) {
     const add = async () => {

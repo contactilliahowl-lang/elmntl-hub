@@ -11,7 +11,7 @@ export function createShare({ me, key, turn, about, extra }) {
   };
   const flip = async (on) => { const done = await attempt(() => turn(on)); paint(); return !!done; };
   const open = (e) => pop(e.currentTarget, (redraw) => h('div', { class: 'share-box' },
-    h('p', { class: 'strong' }, 'View-only link'),
+    h('p', { class: 'strong' }, 'Link for the client'),
     about.map((words) => h('p', { class: 'muted small' }, words)),
     extra?.(redraw),
     key() ? [
