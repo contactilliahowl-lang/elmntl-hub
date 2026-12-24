@@ -66,6 +66,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   let users = new Map(userList.map((u) => [u.id, u]));
   const canEdit = p.can_edit;
   let touched = !fresh;
+  let shown = false; // a new page only goes away by itself when it could be seen
   const before = document.activeElement;
 
   // ---------- saving ----------
@@ -372,7 +373,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
         : canEdit ? h('button', { class: 'empty-button', onclick: assets.add }, 'Empty') : h('span', { class: 'empty-value pad' }, 'Empty')]);
     if (isProject) drawMaster();
     drawPages();
-    provided?.draw({ ...p, adds: canEdit });
+    if (provided) provided.draw({ ...p, adds: canEdit });
 
     talk.draw(p.comments, `project/${p.id}`);
   }
@@ -632,7 +633,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
       if (canEdit) { await sendName(); await editor.settled(); await saveText(); }
       if (dirty) { toast(`The text is not saved yet, so the ${into ? 'page' : 'card'} stays open.`, 'error'); return false; }
       if (!alive) return true;
-      const unused = !touched && !assets.uploads.length;
+      const unused = shown && !touched && !assets.uploads.length;
       remove();
       if (unused) { await attempt(() => api('DELETE', `/projects/${p.id}`)); await attempt(async () => onChange?.()); }
       return true;
@@ -692,6 +693,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
     return self.refresh;
   }
   document.body.append(wrap);
+  shown = true;
   window.dispatchEvent(new Event('card'));
   if (canEdit) fit(title);
   if (fresh && canEdit && !isReport) title.focus(); else card.focus({ preventScroll: true });

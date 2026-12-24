@@ -21,6 +21,20 @@ test('the files of the page find everything they take from each other', () => {
   assert.ok(found > 50);
 });
 
+// Parts that only some pages have are false on the others, and false?.draw() stops the whole page: once no project could be opened.
+test('parts that are not on every page are asked for in a safe way', () => {
+  const dir = new URL('../public/js/', import.meta.url);
+  let found = 0;
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    const code = readFileSync(new URL(f, dir), 'utf8');
+    for (const [, part] of code.matchAll(/const (\w+) = [^;=]*(?:===[^;=]*)?&& create\w+\(/g)) {
+      found++;
+      assert.ok(!new RegExp(`\\b${part}\\?\\.\\w+\\(`).test(code), `${f}: ${part}?.…()`);
+    }
+  }
+  assert.ok(found > 4);
+});
+
 test('every Solar icon can be saved and holds only a drawing', async () => {
   const { SOLAR } = await import('../public/js/solar.js');
   for (const [name, body] of Object.entries(SOLAR)) {
