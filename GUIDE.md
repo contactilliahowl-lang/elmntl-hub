@@ -91,6 +91,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 - **Tab** puts a point inside the one above, **Shift+Tab** takes it out.
 - **Alt+Up / Alt+Down** moves a line, or drag it by the dots on its left. The points inside it come along.
 - `**bold**`, `~~crossed out~~`, `__italic__` and `` `code` `` change while you type. `---` makes a divider.
+- Press **`** (the key left of 1) to come back to the studio's timeline from anywhere. It does nothing while you type.
 - Select text for colors and highlight. **Ctrl+Shift+H** marks it yellow.
 - Paste a brief with lists and press **Make to-dos?** to turn them into to-dos.
 - In a foldable section, Enter stays inside and Enter on an empty line leaves it. Folding only changes your own view.

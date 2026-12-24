@@ -120,6 +120,7 @@ async function start() {
   const page = h('main', { id: 'page' });
   const links = Object.entries(PAGES).filter(([, p]) => p.roles.includes(me.role))
     .map(([key, p]) => h('a', { href: `#/${key}`, data: { page: key } }, p.label));
+  links.find((a) => a.dataset.page === 'timeline').title = 'Timeline (`)';
   // ---------- where you were tagged ----------
   const count = h('span', { class: 'count', hidden: true });
   const bell = links.splice(links.findIndex((a) => a.dataset.page === 'mentions'), 1)[0];
@@ -333,6 +334,19 @@ async function start() {
     }
   };
   window.onhashchange = go;
+  // The key left of 1 goes to the timeline of the studio, in every keyboard language. Not while something is typed, or a form is open.
+  document.addEventListener('keydown', (e) => {
+    if (e.code !== 'Backquote' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.repeat || e.isComposing) return;
+    const at = document.activeElement;
+    if (at?.isContentEditable || at?.matches('input:not([type=checkbox]), textarea, select')) return;
+    const open = [...document.querySelectorAll('dialog[open]')];
+    if (open.some((d) => !d.matches('.settings'))) return;
+    e.preventDefault();
+    closePop();
+    for (const d of open) d.close();
+    // A card over the timeline only has to close.
+    if (/^#\/(project|timeline)\b/.test(location.hash) && page.querySelector('.tl')) closeCard(); else location.hash = '#/timeline';
+  });
   startLive();
   await go();
 }
