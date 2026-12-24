@@ -1,6 +1,9 @@
 ﻿# Publishes a new version. Every running Hub shows "Update to V..." within 10 minutes.
 #   .\release.ps1 -Version 1.2.1 -Notes "What changed, in a sentence or two"
-param([Parameter(Mandatory = $true)][string]$Version, [Parameter(Mandatory = $true)][string]$Notes)
+# A big update (1.38 -> 1.39, or one that changes how things are stored) is first tried on a copy of the studio: see check-update.mjs.
+#   -Check          tries a small one too
+#   -NumbersChange  the update is meant to change numbers that are already there. Look at the list that check-update.mjs gives first.
+param([Parameter(Mandatory = $true)][string]$Version, [Parameter(Mandatory = $true)][string]$Notes, [switch]$Check, [switch]$NumbersChange)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 Set-Location $root
@@ -19,6 +22,16 @@ foreach ($t in $tags) {
     if ($t -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$Version) { throw "$t is already out: pick a higher version." }
 }
 Invoke-Tool 'The tests' { node --test --test-reporter=dot }
+
+$last = Invoke-Tool 'Finding the last version' { git describe --tags --abbrev=0 --match 'v*' }
+$old = [version]$last.Substring(1)
+$new = [version]$Version
+Invoke-Tool 'Looking at what changed' { git diff --name-only $last -- server/db.js } | Set-Variable stored
+if ($Check -or $stored -or $new.Major -ne $old.Major -or $new.Minor -ne $old.Minor) {
+    Write-Output 'A big update: trying it on a copy of the studio.'
+    $more = @(); if ($NumbersChange) { $more = @('--changes-ok') }
+    Invoke-Tool 'Trying it on a copy of the studio' { node --no-warnings check-update.mjs --from $last @more }
+} else { Write-Output 'A small update: not tried on a copy of the studio.' }
 
 $toml = Join-Path $root 'panel\Cargo.toml'
 $text = [IO.File]::ReadAllText($toml)

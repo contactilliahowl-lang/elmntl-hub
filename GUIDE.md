@@ -108,7 +108,7 @@ Files uploaded to projects are in `data/files`. The backups do not include them,
 ## Dev build and public build
 
 - `dev.ps1` builds the code in this folder and opens it as **ELMNTL Hub DEV** on port 4601, with a copy of the studio in `dev`. It never updates itself and is never public. `-Fresh` takes a new copy.
-- `release.ps1 -Version 1.2.1 -Notes "What changed"` publishes a version on GitHub. Running Hubs offer it within 10 minutes. Updates are signed with a key in the user's folder (`.elmntl-hub-release-key.pem`): keep a copy of it somewhere safe, because without it no running Hub accepts an update.
+- `release.ps1 -Version 1.2.1 -Notes "What changed"` publishes a version on GitHub. Running Hubs offer it within 10 minutes. A big update (the middle number goes up, or how things are stored changes) is first tried on a copy of the studio, and is not published when something that was already there does not open or has other numbers. `node check-update.mjs` does that by hand. Updates are signed with a key in the user's folder (`.elmntl-hub-release-key.pem`): keep a copy of it somewhere safe, because without it no running Hub accepts an update.
 
 The app is in `server` and `public`, the server window in `panel`. Building needs Node.js 24+, Rust (GNU toolchain) and the GitHub CLI for releases.
 
