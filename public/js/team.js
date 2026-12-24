@@ -9,7 +9,6 @@ export const ABOUT = {
 };
 export const roleName = (role) => ROLES.find(([k]) => k === role)[1];
 const ONLINE = 150_000; // a hidden browser tab checks in about once a minute
-const CHIPS = 2;
 
 function lastActive(at) {
   if (!at) return 'Not signed in yet';
@@ -36,7 +35,6 @@ const passwordField = (label) => {
 export async function showTeam(box, { me }) {
   const owner = me.role === 'owner';
   let users = [];
-  let projects = [];
   let off = false; // the people who can't sign in any more
   let role = null;
   let q = '';
@@ -125,19 +123,6 @@ export async function showTeam(box, { me }) {
   }, h('span', { class: 'grow' }, name), k === role && icon('check'))), { label: 'Show' });
 
   // ---------- the table ----------
-  // What someone is on now. A sub-item counts as its project.
-  const worksOn = (u) => {
-    const top = new Map(projects.filter((p) => !p.parent_id).map((p) => [p.id, p]));
-    const on = projects.filter((p) => p.lead_id === u.id || p.members.includes(u.id)).map((p) => top.get(p.parent_id ?? p.id));
-    return [...new Set(on)].filter((p) => p && !p.archived && !p.for_month && p.stage !== 'done');
-  };
-  const chips = (u) => {
-    const list = worksOn(u);
-    if (!list.length) return h('span', { class: 'muted' }, '–');
-    const rest = list.slice(CHIPS);
-    return h('div', { class: 'works' }, list.slice(0, CHIPS).map((p) => h('a', { class: `chip s-${p.stage}`, href: `#/project/${p.id}`, title: p.name }, p.name)),
-      rest.length > 0 && h('span', { class: 'chip more', title: rest.map((p) => p.name).join('\n') }, `+${rest.length}`));
-  };
   const seen = (u) => {
     const now = u.last_seen && Date.now() - u.last_seen < ONLINE;
     return h('span', { class: `seen ${now ? 'now' : u.last_seen ? '' : 'never'}` }, lastActive(u.last_seen));
@@ -148,7 +133,6 @@ export async function showTeam(box, { me }) {
       u.login && h('span', { class: 'cut muted small' }, u.login)))),
     h('td', {}, !owner || !u.active || lastOwner(u) ? h('span', { class: 'role-still', title: owner && u.active ? 'The studio needs at least one owner.' : undefined }, owner && u.active && icon('lock'), roleName(u.role))
       : h('button', { class: 'btn role-pick', 'aria-label': `Role of ${u.name}: ${roleName(u.role)}`, data: { key: `r${u.id}` }, onclick: (e) => chooseRole(e, u) }, roleName(u.role), icon('down'))),
-    h('td', { class: 'wide-only' }, chips(u)),
     owner && h('td', { class: 'wide-only' }, u.rate ? `$${num(u.rate / 100)}/h` : h('span', { class: 'muted' }, '–')),
     h('td', { class: 'mid-only' }, seen(u)),
     h('td', { class: 'people-more' }, (owner || seesReport(u)) && h('button', { class: 'btn', title: 'More', 'aria-label': `More: ${u.name}`, data: { key: `m${u.id}` }, onclick: (e) => more(e, u) }, icon('more'))));
@@ -158,7 +142,7 @@ export async function showTeam(box, { me }) {
   const search = h('input', { type: 'search', class: 'people-search', placeholder: 'Search', 'aria-label': 'Search people', autocomplete: 'off', oninput: () => { q = search.value.trim().toLowerCase(); draw(); } });
   const body = h('tbody');
   const by = (key, label) => h('button', { class: 'sort', data: { sort: key }, onclick: () => { sort = key; draw(); } }, label, icon('down'));
-  const head = h('tr', {}, h('th', {}, by('name', 'Person')), h('th', {}, 'Role'), h('th', { class: 'wide-only' }, 'Works on'), owner && h('th', { class: 'wide-only' }, 'Rate'), h('th', { class: 'mid-only' }, by('seen', 'Last active')), h('th', { 'aria-label': 'More' }));
+  const head = h('tr', {}, h('th', {}, by('name', 'Person')), h('th', {}, 'Role'), owner && h('th', { class: 'wide-only' }, 'Rate'), h('th', { class: 'mid-only' }, by('seen', 'Last active')), h('th', { 'aria-label': 'More' }));
 
   function draw() {
     const count = (is) => users.filter((u) => u.active === is).length;
@@ -170,12 +154,12 @@ export async function showTeam(box, { me }) {
     // You come first, as long as nothing else was asked for.
     list.sort(sort === 'seen' ? (a, b) => b.last_seen - a.last_seen : (a, b) => (b.id === me.id) - (a.id === me.id) || a.name.localeCompare(b.name));
     const key = body.contains(document.activeElement) && document.activeElement.dataset.key;
-    body.replaceChildren(...(list.length ? list.map(row) : [h('tr', {}, h('td', { colSpan: 6, class: 'muted people-none' }, 'Nobody here.'))]));
+    body.replaceChildren(...(list.length ? list.map(row) : [h('tr', {}, h('td', { colSpan: 5, class: 'muted people-none' }, 'Nobody here.'))]));
     if (key) body.querySelector(`[data-key="${key}"]`)?.focus();
   }
 
   const load = async () => {
-    [users, projects] = await Promise.all([api('GET', '/users'), api('GET', '/projects')]);
+    users = await api('GET', '/users');
     draw();
   };
   await load();

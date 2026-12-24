@@ -1265,11 +1265,6 @@ dialog > * + * { margin-top: 12px; }
 .role-list .pop-item { padding: 7px 9px; }
 .role-list .grow { display: grid; gap: 1px; }
 .role-list .ico { flex: none; }
-.works { display: flex; gap: 6px; }
-.works .chip { overflow: hidden; max-width: 150px; padding: 2px 8px; border-radius: 5px; background: var(--c); color: color-mix(in srgb, var(--dot) 70%, #fff); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.works a.chip { transition: filter var(--t); }
-.works a.chip:hover { filter: brightness(1.18); }
-.works .more { flex: none; background: #28292f; color: var(--muted); }
 .seen { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .seen:is(.now, .never)::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #67b98a; }
 .seen.never::before { background: #e0b455; }
