@@ -137,6 +137,7 @@ const rowsOf = () => {
   const db = new DatabaseSync(file, { readOnly: true });
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'sessions'").all().map((t) => t.name);
   const all = Object.fromEntries(tables.map((t) => [t, db.prepare(`SELECT * FROM "${t}"`).all()]));
+  for (const u of all.users) delete u.last_seen; // (looking around changes it)
   const ok = db.prepare('PRAGMA integrity_check').get().integrity_check;
   if (ok !== 'ok') fail(`The data file is damaged: ${ok}`);
   if (db.prepare('PRAGMA foreign_key_check').all().length) fail('Some rows belong to something that is not there.');
@@ -198,7 +199,7 @@ function differ(a, b, at, out) {
     a.forEach((x, i) => differ(x, ids ? b.find((y) => y?.id === x.id) : b[i], `${at}[${ids ? x.id : i}]`, out));
     return;
   }
-  for (const k of Object.keys(a)) differ(a[k], b[k], `${at}.${k}`, out);
+  for (const k of Object.keys(a)) if (k !== 'last_seen') differ(a[k], b[k], `${at}.${k}`, out);
 }
 function compareAnswers(before, after) {
   for (const [q, was] of before) {

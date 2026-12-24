@@ -1,5 +1,5 @@
 // What can be done with a project from more than one place: the timeline's right-click menu and the open project.
-import { api, attempt, dialog, showDate, stageName, toast } from './util.js';
+import { api, attempt, copyText, dialog, showDate, stageName, toast } from './util.js';
 
 const CAN_UNDO = ['stage', 'start', 'end', 'archived'];
 
@@ -25,16 +25,7 @@ const PLACES = { meeting: 'meetings', page: 'page', report: 'reports' };
 export const addressOf = (p) => (p.kind === 'client' ? `client/${p.id}/overview` : PLACES[p.kind] ? `client/${p.client_id}/${PLACES[p.kind]}/${p.id}` : `project/${p.id}`);
 export async function copyLink(me, p) {
   const link = `${me.address || location.origin}/#/${addressOf(p)}`;
-  // Browsers only allow the easy way on secure addresses, and the studio network isn't one.
-  try { await navigator.clipboard.writeText(link); } catch {
-    const t = document.createElement('textarea');
-    t.value = link;
-    t.style.position = 'fixed';
-    document.body.append(t);
-    t.select();
-    document.execCommand('copy');
-    t.remove();
-  }
+  await copyText(link);
   toast('Link copied.');
 }
 

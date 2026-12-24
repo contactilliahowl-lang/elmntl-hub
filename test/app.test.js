@@ -806,7 +806,9 @@ test('roles only reach what they should', async () => {
   }
   assert.ok(!('budget' in ok(await as.manager('PATCH', `/api/projects/${p.id}`, { budget: 1 }))));
   assert.equal(ok(await as.owner('GET', '/api/earnings/all')).projects.find((x) => x.id === p.id).budget, 500000);
-  assert.ok(ok(await as.mia('GET', '/api/users')).every((x) => !('login' in x)));
+  assert.ok(ok(await as.mia('GET', '/api/users')).every((x) => !('login' in x) && !('rate' in x) && !('last_seen' in x)));
+  assert.ok(ok(await as.manager('GET', '/api/users')).every((x) => !('login' in x) && !('rate' in x) && 'last_seen' in x));
+  assert.equal(ok(await as.owner('GET', '/api/users')).find((x) => x.id === ids.mia).login, 'mia');
   await expect('mia', 'PATCH', `/api/projects/${p.id}`, 403, { stage: 'done' });
   await expect('mia', 'GET', `/api/reports/${ids.other}/${m}`, 403);
   await expect('mia', 'GET', `/api/reports/${ids.other}/months`, 403);

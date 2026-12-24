@@ -27,7 +27,7 @@ const PAGES = {
 
 // The browser says when the Hub can be installed as an app. On the PC with the server, the server window does that.
 let install = null;
-const installRow = h('div', { class: 'settings-row', hidden: true }, h('span', {}, 'App for this PC'), h('button', {
+const installRow = h('div', { class: 'settings-row', hidden: true }, h('div', { class: 'settings-words' }, h('span', {}, 'App for this PC'), h('span', { class: 'muted small' }, 'Its own window, and in your Windows search.')), h('button', {
   class: 'btn',
   onclick: async () => { const ask = install; install = null; installRow.hidden = true; await ask?.prompt(); },
 }, 'Install app'));

@@ -82,7 +82,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 | Add members to the team | | yes | yes |
 | Mark as paid, earnings, change roles and passwords | | | yes |
 
-**Settings**, at the bottom of the menu, has your name, your color and your password. The team is there too, for leads, managers and owners.
+**Settings**, at the bottom of the menu, has your name, your color and your password. The team is there too, for leads, managers and owners: who is here, their role, what they work on and when they were last active. Owners change a role in the list, and the rate and password in the **…** menu. **Add person** makes a password by itself and gives you the sign-in details to send.
 
 ## Writing in projects
 

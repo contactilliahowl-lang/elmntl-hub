@@ -174,8 +174,19 @@ export function numberInput({ value, key, label, save, disabled, prefix }) {
   return prefix ? h('span', { class: 'prefixed' }, h('span', { 'aria-hidden': 'true' }, prefix), input) : input;
 }
 
+// Browsers only allow the easy way on secure addresses, and the studio network isn't one.
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); } catch {
+    const t = h('textarea', { value: text, style: { position: 'fixed', opacity: '0' } });
+    ([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body).append(t); // nothing outside an open window can be used
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+}
+
 // Opens a small form. onsubmit gets the values; the dialog stays open with the message if it throws.
-export function dialog({ title, text, fields = [], action, danger, onsubmit }) {
+export function dialog({ title, text, fields = [], action, cancel = 'Cancel', danger, onsubmit }) {
   const error = h('p', { class: 'form-error', role: 'alert' });
   const button = h('button', { class: danger ? 'btn danger' : 'btn primary', type: 'submit' }, action);
   const form = h('form', {
@@ -192,7 +203,7 @@ export function dialog({ title, text, fields = [], action, danger, onsubmit }) {
   },
   h('h2', {}, title), text && h('p', { class: 'muted' }, text), fields, error,
   h('div', { class: 'actions' },
-    h('button', { class: 'btn', type: 'button', onclick: () => box.close() }, 'Cancel'), button));
+    h('button', { class: 'btn', type: 'button', onclick: () => box.close() }, cancel), button));
   const box = h('dialog', { onclose: () => fadeOut(box) }, form);
   document.body.append(box);
   box.showModal();

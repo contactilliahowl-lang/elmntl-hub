@@ -1,15 +1,47 @@
-import { ROLES, api, attempt, avatar, dialog, field, h, options, parseNumber, swap, toast } from './util.js';
+import { ROLES, api, attempt, avatar, copyText, dialog, field, h, monthName, num, options, parseNumber, showDate, thisMonth, toast } from './util.js';
+import { closePop, icon, pop } from './pop.js';
 
-const ABOUT = [
-  ['Member', 'Sees projects and comments on them, and sees their own report.'],
-  ['Lead', 'Can do exactly the same as a manager.'],
-  ['Manager', "Also edits projects and members' reports. Can add members to the team. Cannot see budgets or studio earnings, or change their own pay."],
-  ['Owner', 'Sees and changes everything, marks reports as paid, and manages the team.'],
-];
+export const ABOUT = {
+  member: 'Sees projects and comments on them, and sees their own report.',
+  lead: 'Can do exactly the same as a manager.',
+  manager: "Edits projects and members' reports, and adds members. Does not see budgets or earnings.",
+  owner: 'Sees and changes everything, marks reports as paid, and manages the team.',
+};
+export const roleName = (role) => ROLES.find(([k]) => k === role)[1];
+const ONLINE = 150_000; // a hidden browser tab checks in about once a minute
+const CHIPS = 2;
+
+function lastActive(at) {
+  if (!at) return 'Not signed in yet';
+  const min = Math.floor((Date.now() - at) / 60_000);
+  if (Date.now() - at < ONLINE) return 'Active now';
+  if (min < 60) return `${min} min ago`;
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days < 1) return `${Math.floor(min / 60)} h ago`;
+  if (days === 1) return 'Yesterday';
+  if (days < 30) return `${days} days ago`;
+  const d = new Date(at);
+  return showDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+}
+
+// Without letters and numbers that look alike.
+const newPassword = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+const passwordField = (label) => {
+  const input = h('input', { name: 'password', type: 'text', required: true, minLength: 8, maxLength: 200, value: newPassword(), autocomplete: 'off', spellcheck: false });
+  return h('div', { class: 'field' }, h('span', {}, label), h('div', { class: 'with-button' }, input,
+    h('button', { class: 'btn', type: 'button', title: 'Another password', 'aria-label': 'Another password', onclick: () => { input.value = newPassword(); } }, icon('dice'))));
+};
 
 // Leads and managers see who is here and can add members. Owners can change everything.
 export async function showTeam(box, { me }) {
   const owner = me.role === 'owner';
+  let users = [];
+  let projects = [];
+  let off = false; // the people who can't sign in any more
+  let role = null;
+  let q = '';
+  let sort = 'name';
+
   const patch = async (u, change, message) => {
     const ok = await attempt(() => api('PATCH', `/users/${u.id}`, change));
     if (ok && message) toast(message);
@@ -17,27 +49,41 @@ export async function showTeam(box, { me }) {
     await attempt(load);
   };
 
-  const add = () => dialog({
-    title: owner ? 'Add a person' : 'Add a member',
-    text: !owner && 'Only owners can add leads, managers and owners.',
-    fields: [
-      field('Name', h('input', { name: 'name', required: true, maxLength: 80, autocomplete: 'off' })),
-      field('Login', h('input', { name: 'login', required: true, maxLength: 80, autocomplete: 'off' })),
-      field('First password, 8 characters or more', h('input', { name: 'password', type: 'text', required: true, minLength: 8, autocomplete: 'off' })),
-      owner && field('Role', h('select', { name: 'role' }, options(ROLES, 'member'))),
-      field('Rate, $ per hour', h('input', { name: 'rate', inputMode: 'decimal', placeholder: '0', autocomplete: 'off' })),
-      field('Payment method', h('textarea', { name: 'payment', rows: 2, maxLength: 2000, placeholder: 'Card, IBAN, crypto wallet' })),
-    ],
-    action: 'Add person',
-    onsubmit: async (v) => {
-      const rate = parseNumber(v.rate);
-      if (Number.isNaN(rate)) throw new Error('Rate must be a number.');
-      await api('POST', '/users', { role: 'member', ...v, rate });
-      toast('Person added. Send them their login and password.');
-      await load();
-    },
-  });
-
+  // What someone needs to get in, ready to send. The password can't be seen again later.
+  const handOver = (name, login, password) => {
+    const text = `ELMNTL Hub: ${me.address || location.origin}\nLogin: ${login}\nPassword: ${password}`;
+    dialog({
+      title: `${name} can sign in now`, text: 'Send them this. The password is not shown again.',
+      fields: [h('pre', { class: 'sign-in' }, text)], action: 'Copy', cancel: 'Close',
+      onsubmit: async () => { copyText(text); toast('Copied. They can change the password in Settings.'); },
+    });
+  };
+  const add = () => {
+    const login = h('input', { name: 'login', required: true, maxLength: 80, autocomplete: 'off', spellcheck: false, oninput: () => { own = true; } });
+    let own = false; // the login follows the name until someone types one
+    const about = h('p', { class: 'muted small' }, ABOUT.member);
+    dialog({
+      title: owner ? 'Add a person' : 'Add a member',
+      text: !owner && 'Only owners can add leads, managers and owners.',
+      fields: [
+        h('div', { class: 'field-pair' },
+          field('Name', h('input', { name: 'name', required: true, maxLength: 80, autocomplete: 'off', oninput: (e) => { if (!own) login.value = e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''); } })),
+          field('Login', login)),
+        passwordField('First password'),
+        owner && h('div', { class: 'field-more' }, field('Role', h('select', { name: 'role', onchange: (e) => { about.textContent = ABOUT[e.target.value]; } }, options(ROLES, 'member'))), about),
+        field('Rate, $ per hour', h('input', { name: 'rate', inputMode: 'decimal', placeholder: '0', autocomplete: 'off' })),
+        field('Payment method', h('textarea', { name: 'payment', rows: 2, maxLength: 2000, placeholder: 'Card, IBAN, crypto wallet' })),
+      ],
+      action: 'Add person',
+      onsubmit: async (v) => {
+        const rate = parseNumber(v.rate);
+        if (Number.isNaN(rate)) throw new Error('Rate must be a number.');
+        await api('POST', '/users', { role: 'member', ...v, rate });
+        handOver(v.name.trim(), v.login.trim(), v.password);
+        await attempt(load);
+      },
+    });
+  };
   const rename = (u) => dialog({
     title: 'Rename', action: 'Save',
     fields: [field('Name', h('input', { name: 'name', value: u.name, required: true, maxLength: 80 }))],
@@ -45,31 +91,98 @@ export async function showTeam(box, { me }) {
   });
   const reset = (u) => dialog({
     title: `New password for ${u.name}`, text: 'This signs them out everywhere.', action: 'Set password',
-    fields: [field('Password, 8 characters or more', h('input', { name: 'password', type: 'text', required: true, minLength: 8, autocomplete: 'off' }))],
-    onsubmit: async (v) => { await api('PATCH', `/users/${u.id}`, v); toast('Password set.'); },
+    fields: [passwordField('Password, 8 characters or more')],
+    onsubmit: async (v) => { await api('PATCH', `/users/${u.id}`, v); handOver(u.name, u.login, v.password); },
+  });
+  const changeRate = (u) => dialog({
+    title: `Rate of ${u.name}`, text: `Counts from ${monthName(thisMonth())} on. Earlier months stay as they are.`, action: 'Save',
+    fields: [field('$ per hour', h('input', { name: 'rate', inputMode: 'decimal', value: u.rate ? String(u.rate / 100) : '', placeholder: '0', autocomplete: 'off' }))],
+    onsubmit: async (v) => {
+      const rate = parseNumber(v.rate);
+      if (Number.isNaN(rate)) throw new Error('Rate must be a number.');
+      await api('PUT', `/reports/${u.id}/${thisMonth()}/rate`, { rate });
+      await load();
+    },
   });
 
+  // ---------- menus ----------
+  const item = (name, label, run, cls = '') => h('button', { class: `pop-item ${cls}`, onclick: () => { closePop(); run(); } }, icon(name), label);
+  const lastOwner = (u) => u.role === 'owner' && users.filter((x) => x.role === 'owner' && x.active).length === 1;
+  const seesReport = (u) => owner || u.role === 'member' || u.id === me.id;
+  const more = (e, u) => pop(e.currentTarget, () => [
+    seesReport(u) && item('note', 'Open report', () => { location.hash = `#/reports/${u.id}`; }),
+    owner && item('rename', 'Rename', () => rename(u)),
+    owner && u.active && item('cash', 'Change rate', () => changeRate(u)),
+    owner && u.active && u.id !== me.id && item('key', 'New password', () => reset(u)),
+    owner && u.id !== me.id && h('div', { class: 'pop-line' }),
+    owner && u.id !== me.id && (u.active ? item('lock', 'Deactivate', () => patch(u, { active: false }, `${u.name} can’t sign in any more. Their reports stay.`), 'danger-text')
+      : item('restore', 'Reactivate', () => patch(u, { active: true }, `${u.name} can sign in again.`)))], { label: u.name });
+  const chooseRole = (e, u) => pop(e.currentTarget, () => h('div', { class: 'role-list' }, ROLES.map(([k, name]) => h('button', {
+    class: 'pop-item', 'aria-current': String(k === u.role), onclick: () => { closePop(); if (k !== u.role) patch(u, { role: k }, `${u.name} is ${k === 'owner' ? 'an' : 'a'} ${name.toLowerCase()} now.`); },
+  }, h('span', { class: 'grow' }, h('span', {}, name), h('span', { class: 'muted small' }, ABOUT[k])), k === u.role && icon('check')))), { label: `Role of ${u.name}` });
+  const filter = (e) => pop(e.currentTarget, () => [[null, 'All roles'], ...ROLES].map(([k, name]) => h('button', {
+    class: 'pop-item', 'aria-current': String(k === role), onclick: () => { closePop(); role = k; draw(); },
+  }, h('span', { class: 'grow' }, name), k === role && icon('check'))), { label: 'Show' });
+
+  // ---------- the table ----------
+  // What someone is on now. A sub-item counts as its project.
+  const worksOn = (u) => {
+    const top = new Map(projects.filter((p) => !p.parent_id).map((p) => [p.id, p]));
+    const on = projects.filter((p) => p.lead_id === u.id || p.members.includes(u.id)).map((p) => top.get(p.parent_id ?? p.id));
+    return [...new Set(on)].filter((p) => p && !p.archived && !p.for_month && p.stage !== 'done');
+  };
+  const chips = (u) => {
+    const list = worksOn(u);
+    if (!list.length) return h('span', { class: 'muted' }, '–');
+    const rest = list.slice(CHIPS);
+    return h('div', { class: 'works' }, list.slice(0, CHIPS).map((p) => h('a', { class: `chip s-${p.stage}`, href: `#/project/${p.id}`, title: p.name }, p.name)),
+      rest.length > 0 && h('span', { class: 'chip more', title: rest.map((p) => p.name).join('\n') }, `+${rest.length}`));
+  };
+  const seen = (u) => {
+    const now = u.last_seen && Date.now() - u.last_seen < ONLINE;
+    return h('span', { class: `seen ${now ? 'now' : u.last_seen ? '' : 'never'}` }, lastActive(u.last_seen));
+  };
+  const row = (u) => h('tr', {},
+    h('td', {}, h('div', { class: 'person' }, avatar(u), h('div', { class: 'person-words' },
+      h('span', { class: 'person-name' }, h('span', { class: 'cut' }, u.name), u.id === me.id && h('span', { class: 'you' }, 'You')),
+      u.login && h('span', { class: 'cut muted small' }, u.login)))),
+    h('td', {}, !owner || !u.active || lastOwner(u) ? h('span', { class: 'role-still', title: owner && u.active ? 'The studio needs at least one owner.' : undefined }, owner && u.active && icon('lock'), roleName(u.role))
+      : h('button', { class: 'btn role-pick', 'aria-label': `Role of ${u.name}: ${roleName(u.role)}`, data: { key: `r${u.id}` }, onclick: (e) => chooseRole(e, u) }, roleName(u.role), icon('down'))),
+    h('td', { class: 'wide-only' }, chips(u)),
+    owner && h('td', { class: 'wide-only' }, u.rate ? `$${num(u.rate / 100)}/h` : h('span', { class: 'muted' }, '–')),
+    h('td', { class: 'mid-only' }, seen(u)),
+    h('td', { class: 'people-more' }, (owner || seesReport(u)) && h('button', { class: 'btn', title: 'More', 'aria-label': `More: ${u.name}`, data: { key: `m${u.id}` }, onclick: (e) => more(e, u) }, icon('more'))));
+
+  const tabs = h('div', { class: 'people-tabs' });
+  const roles = h('button', { class: 'btn role-pick', 'aria-haspopup': 'dialog', onclick: filter });
+  const search = h('input', { type: 'search', class: 'people-search', placeholder: 'Search', 'aria-label': 'Search people', autocomplete: 'off', oninput: () => { q = search.value.trim().toLowerCase(); draw(); } });
+  const body = h('tbody');
+  const by = (key, label) => h('button', { class: 'sort', data: { sort: key }, onclick: () => { sort = key; draw(); } }, label, icon('down'));
+  const head = h('tr', {}, h('th', {}, by('name', 'Person')), h('th', {}, 'Role'), h('th', { class: 'wide-only' }, 'Works on'), owner && h('th', { class: 'wide-only' }, 'Rate'), h('th', { class: 'mid-only' }, by('seen', 'Last active')), h('th', { 'aria-label': 'More' }));
+
+  function draw() {
+    const count = (is) => users.filter((u) => u.active === is).length;
+    if (off && !count(false)) off = false;
+    tabs.replaceChildren(...[[false, 'People', count(true)], [true, 'Deactivated', count(false)]].filter(([k, , n]) => !k || n).map(([k, name, n]) => h('button', { 'aria-pressed': String(k === off), onclick: () => { off = k; draw(); } }, name, h('span', {}, String(n)))));
+    roles.replaceChildren(role ? roleName(role) : 'All roles', icon('down'));
+    for (const b of head.querySelectorAll('.sort')) b.classList.toggle('on', b.dataset.sort === sort);
+    const list = users.filter((u) => u.active === !off && (!role || u.role === role) && `${u.name}\n${u.login ?? ''}`.toLowerCase().includes(q));
+    // You come first, as long as nothing else was asked for.
+    list.sort(sort === 'seen' ? (a, b) => b.last_seen - a.last_seen : (a, b) => (b.id === me.id) - (a.id === me.id) || a.name.localeCompare(b.name));
+    const key = body.contains(document.activeElement) && document.activeElement.dataset.key;
+    body.replaceChildren(...(list.length ? list.map(row) : [h('tr', {}, h('td', { colSpan: 6, class: 'muted people-none' }, 'Nobody here.'))]));
+    if (key) body.querySelector(`[data-key="${key}"]`)?.focus();
+  }
+
   const load = async () => {
-    const users = await api('GET', '/users');
-    swap(box,
-      h('header', { class: 'bar-top' }, h('h2', {}, 'Team'), h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: add }, 'Add person')),
-      h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), owner && h('th', {}, 'Login'), h('th', {}, 'Role'), owner && h('th', {}, ''))),
-        h('tbody', {}, users.map((u) => h('tr', { class: u.active ? '' : 'off' },
-          h('td', {}, h('div', { class: 'team-name' }, avatar(u), owner || u.role === 'member' || u.id === me.id ? h('a', { class: 'strong', href: `#/reports/${u.id}` }, u.name) : h('span', {}, u.name), !u.active && h('span', { class: 'muted small' }, 'inactive'))),
-          owner && h('td', { class: 'muted' }, u.login),
-          h('td', {}, !owner ? ROLES.find(([k]) => k === u.role)[1] : h('select', {
-            'aria-label': `Role of ${u.name}`, disabled: !u.active, data: { key: `r${u.id}` },
-            onchange: (e) => patch(u, { role: e.target.value }, 'Role changed.'),
-          }, options(ROLES, u.role))),
-          owner && h('td', { class: 'row-actions' },
-            h('button', { class: 'link', onclick: () => rename(u) }, 'Rename'),
-            u.id !== me.id && h('button', { class: 'link', onclick: () => reset(u) }, 'Set password'),
-            u.id !== me.id && h('button', { class: 'link', onclick: () => patch(u, { active: !u.active }) }, u.active ? 'Deactivate' : 'Reactivate'))))))),
-      owner && h('dl', { class: 'about' }, ABOUT.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))),
-      owner && h('p', { class: 'muted small' }, 'Deactivated people cannot sign in. Their past reports stay.'));
+    [users, projects] = await Promise.all([api('GET', '/users'), api('GET', '/projects')]);
+    draw();
   };
   await load();
+  box.replaceChildren(
+    h('header', { class: 'settings-head' }, h('h2', {}, 'Team'), h('button', { class: 'btn primary', onclick: add }, icon('plus'), 'Add person')),
+    h('div', { class: 'people-card' },
+      h('div', { class: 'people-top' }, tabs, h('div', { class: 'spacer' }), roles, h('label', { class: 'people-find' }, icon('search'), search)),
+      h('table', { class: 'people-table' }, h('thead', {}, head), body)));
   return load;
 }

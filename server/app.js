@@ -253,7 +253,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   // ---------- team ----------
   route('GET', '/api/users', 'member', ({ me }) =>
     db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE').map((u) => ({
-      ...publicUser(u), ...(me.role === 'owner' ? { login: u.login } : {}),
+      ...publicUser(u), ...(me.role === 'member' ? {} : { last_seen: u.last_seen }), ...(me.role === 'owner' ? { login: u.login, rate: rateNow(u.id) } : {}),
     })));
 
   // Leads and managers can add members. Everything else about the team is for owners.

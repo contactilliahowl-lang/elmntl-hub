@@ -30,6 +30,9 @@ const LINES = {
   hr: '<path d="M2 8h12"/><path d="M4 4.500h8M4 11.500h8" opacity=".4"/>', note: '<rect x="2" y="3" width="12" height="10" rx="1.600"/><path d="M4.800 6v4M7.500 6.500h4M7.500 9.500h2.500"/>',
   fold: '<path d="M3 5.500l2.500 2.500L3 10.500M8 4.500h6M8 8h6M8 11.500h4"/>', color: '<path d="M4.500 10.500L8 2.500l3.500 8M5.700 7.800h4.600"/><path d="M3 13.500h10" stroke-width="2"/>',
   grip: '<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.200"/>',
+  lock: '<rect x="3" y="7" width="10" height="6.500" rx="1.600"/><path d="M5.300 7V5a2.700 2.700 0 0 1 5.400 0v2"/>', key: '<circle cx="5.300" cy="10.700" r="2.800"/><path d="M7.300 8.700l6-6M10.800 5.200l2 2M9 7l1.500 1.500"/>',
+  search: '<circle cx="7" cy="7" r="4.600"/><path d="M10.500 10.500l3.500 3.500"/>', cash: '<rect x="1.800" y="4" width="12.400" height="8" rx="1.600"/><circle cx="8" cy="8" r="1.900"/>', exit: '<path d="M6.500 2.800H3v10.400h3.500M6.500 8h7M10.800 5.200L13.600 8l-2.800 2.800"/>',
+  user: '<circle cx="8" cy="5.300" r="2.700"/><path d="M2.900 13.500c.300-2.700 2.200-4.200 5.100-4.200s4.800 1.500 5.100 4.200"/>',
   check: '<path d="M3.500 8.500l3 3 6-7"/>',
   bell: '<path d="M8 2a4 4 0 0 0-4 4c0 3.300-1.500 4.300-1.500 5.300h11c0-1-1.500-2-1.500-5.300a4 4 0 0 0-4-4zM6.500 13.500a1.600 1.600 0 0 0 3 0"/>',
   settings: '<path d="M2 4.500h6.500M12.500 4.500H14M2 11.500h1.500M7.500 11.500H14"/><circle cx="10.500" cy="4.500" r="2"/><circle cx="5.500" cy="11.500" r="2"/>',
@@ -99,7 +102,7 @@ export function pop(anchor, fill, { onClose, label, still } = {}) {
     place(box, rect);
   };
   open = { box, anchor, onClose };
-  document.body.append(box);
+  (anchor.closest?.('dialog') ?? document.body).append(box); // nothing outside an open window can be used
   draw();
   if (!still) box.querySelector('input, button')?.focus();
 }
