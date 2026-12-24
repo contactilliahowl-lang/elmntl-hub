@@ -10,7 +10,7 @@ import { showCalculator } from './calculator.js';
 import { invoiceHash, showInvoice } from './invoice.js';
 import { createShare } from './sharebox.js';
 import { showPreview, viewToggle } from './preview.js';
-import { createRoadmap } from './roadmap.js';
+import { createRoadmap, roadmapPart } from './roadmap.js';
 
 // The last ones have a longer name where there is room for it.
 export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive', 'Projects & roadmap'], ['links', 'Links', 'link', 'Master Links']];
@@ -141,6 +141,7 @@ export async function showClient(box, { me, args }) {
     if (tab === 'overview' || inPage) return;
     const links = p.assets.filter((a) => a.url);
     const projects = p.projects.filter((x) => !x.parent_id).sort((a, b) => a.archived - b.archived); // the archive comes last
+    const going = projects.filter((x) => !x.archived);
     const linkCard = (a) => {
       const card = h('div', { class: 'hub-link', oncontextmenu: (e) => { e.preventDefault(); assets.menuAt(e, card, a); } },
         h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer', title: a.url }, icon('link'),
@@ -189,8 +190,9 @@ export async function showClient(box, { me, args }) {
       part('links', 'Master Links', addLink, 'New link', () => (links.length ? h('div', { class: 'hub-links' }, links.map(linkCard)) : none('Figma, Drive, Discord, brand kit: everything you keep looking for.'))),
       part('meetings', 'Meeting notes', addMeeting, 'New meeting', meetings),
       part('reports', 'Monthly reports', addMonth, 'New month', reports),
-      part('projects', 'Projects & roadmap', (e) => addProject(e.currentTarget), 'Add project', () => (projects.length ? [h('div', { class: 'hub-list' }, projects.map(projectRow)), roadmap.el] : none('No projects yet.'))));
-    if (roadmap) roadmap.show({ client: p, projects: projects.filter((x) => !x.archived).map((x) => ({ ...x, subs: p.projects.filter((y) => y.parent_id === x.id) })) });
+      roadmap && going.length > 0 && roadmapPart(roadmap),
+      part('projects', 'Projects', (e) => addProject(e.currentTarget), 'Add project', () => (projects.length ? h('div', { class: 'hub-list' }, projects.map(projectRow)) : none('No projects yet.'))));
+    if (roadmap) roadmap.show({ client: p, projects: going.map((x) => ({ ...x, subs: p.projects.filter((y) => y.parent_id === x.id) })) });
   }
 
   box.append(page);

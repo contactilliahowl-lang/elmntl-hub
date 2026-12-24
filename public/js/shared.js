@@ -5,7 +5,7 @@ import { redrawText, showText } from './editor.js';
 import { TABS, clientColor, clientMark, hostOf, shortDay } from './client.js';
 import { shortLink } from './assets.js';
 import { createProvided } from './provided.js';
-import { createRoadmap } from './roadmap.js';
+import { createRoadmap, roadmapPart } from './roadmap.js';
 import { pagesIn, pathTo, quickBox, setPages } from './pages.js';
 
 // Hours of a month, when the studio shows them.
@@ -30,6 +30,8 @@ export function createShared(el, files) {
   addEventListener('popstate', back);
   const provided = createProvided({ ...files, client: () => ({ name: now.name, mark: () => clientMark(now) }), most: 500 * 1024 ** 2, mostSaid: '500 MB' });
   let roadmap = null;
+  const hubParts = (at, content) => [at === 'projects' && roadmapPart(roadmap),
+    h('section', { class: 'hub-part' }, h('h1', { class: 'hub-title' }, at === 'projects' ? 'Projects' : tabName(at)), content)];
 
   function read(m, meeting) {
     const before = document.activeElement;
@@ -67,7 +69,7 @@ export function createShared(el, files) {
       projects: () => {
         roadmap ??= createRoadmap({ mark: () => clientMark(now) });
         roadmap.show({ client: c, projects: c.projects });
-        return [list(c.projects.map((p) => h('div', { class: 'hub-row still' }, pageIcon(p.icon), words(p.name, `${showDate(p.start)} → ${showDate(p.end)}`), stagePill(p.stage)))), roadmap.el];
+        return list(c.projects.map((p) => h('div', { class: 'hub-row still' }, pageIcon(p.icon), words(p.name, `${showDate(p.start)} → ${showDate(p.end)}`), stagePill(p.stage))));
       },
       links: () => h('div', { class: 'hub-links' }, c.links.map((a) => h('div', { class: 'hub-link' }, h('a', { href: a.url, title: a.url, ...out }, icon('link'), words(a.name === a.url ? shortLink(a.url) : a.name, hostOf(a.url)))))),
     };
@@ -91,7 +93,7 @@ export function createShared(el, files) {
       page.body.length > 0 && h('div', { class: 'peek-text' }, showText(page.body, { name: `share-${page.id ?? 'home'}` })),
       (rows.length || (home && tabs.length)) ? h('div', { class: 'quick-box' }, quickBox(home ? 'Quick Links' : 'Pages', [rows, home && tabs.map(([key, name, look, long]) => row({ at: key }, icon(look), long ?? name))]))
         : home && !page.body.length && h('p', { class: 'muted' }, 'Nothing here yet.'))
-      : h('main', { class: `hub${place.at === 'projects' ? ' wide' : ''}` }, h('section', { class: 'hub-part' }, h('h1', { class: 'hub-title' }, tabName(place.at)), parts[place.at]()));
+      : h('main', { class: `hub${place.at === 'projects' ? ' wide' : ''}` }, hubParts(place.at, parts[place.at]()));
     if (home) provided.draw(c);
     const scroll = h('div', { class: 'peek-scroll' }, cover, home ? h('div', { class: 'with-provided' }, h('div', { class: 'beside' }, content, provided.el)) : content);
     // A file that is dropped next to the box would open instead of the page.

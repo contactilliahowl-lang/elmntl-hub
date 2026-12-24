@@ -259,7 +259,7 @@ a.hub-title:hover { color: var(--accent); }
 /* The projects of a client as on the timeline */
 .hub.wide { max-width: 1240px; }
 .share .hub.wide { width: min(1240px, calc(100% - 40px)); }
-.roadmap { --name-w: 230px; flex: none; margin-top: 14px; overflow: auto hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); scrollbar-width: thin; scrollbar-color: #ffffff30 transparent; }
+.roadmap { --name-w: 230px; flex: none; overflow: auto hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); scrollbar-width: thin; scrollbar-color: #ffffff30 transparent; }
 .roadmap .tl-inner { overflow-x: clip; }
 .roadmap .tl-body { padding: 4px 0 18px; }
 .roadmap .tl-name { gap: 0; padding-left: 10px; }

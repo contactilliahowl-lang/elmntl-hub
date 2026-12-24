@@ -26,6 +26,9 @@ export const isReached = (p, now = today()) => p.stage === 'done' || (p.stage !=
 const TRUNK = 13; // where the line to what is inside leaves a bar
 const AROUND = 3; // days before the first and after the last one
 
+// The first thing on the page, with a title of its own. The list of projects comes under it.
+export const roadmapPart = (roadmap) => h('section', { class: 'hub-part' }, h('div', { class: 'hub-top' }, h('h1', { class: 'hub-title' }, 'Project roadmap')), roadmap.el);
+
 // show({ client, projects }): client is { name, from_day, to_day }, and each project has its subs. mark() draws the client's picture.
 // open(p) and menu(e, p): what a click and a right click do, for the team. extra(p): more next to the name.
 export function createRoadmap({ mark, open, menu, extra }) {
