@@ -396,6 +396,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   // What the client and the studio give each other, next to the client's main page.
   const provided = isHome && createProvided({
     from: '/api/files/', to: `/api/clients/${p.id}/provided`, took, client: () => ({ name: p.name, mark: () => clientMark(p) }),
+    addLink: async (url) => took(await api('POST', `/clients/${p.id}/provided/links`, { url })),
     menu: (e, box, a) => assets.menuAt(e, box, a), canRemove: () => canEdit, remove: async (a) => took(await api('DELETE', `/assets/${a.id}`)),
     most: 1024 ** 3, mostSaid: '1 GB',
   });

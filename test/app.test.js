@@ -182,6 +182,20 @@ test('a client adds files behind their link, and only their own can be taken bac
   assert.match(file.headers.get('content-disposition'), /^attachment/);
   assert.equal((await get(`${otherKey}/files/${mine.id}`)).status, 404);
 
+  // Links go the same way, and stay out of the hub's own links.
+  const post = async (path, body) => { const r = await fetch(`${base}/api/share/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, data: await r.json() }; };
+  for (const url of ['javascript:alert(1)', 'mailto:a@example.com', 'file:///c:/x', '', null]) assert.equal((await post(`${key}/links`, { url })).status, 400, String(url));
+  assert.equal((await post(`${'0'.repeat(64)}/links`, { url: 'https://example.com/a' })).status, 404);
+  const linked = ok(await post(`${key}/links`, { url: 'https://example.com/drive' }));
+  assert.deepEqual([linked.links, linked.provided[0].url, linked.log[0].url, linked.log[0].by], [[], 'https://example.com/drive', 'https://example.com/drive', null]);
+  assert.equal((await get(`${key}/files/${linked.mine.id}`)).status, 404);
+  assert.equal(await drop(key, linked.mine.id, 'x'), 403);
+  assert.equal(await drop(key, linked.mine.id, linked.mine.key), 200);
+  const own = ok(await as.manager('POST', `/api/clients/${id}/provided/links`, { url: 'https://example.com/ours' }));
+  assert.deepEqual([own.provided[0].url, own.assets], ['https://example.com/ours', []]);
+  assert.equal((await as.mia('POST', `/api/clients/${id}/provided/links`, { url: 'https://example.com/ours' })).status, 403);
+  ok(await as.manager('DELETE', `/api/assets/${own.provided[0].id}`));
+
   // Programs, also behind a trick in the name, empty files and too big ones stay out, and leave nothing behind.
   const before = onDisk();
   for (const name of ['setup.exe', 'setup.EXE ', 'setup.exe.', 'fdp\u202eexe.bat', 'a.lnk']) assert.equal((await send(`/share/${key}/files`, name)).status, 400, name);
@@ -205,6 +219,7 @@ test('a client adds files behind their link, and only their own can be taken bac
   const shut = JSON.parse((await get(key)).text);
   assert.deepEqual([shut.adds, shut.log, shut.provided.length], [false, [], 1]);
   assert.equal((await send(`/share/${key}/files`, 'b.pdf')).status, 403);
+  assert.equal((await post(`${key}/links`, { url: 'https://example.com/a' })).status, 403);
   assert.equal(await drop(key, mine.id, mine.key), 403);
   assert.equal((await share(id, { adds: true, log: true })).share, key);
 

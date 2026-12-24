@@ -103,9 +103,9 @@ export async function showClient(box, { me, args }) {
   const share = canEdit && createShare({
     me, key: () => p.share,
     turn: (on) => setShare({ on }),
-    about: ['Whoever has it sees this main page, its pages, meetings and links, without an account. All they can do is add files to Provided assets. Comments, people and money are never shown, and of projects and their sub-items only the name, dates and status.',
+    about: ['Whoever has it sees this main page, its pages, meetings and links, without an account. All they can do is add files and links to Provided assets. Comments, people and money are never shown, and of projects and their sub-items only the name, dates and status.',
       'Monthly reports stay hidden until you show them, one by one. To keep something else for the team, right-click it and choose “Hide from the client”.'],
-    extra: (redraw) => [choice(redraw, 'client_adds', 'adds', 'Client can add files'), choice(redraw, 'log_shared', 'log', 'Client sees the activity log')],
+    extra: (redraw) => [choice(redraw, 'client_adds', 'adds', 'Client can add files and links'), choice(redraw, 'log_shared', 'log', 'Client sees the activity log')],
   });
   // Right-click on a meeting or a project.
   const roadmap = tab === 'projects' && createRoadmap({ mark: () => clientMark(p), open: (x) => open(x), menu: (e, x) => { if (canEdit) hide(x)(e); }, extra: (x) => x.team_only && teamOnly() });

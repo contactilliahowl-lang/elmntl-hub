@@ -11,9 +11,11 @@ photosFrom(`${from}/photos/`);
 const MINE = 'provided-mine';
 const mine = () => { try { return JSON.parse(localStorage.getItem(MINE)) || {}; } catch { return {}; } };
 const keep = (all) => { try { localStorage.setItem(MINE, JSON.stringify(all)); } catch { /* full or blocked: the studio can still remove it */ } };
+const took = ({ mine: { id, key: own }, ...c }) => { keep({ ...mine(), [id]: own }); hub.show(c); };
 const hub = createShared(app, {
   from: `${from}/files/`, to: `${from}/files`,
-  took: ({ mine: { id, key: own }, ...c }) => { keep({ ...mine(), [id]: own }); hub.show(c); },
+  took,
+  addLink: async (url) => { took(await api('POST', `/share/${key}/links`, { url })); return true; },
   canRemove: (a) => !!mine()[a.id],
   remove: async (a) => {
     const { [a.id]: own, ...rest } = mine();

@@ -310,21 +310,28 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     }));
   };
   // The files next to a client's main page, and what happened to them. Behind the link, people are only "the studio".
-  const providedIn = (id, forClient) => db.all(`SELECT id, name, bytes, added_at, team_only FROM assets WHERE project_id=? AND provided=1 ${forClient ? 'AND team_only=0' : ''} ORDER BY id DESC`, id)
-    .map(({ team_only: hidden, ...a }) => ({ ...a, picture: isImage(a.name), ...(forClient ? {} : { team_only: !!hidden }) }));
+  const providedIn = (id, forClient) => db.all(`SELECT id, name, url, bytes, added_at, team_only FROM assets WHERE project_id=? AND provided=1 ${forClient ? 'AND team_only=0' : ''} ORDER BY id DESC`, id)
+    .map(({ team_only: hidden, ...a }) => ({ ...a, picture: !a.url && isImage(a.name), ...(forClient ? {} : { team_only: !!hidden }) }));
   const logOf = (id, forClient) => db.all(`SELECT l.asset_id, l.action, l.name, l.bytes, l.at, l.by_id, u.name AS by_name,
-      l.action='add' AND EXISTS (SELECT 1 FROM assets a WHERE a.id=l.asset_id AND a.added_at=l.at) AS here FROM provided_log l LEFT JOIN users u ON u.id=l.by_id
+      l.action='add' AND a.id IS NOT NULL AS here, a.url FROM provided_log l LEFT JOIN users u ON u.id=l.by_id LEFT JOIN assets a ON a.id=l.asset_id AND a.added_at=l.at
     WHERE l.client_id=? ${forClient ? 'AND l.team_only=0' : ''} ORDER BY l.id DESC LIMIT 200`, id)
     .map(({ by_id: by, by_name: name, here, ...l }) => ({ ...l, here: !!here, by: by === null ? null : forClient ? 'studio' : { id: by, name } }));
   const logFile = (a, by, action, at = new Date().toISOString()) => db.run('INSERT INTO provided_log (client_id, asset_id, by_id, action, name, bytes, team_only, at) VALUES (?,?,?,?,?,?,?,?)',
-    a.project_id, a.id, by, action, a.name, a.bytes, a.team_only ?? 0, at);
+    a.project_id, a.id, by, action, a.name, a.bytes ?? 0, a.team_only ?? 0, at) &&
+    db.run('DELETE FROM provided_log WHERE client_id=? AND id <= (SELECT id FROM provided_log WHERE client_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000)', a.project_id, a.project_id); // (nobody reads further back)
+  // saved: { id, bytes } of a file on the disk, or { url }.
   const addProvided = (id, name, saved, by, takeBackWith = null) => db.tx(() => {
-    const asset = { project_id: id, name, bytes: saved.bytes };
+    const asset = { project_id: id, name, bytes: saved.bytes ?? null };
     const at = new Date().toISOString();
-    asset.id = Number(db.run('INSERT INTO assets (project_id, name, file, bytes, provided, added_at, take_back) VALUES (?,?,?,?,1,?,?)', id, name, saved.id, saved.bytes, at, takeBackWith).lastInsertRowid);
+    asset.id = Number(db.run('INSERT INTO assets (project_id, name, file, url, bytes, provided, added_at, take_back) VALUES (?,?,?,?,?,1,?,?)', id, name, saved.id ?? null, saved.url ?? null, asset.bytes, at, takeBackWith).lastInsertRowid);
     logFile(asset, by, 'add', at);
     return asset.id;
   });
+  const webLink = (v) => {
+    const url = safeLink(v);
+    need(url && /^https?:/i.test(url), 400, 'That is not a web link.');
+    return url;
+  };
   // Signs that can't be seen could make a name look like another kind of file.
   const fileName = (req) => text(decodeURIComponent(req.headers['x-file-name'] || '').replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ''), 'File name', 255);
   const isMonthly = (id) => !!db.get('SELECT monthly FROM project_money WHERE project_id=?', id)?.monthly;
@@ -647,7 +654,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return { projects: now.projects.filter((p) => !p.team_only && p.hours).map(({ name, icon: picture, hours, calculated }) => ({ name: calculated ? 'Work' : name, icon: calculated ? '' : picture, hours })), meetings: now.meetings };
   };
   const clientSees = (c) => {
-    const assets = db.all('SELECT name, url FROM assets WHERE project_id=? AND url IS NOT NULL AND team_only=0 ORDER BY id', c.id);
+    const assets = db.all('SELECT name, url FROM assets WHERE project_id=? AND url IS NOT NULL AND provided=0 AND team_only=0 ORDER BY id', c.id);
     const { pages, meetings, reports } = sharedAll(c);
     const { client_adds: adds, log_shared: logShared, from_day: from, to_day: to } = db.get('SELECT client_adds, log_shared, from_day, to_day FROM projects WHERE id=?', c.id);
     const known = new Set(pages.map((p) => p.id));
@@ -728,6 +735,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       if (!now.files) coming.delete(id);
     }
   }, 'upload');
+  route('POST', '/api/share/:key/links', 'public', ({ params, body }) => {
+    const { id } = mayAdd(params.key);
+    const url = webLink(body.url);
+    need(db.get('SELECT COUNT(*) AS n FROM assets WHERE project_id=? AND provided=1 AND take_back IS NOT NULL', id).n < CLIENT_FILES, 409, 'There is no room for more. Ask the studio to clear some.');
+    const key = randomBytes(16).toString('hex');
+    const asset = addProvided(id, url, { url }, null, key);
+    return { ...clientSees(shared(params.key)), mine: { id: asset, key } };
+  });
   route('DELETE', '/api/share/:key/files/:id', 'public', async ({ params, body }) => {
     const { id } = mayAdd(params.key);
     const a = db.get('SELECT * FROM assets WHERE project_id=? AND provided=1 AND team_only=0 AND id=?', id, Number(params.id) || 0);
@@ -992,6 +1007,12 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     try { addProvided(findClient(id).id, name, saved, me.id); } catch (e) { await files.remove([saved.id]); throw e; }
     return card(me, id);
   }, 'upload');
+  route('POST', '/api/clients/:id/provided/links', 'manager', ({ me, params, body }) => {
+    const { id } = findClient(params.id);
+    const url = webLink(body.url);
+    addProvided(id, url, { url }, me.id);
+    return card(me, id);
+  });
   // Pictures, in the text and under Assets. Their address never shows anything else, so browsers may keep them.
   route('POST', '/api/projects/:id/photos', 'manager', async ({ params, req }) => {
     const { id } = findPage(params.id);

@@ -280,12 +280,19 @@ a.hub-title:hover { color: var(--accent); }
 }
 .provided-top { display: flex; align-items: baseline; gap: 10px; min-height: 24px; }
 .provided-top h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; white-space: nowrap; }
-.provided-zone { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; padding: 24px 16px 22px; border: 1.5px dashed #ffffff2b; border-radius: 12px; background: #131315; color: inherit; text-align: center; cursor: pointer; transition: border-color var(--t) var(--ease), background-color var(--t) var(--ease); }
+.provided-zone { position: relative; width: 100%; border: 1.5px dashed #ffffff2b; border-radius: 12px; background: #131315; transition: border-color var(--t) var(--ease), background-color var(--t) var(--ease); }
 .provided-zone:hover { border-color: #ffffff55; }
 .provided-zone.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, #131315); }
-.provided-zone > * { pointer-events: none; }
-.provided-zone > .zone-layer { grid-area: 1 / 1; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 4px; min-width: 0; opacity: 0; translate: 0 8px; visibility: hidden; transition: opacity var(--t) var(--ease), translate var(--t) var(--ease), visibility var(--t); }
-.provided-zone[data-state=idle] > .idle, .provided-zone[data-state=sending] > .sending, .provided-zone[data-state=done] > .done { opacity: 1; translate: 0 0; visibility: visible; }
+.zone-main { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; padding: 24px 16px 14px; border: 0; border-radius: 11px; background: none; color: inherit; text-align: center; cursor: pointer; }
+.zone-main > *, .zone-ring, .zone-pill { pointer-events: none; }
+.zone-link { position: relative; display: flex; align-items: center; gap: 8px; margin: 0 10px 10px; padding: 0 4px 0 10px; height: 34px; border-radius: 8px; background: #ffffff0d; transition: background-color var(--t), box-shadow var(--t); }
+.zone-link:focus-within { background: #ffffff12; box-shadow: inset 0 0 0 1px var(--accent); }
+.zone-link > .ico { flex: none; color: var(--muted); }
+.zone-link input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; outline: 0; background: none; font-size: 13.5px; }
+.zone-send { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: var(--accent); color: #17171a; transition: opacity var(--t) var(--ease); }
+.zone-send:disabled { opacity: 0; }
+.zone-main > .zone-layer { grid-area: 1 / 1; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 4px; min-width: 0; opacity: 0; translate: 0 8px; visibility: hidden; transition: opacity var(--t) var(--ease), translate var(--t) var(--ease), visibility var(--t); }
+[data-state=idle] .idle, [data-state=sending] .sending, [data-state=done] .done { opacity: 1; translate: 0 0; visibility: visible; }
 .zone-layer > .cut { max-width: 100%; }
 .zone-doc, .zone-check { display: grid; place-items: center; height: 56px; margin-bottom: 6px; }
 .zone-doc .doc { width: 40px; height: 48px; padding-bottom: 9px; background: #2f3036; font-size: 11px; }
@@ -323,7 +330,11 @@ a.hub-title:hover { color: var(--accent); }
 .doc.shown { padding: 0; overflow: hidden; border-radius: 6px; }
 .doc.shown::before { display: none; }
 .doc.shown img { width: 32px; height: 38px; object-fit: cover; }
+.doc.linked { place-items: center; padding: 0; border-radius: 8px; color: var(--accent); }
+.doc.linked::before { display: none; }
 .doc.tiny { width: 22px; height: 26px; padding-bottom: 4px; border-radius: 4px 8px 4px 4px; font-size: 6.5px; line-height: 8px; }
+.doc.linked.tiny { height: 22px; padding: 0; border-radius: 6px; }
+.doc.linked.tiny .ico { width: 12px; height: 12px; }
 .doc.tiny::before { width: 7px; height: 7px; }
 .going-up::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: var(--done, 0); background: color-mix(in srgb, var(--accent) 24%, #26272b); transition: width .25s linear; }
 .provided-log { margin-top: 12px; border-top: 1px solid #ffffff1a; }

@@ -98,7 +98,9 @@ export function createShared(el, files) {
     const scroll = h('div', { class: 'peek-scroll' }, cover, home ? h('div', { class: 'with-provided' }, h('div', { class: 'beside' }, content, provided.el)) : content);
     // A file that is dropped next to the box would open instead of the page.
     const drag = (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); };
+    const typing = provided.el.contains(document.activeElement) && document.activeElement; // news don't take the field away
     el.replaceChildren(h('div', { class: 'share', ondragover: drag, ondrop: (e) => { drag(e); if (home) provided.drop(e); } }, h('div', { class: 'peek inline' }, top, scroll)));
+    if (typing) typing.focus({ preventScroll: true });
     scroll.scrollTop = scrolled;
   }
 
