@@ -351,6 +351,10 @@ a.hub-title:hover { color: var(--accent); }
 .log-top .small { flex: none; }
 .log-file { display: flex; align-items: center; gap: 9px; min-width: 0; margin-top: 4px; padding: 6px 10px 6px 7px; border-radius: 8px; background: #ffffff0a; color: inherit; font-size: 13px; text-decoration: none; transition: background-color var(--t); }
 a.log-file:hover { background: #ffffff14; }
+/* A deleted file: see-through, with ///// over it */
+.log-file.gone { position: relative; overflow: hidden; }
+.log-file.gone > * { opacity: .5; }
+.log-file.gone::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, #ffffff1f 0 1px, transparent 1px 7px); pointer-events: none; }
 .log-file .small { flex: none; margin-left: auto; }
 .log-more { justify-self: start; padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; }
 .log-more:hover { color: var(--text); }

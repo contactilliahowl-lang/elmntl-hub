@@ -193,7 +193,7 @@ export function createProvided({ from, to, addLink, client, took, menu, canRemov
     return h('div', { class: 'log-row' }, h('span', { class: 'log-face' }, face), h('div', { class: 'log-in' },
       h('div', { class: 'log-top' }, h('span', { class: 'cut' }, name), h('span', { class: 'muted small' }, ago(g.at))),
       h('div', { class: 'muted small' }, `${g.action === 'add' ? 'Added' : 'Deleted'} ${counted(g.files)}`),
-      g.files.map((f) => h(f.here ? 'a' : 'div', { class: 'log-file', title: f.name, ...(f.here ? { href: f.url || from + f.asset_id, target: '_blank', rel: 'noopener noreferrer' } : {}) },
+      g.files.map((f) => h(f.here ? 'a' : 'div', { class: `log-file ${g.action === 'add' ? '' : 'gone'}`, title: f.name, ...(f.here ? { href: f.url || from + f.asset_id, target: '_blank', rel: 'noopener noreferrer' } : {}) },
         isLink(f) ? linkBadge('tiny') : h('span', { class: 'doc tiny' }, h('span', {}, ending(f.name))), h('span', { class: 'cut' }, nameOf(f)), !isLink(f) && h('span', { class: 'muted small' }, fileSize(f.bytes))))));
   }
 
