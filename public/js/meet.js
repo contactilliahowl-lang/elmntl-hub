@@ -4,7 +4,8 @@ import { closePop, icon, pop } from './pop.js';
 import { asLink } from './assets.js';
 
 const isMeet = (url) => { try { return new URL(url).hostname === 'meet.google.com'; } catch { return false; } };
-export const meetLink = (url) => h('a', { class: 'btn meet', href: url, target: '_blank', rel: 'noopener noreferrer', title: url }, icon('video'), isMeet(url) ? 'Google Meet' : 'Join call');
+const logo = () => h('img', { class: 'meet-logo', src: '/meet.svg', alt: '', width: 18, height: 14 });
+export const meetLink = (url) => h('a', { class: 'btn meet', href: url, target: '_blank', rel: 'noopener noreferrer', title: url }, isMeet(url) ? [logo(), 'Google Meet'] : [icon('video'), 'Join call']);
 
 // save gets the new link, or '' for none, and answers whether it worked.
 export function meetPart({ url, canEdit, save }) {
@@ -21,6 +22,6 @@ export function meetPart({ url, canEdit, save }) {
       h('p', { class: 'muted small pop-note' }, 'The client sees this button too.')), { label: 'Google Meet link' });
     input.select();
   };
-  if (!url) return canEdit && h('button', { class: 'btn meet add', onclick: edit }, icon('video'), 'Add Meet link');
+  if (!url) return canEdit && h('button', { class: 'btn meet add', onclick: edit }, logo(), 'Add Meet link');
   return h('span', { class: 'meet-box' }, meetLink(url), canEdit && h('button', { class: 'tool', title: 'Change the link', 'aria-label': 'Change the Meet link', onclick: edit }, icon('rename')));
 }
