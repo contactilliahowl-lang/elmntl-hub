@@ -103,6 +103,13 @@ export async function showTeam(box, { me }) {
     },
   });
 
+  const telegram = (u) => dialog({
+    title: `Telegram of ${u.name}`, action: 'Save',
+    text: 'The bot writes to them here when they are tagged. They have to open the bot once and press Start, because Telegram lets no bot write first.',
+    fields: [field('Telegram name', h('input', { name: 'tag', value: u.telegram.tag && `@${u.telegram.tag}`, placeholder: '@name', maxLength: 60, autocomplete: 'off', spellcheck: false }))],
+    onsubmit: async (v) => { await api('PUT', `/users/${u.id}/telegram`, v); await load(); },
+  });
+
   // ---------- menus ----------
   const item = (name, label, run, cls = '') => h('button', { class: `pop-item ${cls}`, onclick: () => { closePop(); run(); } }, icon(name), label);
   const lastOwner = (u) => u.role === 'owner' && users.filter((x) => x.role === 'owner' && x.active).length === 1;
@@ -111,6 +118,7 @@ export async function showTeam(box, { me }) {
     seesReport(u) && item('note', 'Open report', () => { location.hash = `#/reports/${u.id}`; }),
     owner && item('rename', 'Rename', () => rename(u)),
     owner && u.active && item('cash', 'Change rate', () => changeRate(u)),
+    owner && u.active && item('telegram', 'Telegram name', () => telegram(u)),
     owner && u.active && u.id !== me.id && item('key', 'New password', () => reset(u)),
     owner && u.id !== me.id && h('div', { class: 'pop-line' }),
     owner && u.id !== me.id && (u.active ? item('lock', 'Deactivate', () => patch(u, { active: false }, `${u.name} can’t sign in any more. Their reports stay.`), 'danger-text')
@@ -134,6 +142,9 @@ export async function showTeam(box, { me }) {
     h('td', {}, !owner || !u.active || lastOwner(u) ? h('span', { class: 'role-still', title: owner && u.active ? 'The studio needs at least one owner.' : undefined }, owner && u.active && icon('lock'), roleName(u.role))
       : h('button', { class: 'btn role-pick', 'aria-label': `Role of ${u.name}: ${roleName(u.role)}`, data: { key: `r${u.id}` }, onclick: (e) => chooseRole(e, u) }, roleName(u.role), icon('down'))),
     owner && h('td', { class: 'wide-only' }, u.rate ? `$${num(u.rate / 100)}/h` : h('span', { class: 'muted' }, '–')),
+    owner && h('td', { class: 'wide-only' }, h('button', { class: 'person-telegram', 'aria-label': `Telegram of ${u.name}`, data: { key: `t${u.id}` }, disabled: !u.active, onclick: () => telegram(u) },
+      h('span', { class: 'cut' }, u.telegram.tag ? `@${u.telegram.tag}` : u.telegram.on ? 'Connected' : 'Add'),
+      u.telegram.tag && h('span', { class: 'cut muted small' }, u.telegram.on ? 'Connected' : 'Has to press Start'))),
     h('td', { class: 'mid-only' }, seen(u)),
     h('td', { class: 'people-more' }, (owner || seesReport(u)) && h('button', { class: 'btn', title: 'More', 'aria-label': `More: ${u.name}`, data: { key: `m${u.id}` }, onclick: (e) => more(e, u) }, icon('more'))));
 
@@ -142,7 +153,7 @@ export async function showTeam(box, { me }) {
   const search = h('input', { type: 'search', class: 'people-search', placeholder: 'Search', 'aria-label': 'Search people', autocomplete: 'off', oninput: () => { q = search.value.trim().toLowerCase(); draw(); } });
   const body = h('tbody');
   const by = (key, label) => h('button', { class: 'sort', data: { sort: key }, onclick: () => { sort = key; draw(); } }, label, icon('down'));
-  const head = h('tr', {}, h('th', {}, by('name', 'Person')), h('th', {}, 'Role'), owner && h('th', { class: 'wide-only' }, 'Rate'), h('th', { class: 'mid-only' }, by('seen', 'Last active')), h('th', { 'aria-label': 'More' }));
+  const head = h('tr', {}, h('th', {}, by('name', 'Person')), h('th', {}, 'Role'), owner && h('th', { class: 'wide-only' }, 'Rate'), owner && h('th', { class: 'wide-only' }, 'Telegram'), h('th', { class: 'mid-only' }, by('seen', 'Last active')), h('th', { 'aria-label': 'More' }));
 
   function draw() {
     const count = (is) => users.filter((u) => u.active === is).length;
@@ -154,7 +165,7 @@ export async function showTeam(box, { me }) {
     // You come first, as long as nothing else was asked for.
     list.sort(sort === 'seen' ? (a, b) => b.last_seen - a.last_seen : (a, b) => (b.id === me.id) - (a.id === me.id) || a.name.localeCompare(b.name));
     const key = body.contains(document.activeElement) && document.activeElement.dataset.key;
-    body.replaceChildren(...(list.length ? list.map(row) : [h('tr', {}, h('td', { colSpan: 5, class: 'muted people-none' }, 'Nobody here.'))]));
+    body.replaceChildren(...(list.length ? list.map(row) : [h('tr', {}, h('td', { colSpan: 6, class: 'muted people-none' }, 'Nobody here.'))]));
     if (key) body.querySelector(`[data-key="${key}"]`)?.focus();
   }
 

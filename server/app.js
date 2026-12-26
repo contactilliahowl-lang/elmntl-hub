@@ -12,6 +12,7 @@ import { buildEarnings, buildReport, clientMonth, clientMonths, earningMonths, i
 import { clearBudget, hasChanges, listMonth, ownMonth, ownerIds, planSend, send, takeBack } from './send.js';
 
 import { cleanQuote, FIRST_DEFAULTS, LIMITS, MARKETS, MAX_COEF } from './quotes.js';
+import { cleanTag, createTelegram, follow } from './telegram.js';
 import { followBudget, marginPrice, settleQuote } from '../public/js/quote.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
@@ -83,10 +84,11 @@ function visitor(req) {
   };
 }
 
-export function createApp({ db, setupCode, filesDir, secureCookies = false, publicUrl = () => null }) {
+export function createApp({ db, setupCode, filesDir, secureCookies = false, publicUrl = () => null, telegram: telegramOptions = {} }) {
   const files = createFiles(filesDir);
   const limiter = createLimiter();
   const live = createLive((req) => currentUser(db, req));
+  const telegram = createTelegram({ ...telegramOptions, db, link: publicUrl, changed: live.telegram });
   const routes = [];
   // kind: 'upload' takes a file, 'quiet' changes nothing that other people see.
   const route = (method, path, access, fn, kind) => {
@@ -148,13 +150,14 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const target = db.get('SELECT * FROM users WHERE id=?', Number(id));
     return !!target && canViewReport(user, target);
   };
-  const mention = (me, ids, { place, source, line, project = null }) => {
+  const mention = (me, ids, { place, source, line, project = null, nth }) => {
     const told = [];
     for (const id of ids) {
       const user = db.get('SELECT * FROM users WHERE id=? AND active=1', id);
       if (!user || user.id === me.id || !mayOpen(user, place)) continue;
-      db.run('INSERT INTO mentions (user_id, by_id, project_id, place, source, text, created_at) VALUES (?,?,?,?,?,?,?)',
+      const { lastInsertRowid } = db.run('INSERT INTO mentions (user_id, by_id, project_id, place, source, text, created_at) VALUES (?,?,?,?,?,?,?)',
         user.id, me.id, project, place, source, line.trim().slice(0, 300), new Date().toISOString());
+      if (project) telegram.tagged({ id: lastInsertRowid, user: user.id, project, nth });
       told.push(user.id);
     }
     if (told.length) live.mentions(told);
@@ -163,9 +166,13 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const mentionInText = (me, p, before, now) => {
     const [old, fresh] = [taggedIn(before), taggedIn(now)];
     const place = `project/${p.id}`;
+    telegram.typed({ project: p.id, by: me.id, was: old, now: fresh });
     for (const [id, lines] of fresh) {
       const had = old.get(id) ?? [];
-      if (lines.length > had.length) mention(me, [id], { place, source: 'text', line: lines.find((x) => !had.includes(x)) ?? lines.at(-1), project: p.id });
+      if (lines.length <= had.length) continue;
+      const kept = new Set(follow(had, lines));
+      const nth = lines.findIndex((_, i) => !kept.has(i));
+      mention(me, [id], { place, source: 'text', line: lines[nth], project: p.id, nth });
     }
     const gone = [...old.keys()].filter((id) => !fresh.has(id)
       && db.run("DELETE FROM mentions WHERE user_id=? AND place=? AND source='text' AND seen=0", id, place).changes);
@@ -250,11 +257,38 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     return publicUser(findUser(me.id));
   });
 
+  // ---------- Telegram ----------
+  // The token goes in and never comes out again: not to the browser, not into the log.
+  const hasBot = (me) => need(telegram.about(me.id).bot, 409, 'There is no Telegram bot yet.');
+  route('GET', '/api/telegram', 'member', ({ me }) => telegram.about(me.id));
+  route('PUT', '/api/telegram/bot', 'owner', async ({ me, body }) => {
+    const token = text(body.token, 'Token', 200);
+    need(/^\d{3,20}:[\w-]{20,100}$/.test(token), 400, 'That is not a token. It looks like 123456789:ABC... and comes from @BotFather.');
+    const { photo } = await telegram.setBot(token).catch((e) => {
+      throw new Fail(e.taken ? 409 : 400, e.taken ? e.message : [401, 404].includes(e.code) ? 'Telegram does not know this token. Copy it again from @BotFather.' : 'Telegram does not answer right now. Try again in a minute.');
+    });
+    return { ...telegram.about(me.id), photo };
+  }, 'quiet');
+  route('DELETE', '/api/telegram/bot', 'owner', ({ me }) => { telegram.removeBot(); return telegram.about(me.id); }, 'quiet');
+  route('POST', '/api/telegram/connect', 'member', ({ me }) => { hasBot(me); return { link: telegram.code(me.id) }; }, 'quiet');
+  route('DELETE', '/api/telegram/connect', 'member', ({ me }) => { telegram.disconnect(me.id); return telegram.about(me.id); }, 'quiet');
+  route('PATCH', '/api/telegram', 'member', ({ me, body }) => { telegram.pause(me.id, body.on === false); return telegram.about(me.id); }, 'quiet');
+  // Who the bot writes to. They still have to press Start in it once: Telegram lets no bot write first.
+  route('PUT', '/api/users/:id/telegram', 'owner', ({ params, body }) => {
+    const u = findUser(params.id);
+    const tag = cleanTag(body.tag);
+    need(tag !== null, 400, 'That is not a Telegram name. It looks like @kate_draws.');
+    need(telegram.setTag(u.id, tag), 409, 'Someone else already has that Telegram name.');
+    return telegram.team().get(u.id) ?? { tag: '', on: false };
+  }, 'quiet');
+
   // ---------- team ----------
-  route('GET', '/api/users', 'member', ({ me }) =>
-    db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE').map((u) => ({
-      ...publicUser(u), ...(me.role === 'member' ? {} : { last_seen: u.last_seen }), ...(me.role === 'owner' ? { login: u.login, rate: rateNow(u.id) } : {}),
-    })));
+  route('GET', '/api/users', 'member', ({ me }) => {
+    const tags = me.role === 'owner' && telegram.team();
+    return db.all('SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE').map((u) => ({
+      ...publicUser(u), ...(me.role === 'member' ? {} : { last_seen: u.last_seen }), ...(me.role === 'owner' ? { login: u.login, rate: rateNow(u.id), telegram: tags.get(u.id) ?? { tag: '', on: false } } : {}),
+    }));
+  });
 
   // Leads and managers can add members. Everything else about the team is for owners.
   route('POST', '/api/users', 'manager', async ({ me, body }) => {
@@ -1645,6 +1679,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     }
   });
   server.on('close', live.stop);
+  server.on('close', telegram.stop);
   server.emptyTrash = emptyTrash;
   emptyTrash();
   const cleaning = setInterval(emptyTrash, 60 * 60 * 1000).unref();

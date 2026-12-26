@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 32; // the newest one below
+const VERSION = 33; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -486,6 +486,33 @@ export function openDb(file, { beforeUpgrade } = {}) {
       ALTER TABLE projects ADD COLUMN tint TEXT NOT NULL DEFAULT '';
       ALTER TABLE projects ADD COLUMN meet TEXT NOT NULL DEFAULT '';
       PRAGMA user_version = 32; COMMIT;`);
+  }
+  // Version 33: Telegram. tag is someone's name there, chat_id where the bot writes to them, once they pressed Start in that bot.
+  // telegram_queue has what is still to be sent, and for a day what was (sent). nth: which line with their tag in the text, NULL for a comment.
+  if (version < 33) {
+    db.exec(`BEGIN;
+      CREATE TABLE telegram_people (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        tag TEXT NOT NULL DEFAULT '',
+        chat_id INTEGER,
+        name TEXT NOT NULL DEFAULT '',
+        bot_id INTEGER,
+        paused INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE telegram_queue (
+        id INTEGER PRIMARY KEY,
+        mention_id INTEGER REFERENCES mentions(id) ON DELETE SET NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        nth INTEGER,
+        made INTEGER NOT NULL,
+        due INTEGER NOT NULL,
+        sent INTEGER,
+        line TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX telegram_queue_due ON telegram_queue (sent, due);
+      CREATE INDEX telegram_queue_mention ON telegram_queue (mention_id);
+      PRAGMA user_version = 33; COMMIT;`);
   }
   // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
   // a page with every page it is in, and what a client has with the client.

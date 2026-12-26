@@ -31,12 +31,25 @@ The PC has to be on and awake. Anyone with the address can open the sign-in page
 
 Teammates can press **Install app** in Settings (Chrome, Edge and similar browsers). The Hub then opens in its own window and is in their Windows search too.
 
+## Telegram messages
+
+The Hub can send someone a Telegram message when they are tagged in a project, in its text or in a comment. Tags in meetings, client pages, reports and Earnings only show at the bell.
+
+1. In Telegram, write `/newbot` to [@BotFather](https://t.me/BotFather) and choose a name. It answers with a token.
+2. In the Hub, an owner opens **Settings**, **Account**, presses **Set up** at **Telegram bot** and pastes the token. The Hub gives the bot its picture and description.
+3. Everyone opens **Settings**, **Account**, presses **Connect Telegram** and then **Start** in the bot. Or an owner writes someone's Telegram name in **Settings**, **Team**, and that person only has to open the bot and press **Start**. Telegram lets no bot write to someone who never did.
+
+A tag in a text is sent about 30 seconds after the person stops typing, a comment at once. There is no message for tagging yourself, for a tag that was taken out before, or for one that was already seen in the Hub. **Open in Hub** in the message needs **Let the team connect from anywhere**. The toggle in Account pauses the messages.
+
+There is nothing to look after: the bot works while the Hub runs. What could not be sent waits for up to a day. When the token is changed in BotFather, paste the new one with **New token**. The words that are sent go through Telegram.
+
 ## Your data
 
 Everything is in the `data` folder:
 
 - `data/studio.db` is the whole database.
 - `data/backups` gets one copy per day the app runs, and keeps the last 14. Backups made by hand are kept until you delete them. Copy this folder to another disk now and then.
+- `data/telegram.json` has the token of the Telegram bot. It is in no backup, so keep it to yourself.
 
 To restore, stop the app and replace `studio.db` with a backup renamed to `studio.db`.
 
@@ -87,7 +100,7 @@ To restore, stop the app and replace `studio.db` with a backup renamed to `studi
 
 ## Writing in projects
 
-- **@** tags a person or a project, in the text and in comments. The person gets a red number on the bell next to the logo, which opens **Mentions**. Tagging never adds anyone to Makers. In reports and earnings, only people who can open that page can be tagged.
+- **@** tags a person or a project, in the text and in comments. The person gets a red number on the bell next to the logo, which opens **Mentions**, and in projects a Telegram message when they connected it. Tagging never adds anyone to Makers. In reports and earnings, only people who can open that page can be tagged.
 - **/** opens the menu: headings, lists, note box, foldable section, divider, today's date, photos.
 - **Tab** puts a point inside the one above, **Shift+Tab** takes it out.
 - **Alt+Up / Alt+Down** moves a line, or drag it by the dots on its left. The points inside it come along.

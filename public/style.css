@@ -1248,7 +1248,8 @@ dialog > * + * { margin-top: 12px; }
 .settings-card > .settings-row:first-child { border-top: 0; }
 .settings-row > input { width: 260px; background: var(--raised); }
 .settings-row > :last-child { flex: none; max-width: 100%; }
-.settings-row[hidden] { display: none; }
+.settings-row[hidden], .settings-card[hidden] { display: none; }
+.settings-buttons { display: flex; align-items: center; gap: 10px; }
 /* Team: who is here, in one framed table */
 .people-top { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
 .people-tabs { display: flex; gap: 2px; }
@@ -1288,6 +1289,9 @@ dialog > * + * { margin-top: 12px; }
 .seen:is(.now, .never)::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #67b98a; }
 .seen.never::before { background: #e0b455; }
 .seen.never { color: var(--muted); }
+.person-telegram { display: grid; max-width: 170px; margin-left: -8px; padding: 3px 8px; border: 0; border-radius: 6px; background: none; line-height: 1.35; text-align: left; }
+.person-telegram:hover:enabled { background: var(--hover); }
+.person-telegram > :only-child { color: var(--muted); }
 .people-more { width: 1px; text-align: right; }
 .people-more .btn { width: 32px; padding: 0; border-radius: 8px; background: #202126; }
 .people-more .ico { rotate: 90deg; }

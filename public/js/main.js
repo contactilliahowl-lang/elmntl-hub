@@ -304,6 +304,15 @@ async function start() {
     shownAt = location.hash;
     let [, key = 'timeline', ...rest] = location.hash.split('/');
     if (key === 'team') { history.replaceState(null, '', '#/timeline'); setTimeout(() => settings('team')); } // where it used to be
+    if (key === 'mention') { // the button in a Telegram message: #/mention/<which>/<project>
+      history.replaceState(null, '', '#/timeline');
+      const [which, project] = rest.map(Number);
+      setTimeout(() => attempt(async () => {
+        const m = (await api('GET', '/mentions')).find((x) => x.id === which && x.place === `project/${project}`);
+        if (m) await openMention(m); else await openCard(project, { me, onChange: () => refresh?.() });
+      }));
+      key = 'timeline'; rest = [];
+    }
     if (key === 'project') key = 'timeline'; else if (key === 'timeline') rest = []; // #/project/12 opens that card
     const clientId = inClient();
     if (clientId && !clients.some((c) => c.id === clientId)) await attempt(loadClients); // just made by someone

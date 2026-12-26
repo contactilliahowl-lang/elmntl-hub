@@ -80,6 +80,8 @@ export function createLive(whoIs) {
     changed: (event) => send([...pages.values()], { type: 'change', ...event }),
     // For these people only: they were tagged, or have seen it.
     mentions: (users) => send([...pages.values()].filter((p) => users.includes(p.user.id)), { type: 'mentions' }),
+    // For these people and the owners, or for everyone: something about the Telegram bot changed.
+    telegram: (users) => send([...pages.values()].filter((p) => !users || p.user.role === 'owner' || users.includes(p.user.id)), { type: 'telegram' }),
     stop: () => clearInterval(beat),
   };
 }

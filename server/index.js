@@ -59,6 +59,7 @@ const setupCode = process.env.SETUP_CODE || randomBytes(9).toString('hex');
 let publicUrl = null; // the address that works from anywhere, once the panel has it
 const server = createApp({
   db, setupCode, filesDir: join(DATA, 'files'), secureCookies: process.env.SECURE_COOKIES === '1', publicUrl: () => publicUrl,
+  telegram: { file: join(DATA, 'telegram.json'), api: process.env.TELEGRAM_API || undefined }, // (another address is only for trying it without Telegram)
 });
 
 let stopping = false;
