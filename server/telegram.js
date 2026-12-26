@@ -5,7 +5,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { taggedIn } from './card.js';
 
 const TIMES = {
-  quiet: 30_000, // a tag in a text waits until the person stops typing,
+  quiet: 10_000, // a tag in a text waits until the person stops typing,
   longest: 5 * 60_000, // but not longer than this
   retry: 5_000, // after a problem, then twice as long each time
   retryMost: 5 * 60_000,

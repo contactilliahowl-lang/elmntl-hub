@@ -39,7 +39,7 @@ The Hub can send someone a Telegram message when they are tagged in a project, i
 2. In the Hub, an owner opens **Settings**, **Account**, presses **Set up** at **Telegram bot** and pastes the token. The Hub gives the bot its picture and description.
 3. Everyone opens **Settings**, **Account**, presses **Connect Telegram** and then **Start** in the bot. Or an owner writes someone's Telegram name in **Settings**, **Team**, and that person only has to open the bot and press **Start**. Telegram lets no bot write to someone who never did.
 
-A tag in a text is sent about 30 seconds after the person stops typing, a comment at once. There is no message for tagging yourself, for a tag that was taken out before, or for one that was already seen in the Hub. **Open in Hub** in the message needs **Let the team connect from anywhere**. The toggle in Account pauses the messages.
+A tag in a text is sent about 10 seconds after the person stops typing, a comment at once. There is no message for tagging yourself, for a tag that was taken out before, or for one that was already seen in the Hub. **Open in Hub** in the message needs **Let the team connect from anywhere**. The toggle in Account pauses the messages.
 
 There is nothing to look after: the bot works while the Hub runs. What could not be sent waits for up to a day. When the token is changed in BotFather, paste the new one with **New token**. The words that are sent go through Telegram.
 
