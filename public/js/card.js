@@ -3,7 +3,9 @@
 import { MONTHS, PAGE, STAGES, api, attempt, avatar, dayNumber, fadeOut, fromDayNumber, h, num, numberInput, photoUrl, showDate, stagePill, swap, toast, today } from './util.js';
 import { closePop, icon, pageIcon, pickIcon, pop, popIsOpen } from './pop.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
-import { clientColor, clientMark } from './client.js';
+import { clientMark } from './client.js';
+import { clientColor, paintTint, pictureColors } from './tint.js';
+import { meetPart } from './meet.js';
 import { invoiceHash } from './invoice.js';
 import { createEditor, redrawText, showText } from './editor.js';
 import { createCursors, onLive } from './live.js';
@@ -176,10 +178,12 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
       if (!file) return;
       const saved = await attempt(() => savePhoto(p.id, file, (n) => showSaved(`Adding the picture ${n}%`)));
       showSaved('');
-      if (saved) await save({ [key]: key === 'icon' ? `f:${saved.f}` : saved.f });
+      if (saved) await save({ [key]: key === 'icon' ? `f:${saved.f}` : saved.f, ...(isHome && key === 'icon' ? { tint: '' } : {}) }); // the color comes from the new picture
     },
   }).click();
-  const chooseIcon = (e) => pickIcon(e.currentTarget, p.icon, (icon) => save({ icon }), isPage && (() => choosePicture('icon')));
+  // Without its icon a client keeps the color it had.
+  const chooseIcon = (e) => pickIcon(e.currentTarget, p.icon, (icon) => save({ icon, ...(isHome ? { tint: icon ? '' : clientColor(p) } : {}) }), isPage && (() => choosePicture('icon')),
+    isHome && { now: p.tint || (p.icon ? '' : clientColor(p)), set: (tint) => save({ tint }), fromPicture: () => pictureColors(p) });
   const chooseCover = (e) => {
     if (!p.cover) { choosePicture('cover'); return; }
     pop(e.currentTarget, () => h('div', { class: 'pop-list' },
@@ -294,6 +298,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   const nameCursors = createCursors(nameMirror);
   const fit = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
 
+  const meetBox = h('div', { class: 'meet-place' });
   function draw() {
     share?.paint?.();
     const client = clients.find((c) => c.id === (isHome ? p.id : p.client_id));
@@ -323,7 +328,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
     if (isPage) {
       const shown = p.cover || isHome;
       coverBox.className = shown ? 'cover' : '';
-      if (isHome) coverBox.style.setProperty('--tint', clientColor(p));
+      if (isHome) paintTint(coverBox, { ...p });
       coverBox.replaceChildren(...[p.cover && h('img', { src: photoUrl(p.cover), alt: '' }),
         shown && canEdit && h('button', { class: 'cover-tool', onclick: chooseCover }, icon('photos'), p.cover ? 'Change cover' : 'Add a cover')].filter(Boolean));
     }
@@ -334,6 +339,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
         isHome ? clientMark(p) : pageIcon(p.icon), isHome && canEdit && h('span', { class: 'icon-tool', 'aria-hidden': 'true' }, icon('photos')))
       : canEdit && h('button', { class: 'add-icon', onclick: chooseIcon }, icon('smile'), 'Add icon'),
       canEdit && isPage && !isHome && !p.cover && h('button', { class: 'add-icon add-cover', onclick: chooseCover }, icon('photos'), 'Add cover')].filter(Boolean));
+    if (isHome) meetBox.replaceChildren(...[meetPart({ url: p.meet, canEdit, save: (meet) => save({ meet }) })].filter(Boolean));
     page.classList.toggle('with-cover', isPage && !!(p.cover || isHome));
     page.classList.toggle('with-icon', !!(p.icon || isHome));
 
@@ -587,7 +593,7 @@ export async function openCard(id, { me, onChange, fresh = false, into = null, h
   const work = isReport && createWork({ client: p.client_id, month: p.start.slice(0, 7), onChange });
   let alive = true;
   const nameBox = h('div', { class: 'name-box' }, title, nameMirror, nameCursors.el);
-  const page = h('div', { class: `peek-page of-${p.kind}` }, head, nameBox, isPage ? [textBox, linksBox, assetsBox, !isHome && h('section', { class: 'page-talk' }, talk.el)]
+  const page = h('div', { class: `peek-page of-${p.kind}` }, head, isHome ? h('div', { class: 'name-row' }, nameBox, meetBox) : nameBox, isPage ? [textBox, linksBox, assetsBox, !isHome && h('section', { class: 'page-talk' }, talk.el)]
     : isReport ? [propsBox, h('hr'), textBox, work.el, assetsBox, talk.el]
       : [propsBox, assetsBox, isProject && masterBox, talk.el, h('hr'), textBox]);
   const card = h('article', {

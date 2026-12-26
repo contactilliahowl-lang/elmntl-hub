@@ -31,6 +31,7 @@ const LINES = {
   fold: '<path d="M3 5.500l2.500 2.500L3 10.500M8 4.500h6M8 8h6M8 11.500h4"/>', color: '<path d="M4.500 10.500L8 2.500l3.500 8M5.700 7.800h4.600"/><path d="M3 13.500h10" stroke-width="2"/>',
   grip: '<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.200"/>',
   lock: '<rect x="3" y="7" width="10" height="6.500" rx="1.600"/><path d="M5.300 7V5a2.700 2.700 0 0 1 5.400 0v2"/>', key: '<circle cx="5.300" cy="10.700" r="2.800"/><path d="M7.300 8.700l6-6M10.800 5.200l2 2M9 7l1.500 1.500"/>',
+  video: '<rect x="1.800" y="4" width="8.400" height="8" rx="1.800"/><path d="M10.200 7.200l4-2.200v6l-4-2.200"/>',
   search: '<circle cx="7" cy="7" r="4.600"/><path d="M10.500 10.500l3.500 3.500"/>', cash: '<rect x="1.800" y="4" width="12.400" height="8" rx="1.600"/><circle cx="8" cy="8" r="1.900"/>', exit: '<path d="M6.500 2.800H3v10.400h3.500M6.500 8h7M10.800 5.200L13.600 8l-2.800 2.800"/>',
   user: '<circle cx="8" cy="5.300" r="2.700"/><path d="M2.900 13.500c.300-2.700 2.200-4.200 5.100-4.200s4.800 1.500 5.100 4.200"/>',
   check: '<path d="M3.500 8.500l3 3 6-7"/>',
@@ -107,18 +108,32 @@ export function pop(anchor, fill, { onClose, label, still } = {}) {
   if (!still) box.querySelector('input, button')?.focus();
 }
 // Choosing a page's icon and its color. set gets the new one, or '' for none. upload: for pages that can have a picture of their own.
+// The color changes right away on the icon that is there. own colors: a client has one too with a picture or without an icon,
+// { now, set, fromPicture }, where set gets '' for the one from the picture and fromPicture answers which ones are in it.
 let iconColor = 'blue';
-export function pickIcon(anchor, now, set, upload) {
-  if (now.startsWith('i:')) iconColor = now.split(':')[2];
+export function pickIcon(anchor, now, set, upload, colors) {
+  if (now.startsWith('e:')) now = OLD[now.slice(2)] ? `i:${OLD[now.slice(2)]}` : now;
+  const isIcon = () => now.startsWith('i:');
+  if (isIcon()) iconColor = now.split(':')[2];
+  else if (colors) iconColor = Object.keys(COLORS).find((k) => COLORS[k] === colors.now) ?? iconColor;
+  let hub = colors?.now;
+  let inPicture = [];
   const choose = (v) => { closePop(); set(v); };
+  const recolor = (name) => {
+    iconColor = name;
+    if (isIcon()) { now = `i:${now.split(':')[1]}:${name}`; set(now); } else if (colors) { hub = COLORS[name]; colors.set(hub); }
+  };
+  const swatch = (c, label, on, run) => h('button', { class: 'swatch', style: { background: c }, title: label, 'aria-label': label, 'aria-pressed': String(on), data: { key: label }, onclick: run });
   const own = now.startsWith('f:');
-  pop(anchor, (redraw) => h('div', { class: 'icons' },
+  let again = () => {};
+  pop(anchor, (redraw) => { again = redraw; return h('div', { class: 'icons' },
     upload && h('button', { class: 'pop-item', onclick: () => { closePop(); upload(); } }, icon('photos'), own ? 'Another picture' : 'Upload a picture'),
-    h('div', { class: 'swatches' }, Object.entries(COLORS).map(([name, c]) => h('button', {
-      class: 'swatch', style: { background: c }, title: name, 'aria-label': name, 'aria-pressed': String(name === iconColor), onclick: () => { iconColor = name; redraw(); },
-    }))),
+    inPicture.length > 0 && h('div', { class: 'swatches from-picture' }, h('span', { class: 'muted small' }, 'From the picture'),
+      inPicture.map((c, n) => swatch(c, n ? `Picture color ${n + 1}` : 'Main color of the picture', hub ? hub === c : !n, () => { hub = n ? c : ''; colors.set(hub); redraw(); }))),
+    h('div', { class: 'swatches' }, Object.entries(COLORS).map(([name, c]) => swatch(c, name, colors && !isIcon() ? hub === c : name === iconColor, () => { recolor(name); redraw(); }))),
     h('div', { class: 'icon-grid' }, ICON_NAMES.map((n) => h('button', { 'aria-label': n, title: n, onclick: () => choose(`i:${n}:${iconColor}`) }, pageIcon(`i:${n}:${iconColor}`)))),
-    now && h('button', { class: 'pop-item', onclick: () => choose('') }, icon('trash'), own ? 'Remove picture' : 'Remove icon')), { label: 'Icon' });
+    now && h('button', { class: 'pop-item', onclick: () => choose('') }, icon('trash'), own ? 'Remove picture' : 'Remove icon')); }, { label: 'Icon' });
+  if (own) colors?.fromPicture().then((list) => { inPicture = list; if (list.length && anchor.isConnected) again(); });
 }
 document.addEventListener('pointerdown', (e) => {
   if (open && !open.box.contains(e.target) && !open.anchor.contains(e.target)) closePop();

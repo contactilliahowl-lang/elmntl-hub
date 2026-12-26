@@ -1,7 +1,7 @@
 // A client's own place: a main page with links to everything, pages inside pages, meeting notes, monthly reports, projects and links.
 // The menu under the logo goes there and back.
-import { PEOPLE_COLORS, api, attempt, avatar, dayNumber, fromDayNumber, h, money, monthName, num, numberInput, shiftMonth, showDate, stagePill, swap, thisMonth, toast, today } from './util.js';
-import { COLORS, atMouse, closePop, icon, pageIcon, pop } from './pop.js';
+import { api, attempt, avatar, dayNumber, fromDayNumber, h, money, monthName, num, numberInput, shiftMonth, showDate, stagePill, swap, thisMonth, toast, today } from './util.js';
+import { atMouse, closePop, icon, pageIcon, pop } from './pop.js';
 import { newProject, openCard } from './card.js';
 import { chooseMonth } from './months.js';
 import { asLink, createAssets, shortLink, teamOnly } from './assets.js';
@@ -11,10 +11,11 @@ import { invoiceHash, showInvoice } from './invoice.js';
 import { createShare } from './sharebox.js';
 import { showPreview, viewToggle } from './preview.js';
 import { createRoadmap, roadmapPart } from './roadmap.js';
+import { clientColor } from './tint.js';
+import { meetPart } from './meet.js';
 
 // The last ones have a longer name where there is room for it.
 export const TABS = [['overview', 'Main page', 'list'], ['meetings', 'Meeting notes', 'note'], ['reports', 'Monthly reports', 'date'], ['projects', 'Projects', 'archive', 'Projects & roadmap'], ['links', 'Links', 'link', 'Master Links']];
-export const clientColor = (c) => COLORS[c.icon?.split(':')[2]] || PEOPLE_COLORS[c.id % PEOPLE_COLORS.length];
 // The icon someone picked, or the first letter.
 export const clientMark = (c) => (c.icon ? pageIcon(c.icon)
   : h('span', { class: 'mark', style: { background: clientColor(c) }, 'aria-hidden': 'true' }, [...c.name.trim()][0]?.toUpperCase() ?? '?'));
@@ -132,6 +133,7 @@ export async function showClient(box, { me, args }) {
   const faces = (ids) => h('span', { class: 'faces' }, ids.map((x) => users.get(x)).filter(Boolean).slice(0, 5).map(avatar));
   const part = (key, name, add, label, content) => tab === key && h('section', { class: 'hub-part' },
     h('div', { class: 'hub-top' }, h('h1', { class: 'hub-title' }, name),
+      key === 'meetings' && meetPart({ url: p.meet, canEdit, save: async (meet) => took(await attempt(() => api('PATCH', `/projects/${p.id}`, { meet }))) }),
       canEdit && h('button', { class: 'btn', 'aria-label': label, onclick: add }, icon('plus'), h('span', {}, label))),
     content());
   const none = (text) => h('p', { class: 'muted hub-none' }, text);

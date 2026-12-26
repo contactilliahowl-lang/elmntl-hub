@@ -652,7 +652,7 @@ test('a client is one big project on the timeline, with its projects inside', as
   const [a, b, own] = [await project({ name: 'In one', ...dates, client_id: c }), await project({ name: 'In two', ...dates, client_id: c }), await project({ name: 'On its own', ...dates })];
   const now = await line(as.mia);
   assert.deepEqual([a.id, b.id, own.id, c].map((id) => now.top.includes(id)), [false, false, true, true]);
-  assert.deepEqual(now.clients.find((x) => x.id === c), { id: c, name: 'Grouped', icon: '', from_day: null, to_day: null });
+  assert.deepEqual(now.clients.find((x) => x.id === c), { id: c, name: 'Grouped', icon: '', tint: '', from_day: null, to_day: null });
   assert.ok(!/budget|rate/.test(JSON.stringify(now)));
 
   // A client moves among the projects, and its own projects only among each other.
@@ -1756,4 +1756,19 @@ test('a report lists its months, and tasks can have their own price and note', a
   r = ok(await as.manager('POST', `${url}/comments`, { text: 'Sent' }));
   assert.equal(r.comments[0].user_name, 'manager');
   assert.equal(ok(await as.owner('DELETE', `/api/report-comments/${r.comments[0].id}`)).comments.length, 0);
+});
+
+test('a client has a color and a link for calls', async () => {
+  const { id } = ok(await as.manager('POST', '/api/clients', { name: 'Color client' }));
+  const url = `/api/projects/${id}`;
+  const c = ok(await as.manager('PATCH', url, { tint: '#a7a0ed', meet: 'https://meet.google.com/abc-defg-hij' }));
+  assert.deepEqual([c.tint, c.meet], ['#a7a0ed', 'https://meet.google.com/abc-defg-hij']);
+  const still = ok(await as.manager('PATCH', url, { icon: 'i:rocket:red' }));
+  assert.deepEqual([still.tint, still.meet], ['#a7a0ed', 'https://meet.google.com/abc-defg-hij']);
+  assert.equal(ok(await as.mia('GET', '/api/clients')).find((x) => x.id === id).tint, '#a7a0ed');
+  const seen = ok(await as.manager('GET', `/api/clients/${id}/preview`));
+  assert.deepEqual([seen.tint, seen.meet], ['#a7a0ed', 'https://meet.google.com/abc-defg-hij']);
+  for (const bad of [{ tint: 'red' }, { tint: 5 }, { meet: 'javascript:alert(1)' }, { meet: 5 }]) assert.equal((await as.manager('PATCH', url, bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await as.mia('PATCH', url, { meet: '' })).status, 403);
+  assert.equal(ok(await as.manager('PATCH', url, { meet: '' })).meet, '');
 });

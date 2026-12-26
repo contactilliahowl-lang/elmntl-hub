@@ -344,7 +344,7 @@ export function buildEarnings(db, period) {
     projects,
     // (only for one month: a longer time has many invoices)
     ...(period.length === 7 ? { invoices: [...Map.groupBy(projects.filter((p) => p.client), (p) => p.client)].map(([client, rows]) => ({
-      client, ...db.get('SELECT name, icon FROM live_pages WHERE id=?', client), ...invoiceOf(rows),
+      client, ...db.get('SELECT name, icon, tint FROM live_pages WHERE id=?', client), ...invoiceOf(rows),
       ...Object.fromEntries(['budget', 'people', 'tax', 'extra', 'profit'].map((key) => [key, sum(rows, key)])),
     })) } : {}),
     studio,

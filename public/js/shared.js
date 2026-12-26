@@ -2,7 +2,9 @@
 import { fadeOut, h, num, photoUrl, showDate, stagePill } from './util.js';
 import { icon, pageIcon } from './pop.js';
 import { redrawText, showText } from './editor.js';
-import { TABS, clientColor, clientMark, hostOf, shortDay } from './client.js';
+import { TABS, clientMark, hostOf, shortDay } from './client.js';
+import { paintTint } from './tint.js';
+import { meetLink } from './meet.js';
 import { shortLink } from './assets.js';
 import { createProvided } from './provided.js';
 import { createRoadmap, roadmapPart } from './roadmap.js';
@@ -31,7 +33,7 @@ export function createShared(el, files) {
   const provided = createProvided({ ...files, client: () => ({ name: now.name, mark: () => clientMark(now) }), most: 500 * 1024 ** 2, mostSaid: '500 MB' });
   let roadmap = null;
   const hubParts = (at, content) => [at === 'projects' && roadmapPart(roadmap),
-    h('section', { class: 'hub-part' }, h('h1', { class: 'hub-title' }, at === 'projects' ? 'Projects' : tabName(at)), content)];
+    h('section', { class: 'hub-part' }, h('div', { class: 'hub-top' }, h('h1', { class: 'hub-title' }, at === 'projects' ? 'Projects' : tabName(at)), at === 'meetings' && now.meet && meetLink(now.meet)), content)];
 
   function read(m, meeting) {
     const before = document.activeElement;
@@ -85,11 +87,11 @@ export function createShared(el, files) {
     const top = h('div', { class: 'peek-top' }, h('img', { class: 'share-logo', src: '/logo.png', alt: 'ELMNTL Studio' }), h('nav', { class: 'crumbs' }, crumb({ at: 'home' }, clientMark(c), c.name),
       place.at === 'page' && pathTo(place.id).map((x) => [h('span', { class: 'muted' }, '/'), crumb({ at: 'page', id: x.id }, pageIcon(x.icon), x.name)])));
     const cover = page && (page.cover || home) && h('div', { class: 'cover' }, page.cover && h('img', { src: photoUrl(page.cover), alt: '' }));
-    if (cover && home) cover.style.setProperty('--tint', clientColor(c));
+    if (cover && home) paintTint(cover, c);
     const rows = page && inside(page.body, home ? null : page.id);
     const content = page ? h('main', { class: `peek-page${cover ? ' with-cover' : ''}${page.icon || home ? ' with-icon' : ''}` },
       (page.icon || home) && h('div', { class: 'page-icon' }, home ? clientMark(c) : pageIcon(page.icon)),
-      h('h1', { class: 'peek-title' }, page.name),
+      h('div', { class: 'name-row' }, h('h1', { class: 'peek-title' }, page.name), home && c.meet && meetLink(c.meet)),
       page.body.length > 0 && h('div', { class: 'peek-text' }, showText(page.body, { name: `share-${page.id ?? 'home'}` })),
       (rows.length || (home && tabs.length)) ? h('div', { class: 'quick-box' }, quickBox(home ? 'Quick Links' : 'Pages', [rows, home && tabs.map(([key, name, look, long]) => row({ at: key }, icon(look), long ?? name))]))
         : home && !page.body.length && h('p', { class: 'muted' }, 'Nothing here yet.'))

@@ -336,7 +336,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const fileName = (req) => text(decodeURIComponent(req.headers['x-file-name'] || '').replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ''), 'File name', 255);
   const isMonthly = (id) => !!db.get('SELECT monthly FROM project_money WHERE project_id=?', id)?.monthly;
   const card = (me, id) => {
-    const { body, body_rev: rev, parent_id: parentId, master, kind, cover, time, hours_shared: hoursShared, share, share_files: shareFiles } = findPage(id);
+    const { body, body_rev: rev, parent_id: parentId, master, kind, cover, time, hours_shared: hoursShared, share, share_files: shareFiles, tint, meet } = findPage(id);
     const canEdit = atLeast(me, 'manager');
     return {
       ...listProjects(me, id)[0],
@@ -351,7 +351,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       ...(me.role === 'owner' && !parentId && kind === 'project' ? { monthly: isMonthly(id) } : {}),
       blocked_by: db.all('SELECT blocker_id AS id FROM project_blocks WHERE blocked_id=? AND blocker_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
       blocking: db.all('SELECT blocked_id AS id FROM project_blocks WHERE blocker_id=? AND blocked_id IN (SELECT id FROM live_projects)', id).map((x) => x.id),
-      ...(kind === 'client' ? { provided: providedIn(id), log: logOf(id) } : {}),
+      ...(kind === 'client' ? { tint, meet, provided: providedIn(id), log: logOf(id) } : {}),
       assets: db.all('SELECT id, name, url, bytes, file, team_only FROM assets WHERE project_id=? AND photo=0 AND provided=0 ORDER BY id', id)
         .map(({ file, ...a }) => ({ ...a, team_only: !!a.team_only, picture: file && isImage(a.name) ? file : null })),
       comments: db.all(`SELECT c.id, c.text, c.created_at, c.user_id, u.name AS user_name FROM comments c
@@ -404,7 +404,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   };
   // What can be changed on a page that is not a project.
   const FIELDS = {
-    client: ['name', 'icon', 'cover'], page: ['name', 'icon', 'cover', 'team_only'],
+    client: ['name', 'icon', 'cover', 'tint', 'meet'], page: ['name', 'icon', 'cover', 'team_only'],
     meeting: ['name', 'icon', 'start', 'end', 'members', 'team_only', 'time'], report: ['icon', 'team_only', 'hours_shared'],
   };
   const usedMethods = () => db.all("SELECT method FROM project_money WHERE method<>'' UNION SELECT method FROM project_months WHERE method<>'' ORDER BY 1 COLLATE NOCASE").map((r) => r.method);
@@ -433,6 +433,10 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
       p.name, p.stage, p.start, p.end, p.icon, p.type, p.lead, p.parent, archived, p.master, p.client, 'team_only' in body ? (body.team_only ? 1 : 0) : old.team_only,
       'cover' in body ? cover(body.cover) : old.cover, old.kind === 'meeting' && 'time' in body ? toHundredths(body.time, 'Hours', 24) : old.time,
       'hours_shared' in body ? (body.hours_shared ? 1 : 0) : old.hours_shared, old.id);
+    if (old.kind === 'client') {
+      need(!('tint' in body) || body.tint === '' || /^#[0-9a-f]{6}$/.test(body.tint), 400, 'That color is not valid.');
+      db.run('UPDATE projects SET tint=?, meet=? WHERE id=?', body.tint ?? old.tint, 'meet' in body ? (body.meet === '' ? '' : webLink(body.meet)) : old.meet, old.id);
+    }
     // Hidden from the client also means that a link to it stops.
     if (old.kind === 'project' && body.team_only) db.run('UPDATE projects SET share=NULL WHERE id=?', old.id);
     // What was calculated for a client's months is named after the client.
@@ -485,7 +489,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   const newPage = (kind, name, date, client = null) => Number(db.run("INSERT INTO projects (name, stage, start, end, kind, client_id) VALUES (?,'not_started',?,?,?,?)", name, date, date, kind, client).lastInsertRowid);
   const lineOf = (b) => b.s.map((s) => s.x).join('').trim();
   const firstLine = (blocks) => (blocks.map(lineOf).find(Boolean) ?? '').slice(0, 160);
-  route('GET', '/api/clients', 'member', () => db.all("SELECT id, name, icon FROM live_pages WHERE kind='client' ORDER BY name COLLATE NOCASE, id"));
+  route('GET', '/api/clients', 'member', () => db.all("SELECT id, name, icon, tint FROM live_pages WHERE kind='client' ORDER BY name COLLATE NOCASE, id"));
   route('POST', '/api/clients', 'manager', ({ body }) => ({ id: newPage('client', text(body.name, 'Name'), byDay()) }));
   route('GET', '/api/clients/:id', 'member', ({ me, params }) => {
     const c = findClient(params.id);
@@ -589,7 +593,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     const people = new Map(seenBy(me).map((u) => [u.id, u]));
     const now = clientMonth(db, c.id, month(params.month), [...people.values()]);
     return {
-      ...now, client: { name: c.name, icon: c.icon }, sees_all: owner,
+      ...now, client: { name: c.name, icon: c.icon, tint: c.tint }, sees_all: owner,
       ...(owner ? { invoice: invoiceOf(projectMoney(db).filter((p) => p.client === c.id && p.month === params.month)), methods: usedMethods() } : {}), can_add: atLeast(me, 'manager'),
       projects: now.projects.map(({ money: cents, counts, budget: _, costs, ...p }) => ({
         ...p,
@@ -634,7 +638,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   // Everything a client gets from their hub comes from these. People, comments, money and what is written in projects are left out on purpose,
   // and hours are only there for a month where someone turned them on.
   const shared = (key) => {
-    const c = /^[0-9a-f]{64}$/.test(key) && db.get("SELECT id, name, icon, cover, body FROM live_pages WHERE kind='client' AND share=?", key);
+    const c = /^[0-9a-f]{64}$/.test(key) && db.get("SELECT id, name, icon, cover, body, tint, meet FROM live_pages WHERE kind='client' AND share=?", key);
     need(c, 404, 'This link does not work anymore.');
     return { ...c, body: JSON.parse(c.body) };
   };
@@ -753,8 +757,8 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
   });
   // The same for the team, also while the link is off.
   route('GET', '/api/clients/:id/preview', 'manager', ({ params }) => {
-    const { id, name, icon: picture, cover: photo, body, share } = findClient(params.id);
-    return { ...clientSees({ id, name, icon: picture, cover: photo, body: JSON.parse(body) }), link_on: !!share };
+    const { id, name, icon: picture, cover: photo, body, share, tint, meet } = findClient(params.id);
+    return { ...clientSees({ id, name, icon: picture, cover: photo, tint, meet, body: JSON.parse(body) }), link_on: !!share };
   });
   route('GET', '/api/share/:key/photos/:file', 'public', async ({ params, res }) => {
     const p = sharedProject(params.key);
@@ -774,7 +778,7 @@ export function createApp({ db, setupCode, filesDir, secureCookies = false, publ
     ORDER BY place IS NULL, place, start, id`).map((x) => x.id);
   route('GET', '/api/timeline', 'member', ({ me }) => ({
     projects: listProjects(me), top: topOrder(),
-    clients: db.all("SELECT id, name, icon, from_day, to_day FROM live_pages WHERE kind='client'"),
+    clients: db.all("SELECT id, name, icon, tint, from_day, to_day FROM live_pages WHERE kind='client'"),
   }));
   // How long a client is there. An edge that is null goes with the projects inside.
   route('PUT', '/api/clients/:id/span', 'manager', ({ params, body }) => {

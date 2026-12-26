@@ -193,7 +193,7 @@ CREATE TABLE subscription_prices (
 );
 `;
 
-const VERSION = 31; // the newest one below
+const VERSION = 32; // the newest one below
 
 // beforeUpgrade gets a function that writes a copy of the database as it was.
 export function openDb(file, { beforeUpgrade } = {}) {
@@ -479,6 +479,13 @@ export function openDb(file, { beforeUpgrade } = {}) {
       );
       CREATE INDEX provided_log_client ON provided_log (client_id, id);
       PRAGMA user_version = 31; COMMIT;`);
+  }
+  // Version 32: a client's own color (tint, like #a7a0ed, empty when it comes from the icon or picture) and the link for calls with them.
+  if (version < 32) {
+    db.exec(`BEGIN;
+      ALTER TABLE projects ADD COLUMN tint TEXT NOT NULL DEFAULT '';
+      ALTER TABLE projects ADD COLUMN meet TEXT NOT NULL DEFAULT '';
+      PRAGMA user_version = 32; COMMIT;`);
   }
   // Everything except what is in the Trash. What is inside something is there too when that is: a sub-item with its project,
   // a page with every page it is in, and what a client has with the client.

@@ -6,7 +6,8 @@ import { showMySubs, showSubs } from './subs.js';
 import { showCalculator } from './calculator.js';
 import { openSettings } from './settings.js';
 import { showMentions } from './mentions.js';
-import { TABS, clientColor, clientMark, showClient } from './client.js';
+import { TABS, clientMark, showClient } from './client.js';
+import { paintTint } from './tint.js';
 import { spotlight } from './tags.js';
 import { closeCard, closePage, openCard, openCardId, refreshCard } from './card.js';
 import { loadPages, makePage, openPage, pageHash, pageMenu, pagesIn, pathTo } from './pages.js';
@@ -237,7 +238,7 @@ async function start() {
     if (same !== shownSpace) {
       shownSpace = same;
       space.replaceChildren(...(c ? [clientMark(c), h('span', { class: 'cut' }, c.name)] : [h('img', { src: '/logo.png', alt: 'ELMNTL Studio', width: 1592, height: 222 })]), icon('down'));
-      if (c) side.style.setProperty('--tint', clientColor(c)); else side.style.removeProperty('--tint');
+      paintTint(side, c);
       clientLinks.replaceChildren(...(c ? TABS.map(([key, label]) => h('a', { href: `#/client/${c.id}/${key}`, data: { tab: key } }, label)) : []));
       clientLinks.hidden = !c;
       studioLinks.hidden = !!c;
